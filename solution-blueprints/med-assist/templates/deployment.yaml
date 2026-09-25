@@ -2,6 +2,14 @@
 #
 # SPDX-License-Identifier: MIT
 
+{{- $credSecret := .Values.credentials.existingSecret | default "" -}}
+{{- if eq $credSecret "" -}}
+  {{- fail "credentials.existingSecret must be set to the name of a Kubernetes Secret containing livekit-api-key, livekit-api-secret, and keys.yaml" -}}
+{{- end -}}
+{{- if and .Values.livekit.enabled .Values.livekit.storeKeysInSecret.enabled (ne (.Values.livekit.storeKeysInSecret.existingSecret | default "") $credSecret) -}}
+  {{- fail "livekit.storeKeysInSecret.existingSecret must match credentials.existingSecret" -}}
+{{- end -}}
+
 {{- range $name, $svc := .Values.pythonServices }}
 {{- if $svc.enabled }}
 {{- $root := $ -}}
@@ -77,6 +85,9 @@
     {{- end }}
   {{- end }}
 {{- end }}
+{{- /* Inject LiveKit credentials from Secret — never embed them in values */ -}}
+{{- $_ := set $env "LIVEKIT_API_KEY" (dict "name" $credSecret "key" "livekit-api-key") -}}
+{{- $_ := set $env "LIVEKIT_API_SECRET" (dict "name" $credSecret "key" "livekit-api-secret") -}}
 
 ---
 apiVersion: apps/v1

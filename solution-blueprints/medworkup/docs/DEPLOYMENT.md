@@ -17,7 +17,7 @@ regular users are allowed to create.
 
 | Requirement | Notes |
 |---|---|
-| `helm` ≥ 3.12 | `helm version` |
+| `helm` 3.16 – 4.2.0 | `helm version` |
 | `kubectl` configured | `kubectl get nodes` |
 | Kubernetes cluster with AMD GPU node | Required for MedGemma |
 | HuggingFace token, from an account with MedGemma license access granted | Required for MedGemma model download |

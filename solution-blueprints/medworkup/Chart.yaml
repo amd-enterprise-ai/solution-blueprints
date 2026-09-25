@@ -6,7 +6,7 @@ apiVersion: v2
 name: aimsb-medworkup
 description: A Helm chart for deploying the MedWorkUp Clinical Diagnostic Assistant on Kubernetes
 type: application
-version: 0.1.0
+version: 0.1.1
 
 dependencies:
   - name: aimchart-llm

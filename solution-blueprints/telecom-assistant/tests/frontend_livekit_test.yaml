@@ -1,0 +1,74 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+suite: frontend LiveKit URL resolution
+templates:
+  - main-deployment.yaml
+release:
+  name: tel
+tests:
+  - it: should refuse to render when STUNner is on but no host suffix is given
+    asserts:
+      - failedTemplate:
+          errorMessage: stunner.enabled=true requires livekit.httpRoute.hostSuffix or explicit mainServices.frontend.env.LIVEKIT_URL
+
+  - it: should refuse to render when STUNner is off and no LiveKit URL is given
+    set:
+      stunner.enabled: false
+    asserts:
+      - failedTemplate:
+          errorMessage: mainServices.frontend.env.LIVEKIT_URL must be set to the external LiveKit WebSocket URL
+
+  - it: should derive the external wss URL from the host suffix
+    set:
+      livekit.httpRoute.hostSuffix: example.com
+    documentSelector:
+      path: metadata.labels.component
+      value: frontend
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: LIVEKIT_URL
+            value: "wss://livekit-aimsb-telecom-assistant-tel.example.com"
+
+  - it: should tolerate a host suffix written with a leading dot
+    set:
+      livekit.httpRoute.hostSuffix: .example.com
+    documentSelector:
+      path: metadata.labels.component
+      value: frontend
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: LIVEKIT_URL
+            value: "wss://livekit-aimsb-telecom-assistant-tel.example.com"
+
+  - it: should accept an explicit LiveKit URL without STUNner
+    set:
+      stunner.enabled: false
+      mainServices.frontend.env.LIVEKIT_URL: "wss://livekit.example.org"
+    documentSelector:
+      path: metadata.labels.component
+      value: frontend
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: LIVEKIT_URL
+            value: "wss://livekit.example.org"
+
+  - it: should derive the agent URL the frontend talks to
+    set:
+      livekit.httpRoute.hostSuffix: example.com
+    documentSelector:
+      path: metadata.labels.component
+      value: frontend
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AGENT_URL
+            value: "http://aimsb-telecom-assistant-tel-agent:8002"

@@ -2,7 +2,10 @@
 #
 # SPDX-License-Identifier: MIT
 
+httpx==0.28.1
 livekit==1.1.2
 livekit-agents[openai,silero]==1.4.4
+# openai>=3 depends on httpx2 instead of httpx, which livekit-agents imports
+openai==2.29.0
 pydantic==2.12.5
 pydantic-settings==2.13.1

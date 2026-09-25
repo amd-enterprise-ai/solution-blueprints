@@ -83,9 +83,12 @@ async def proxy(request: Request, path: str):
         content=body,
         params=request.query_params,
     )
+    response_headers = dict(resp.headers)
+    for header in ("content-length", "transfer-encoding", "connection"):
+        response_headers.pop(header, None)
 
     return StreamingResponse(
         content=resp.aiter_bytes(),
         status_code=resp.status_code,
-        headers=dict(resp.headers),
+        headers=response_headers,
     )

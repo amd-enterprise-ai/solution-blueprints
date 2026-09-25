@@ -47,10 +47,16 @@ safety issues as categorized alerts (`critical` / `warning` / `info`) during the
 - The agent service can still use in-cluster LiveKit automatically when
   `pythonServices.agent.env.LIVEKIT_WS_URL` is left empty.
 - To use an existing external LiveKit, set `livekit.enabled=false` and pass explicit
-  `pythonServices.frontend.env.LIVEKIT_WS_URL` and `pythonServices.agent.env.LIVEKIT_WS_URL` (plus
-  matching `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` for both services).
+  `pythonServices.frontend.env.LIVEKIT_WS_URL` and `pythonServices.agent.env.LIVEKIT_WS_URL`.
+  Put that LiveKit server's API key and secret in the `med-assist-credentials` Secret (see [Credentials](docs/DEPLOYMENT.md#credentials)).
 
-More details on how to derive this URL in a STUNner + Gateway/HTTPRoute setup are available in
+### Required credentials Secret
+
+Create the `med-assist-credentials` Kubernetes Secret in `$namespace` **before** deploying.
+See [Credentials](docs/DEPLOYMENT.md#credentials) in the deployment guide for format requirements and the
+`kubectl create secret` command.
+
+More details on how to derive the WebSocket URL in a STUNner + Gateway/HTTPRoute setup are available in
 `docs/DEPLOYMENT.md` under the **LiveKit WebSocket URL** section.
 
 ```bash
@@ -77,7 +83,7 @@ helm template $name . \
   `32080`) for signaling. See `docs/DEPLOYMENT.md` for details.
 - Deployed services: `stunner`, `agent`, `frontend`, `livekit`, plus LLM and ASR services from
   dependencies.
-- Set secrets via `--set`/override file or Kubernetes Secret refs.
+- LiveKit credentials come from the `med-assist-credentials` Secret — do not pass them via `--set`.
 
 ## Docs and architecture
 

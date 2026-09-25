@@ -6,7 +6,7 @@ apiVersion: v2
 name: aimsb-fintech-fraud-detection
 description: A Helm chart for deploying FinTech Fraud Detection on Kubernetes
 type: application
-version: 0.1.0
+version: 0.1.1
 maintainers:
   - name: AMD
     url: https://www.amd.com/

@@ -288,7 +288,7 @@ helm template $name oci://registry-1.docker.io/amdenterpriseai/aimsb-llm-router 
 
 When `deployDemonstrationLLMs=true`, the chart deploys two default AIMs:
 
-- `primary.image=amdenterpriseai/aim-meta-llama-llama-3-1-8b-instruct:0.11.1`
+- `primary.image=amdenterpriseai/aim-openai-gpt-oss-20b:0.11.1`
 - `secondary.image=amdenterpriseai/aim-meta-llama-llama-3-3-70b-instruct:0.11.1`
 
 On newer GPUs, these images may not be the best match and can fail to start or run sub-optimally.
@@ -299,7 +299,7 @@ Example:
 ```bash
 helm template $name oci://registry-1.docker.io/amdenterpriseai/aimsb-llm-router \
   --set deployDemonstrationLLMs=true \
-  --set primary.image=amdenterpriseai/aim-meta-llama-llama-3-1-8b-instruct:<NEWER_TAG> \
+  --set primary.image=amdenterpriseai/aim-openai-gpt-oss-20b:<NEWER_TAG> \
   --set secondary.image=amdenterpriseai/aim-meta-llama-llama-3-3-70b-instruct:<NEWER_TAG> \
   | kubectl apply -f - -n $namespace
 ```
@@ -350,7 +350,7 @@ helm template $name oci://registry-1.docker.io/amdenterpriseai/aimsb-llm-router 
 The URL to access the blueprint via HTTPRoute is formed by the chart name, release name, and the gateway's hostname. Use this command to produce the URL by querying the hostname from the cluster:
 
 ```bash
-echo "https://aimsb-llm-router-$name$(kubectl get gtw -A -o jsonpath='{.items[*].spec.listeners[?(@.name=="https")].hostname}' | tr -d \*)/"
+echo "https://aimsb-llm-router-$name$(kubectl get gtw -A -o jsonpath='{.items[*].spec.listeners[?(@.name=="https")].hostname}' | tr -d \* | awk '{print $1}')/"
 ```
 
 ## Clean Up

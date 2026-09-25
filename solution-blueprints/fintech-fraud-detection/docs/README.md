@@ -51,7 +51,8 @@ This is a quick start guide on how to deploy the blueprint. For advanced options
 
 ### Prerequisites
 
-- **Helm 3.x** and **kubectl** configured to reach the target cluster
+- [kubectl](https://kubernetes.io/docs/tasks/tools/): Installed and configured to communicate with the cluster
+- [Helm](https://helm.sh/docs/intro/install/) 3.16 – 4.2.0: Installed on your local machine
 - **Kubernetes cluster** with at least 2 AMD GPUs (ROCm 7.1.1+) and the AMD GPU device plugin installed
 - A default **StorageClass** that can provision `ReadWriteOnce` volumes (9 Gi total across three PVCs)
 - A **Hugging Face token** (Read access) — see [DEPLOYMENT.md](DEPLOYMENT.md#hugging-face-token) for the repositories to access and the Secret to create

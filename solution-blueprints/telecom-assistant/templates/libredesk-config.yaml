@@ -16,7 +16,7 @@ data:
     log_level = "info"
     env = "prod"
     check_updates = false
-    encryption_key = "{{ $.Values.infraServices.libredesk.encryptionKey }}"
+    encryption_key = "__ENCRYPTION_KEY__"
 
     [app.server]
     address = "0.0.0.0:{{ (index ($.Values.infraServices.libredesk.ports | first) "port") | default 9000 }}"

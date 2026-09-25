@@ -12,6 +12,20 @@ http_route:
     name: https
     namespace: envoy-gateway-system
 
+# Name of a Kubernetes Secret containing LiveKit and LibreDesk credentials.
+# Create the Secret before deploying — see docs/README.md for instructions.
+# The Secret must contain these data keys:
+#   livekit-api-key                  — LiveKit API key (used by agent, frontend, and LiveKit server)
+#   livekit-api-secret               — LiveKit API secret (used by agent, frontend, and LiveKit server)
+#   keys.yaml                        — LiveKit server key file: "<livekit-api-key>: <livekit-api-secret>\n"
+#   libredesk-token                  — LibreDesk API token in "api_key:api_secret" format (used by agent)
+#   libredesk-system-user-password   — LibreDesk System admin user password
+#   libredesk-encryption-key         — 32-char hex key for LibreDesk at-rest encryption (generate: openssl rand -hex 16)
+#                                      WARNING: do not rotate after first deployment — changing this key makes
+#                                      previously stored LibreDesk data (OAuth tokens, SMTP creds, etc.) unreadable.
+credentials:
+  existingSecret: "telecom-credentials"
+
 imagePullPolicy: Always
 imagePullSecrets: []
 
@@ -58,8 +72,6 @@ mainServices:
     # Override any of them here to use a custom value instead.
     env:
       LOG_LEVEL: "INFO"
-      LIVEKIT_API_KEY: "APIhSHdhCSBtLXU"
-      LIVEKIT_API_SECRET: "hueQUixySH0Yu6Vo6EYnLZYeIaQvhQfMLZTezKNNqgLA"
       STT_MODEL: "Qwen/Qwen3-ASR-1.7B"
       STT_API_KEY: "no-key-required"
       LLM_MODEL: "openai/gpt-oss-120b"
@@ -70,7 +82,6 @@ mainServices:
       COLLECTION_NAME: "billing_docs"
       EMBEDDINGS_API_KEY: "no-key-required"
       EMBEDDINGS_MODEL: "intfloat/multilingual-e5-large-instruct"
-      LIBREDESK_TOKEN: "UWDxRuedjlKH7LNfZ6jKzrfmGR4wF77I:KvduSjwCOF4AVsslYJ76rC6JTAcm1KgOadyioChy38HAPTMApGN1GJIZNVokoc7d"
       LIBREDESK_INBOX_ID: 1
       REDIS_PORT: "6379"
       REDIS_DB: "0"
@@ -90,8 +101,6 @@ mainServices:
       NODE_ENV: production
       AGENT_URL: ""
       LIVEKIT_URL: ""
-      LIVEKIT_API_KEY: "APIhSHdhCSBtLXU"
-      LIVEKIT_API_SECRET: "hueQUixySH0Yu6Vo6EYnLZYeIaQvhQfMLZTezKNNqgLA"
 
 
 infraServices:
@@ -137,9 +146,9 @@ infraServices:
     ports:
       - name: http
         port: 9000
-    env:
-      #System user password. Change in prod if required.
-      LIBREDESK_SYSTEM_USER_PASSWORD: "QWwerty1@#$"
+    env: {}
+    # Passwords and the encryption key are loaded from credentials.existingSecret —
+    # do not set LIBREDESK_SYSTEM_USER_PASSWORD or LIBREDESK_ENCRYPTION_KEY here.
     # Postgres config
     db:
       port: 5432
@@ -147,14 +156,18 @@ infraServices:
       username: libredesk
       password: libredesk
       ssl_mode: disable
-    # Encryption key. Generate using `openssl rand -hex 16` must be 32 characters long.
-    encryptionKey: "9bcf8b1ba47bc5e79a6188e908274706"
+    # Encryption key is loaded from credentials.existingSecret (key: libredesk-encryption-key).
+    # Generate with: openssl rand -hex 16  (must be 32 hex characters).
+    # WARNING: do not rotate after first deployment — changing this key makes previously stored
+    # LibreDesk data (OAuth tokens, SMTP credentials, etc.) unreadable.
     command: [ "sh", "-c" ]
     args:
       - >
-        ./libredesk --install --idempotent-install --yes --config /libredesk/config.toml &&
-        ./libredesk --upgrade --yes --config /libredesk/config.toml &&
-        ./libredesk --config /libredesk/config.toml
+            mkdir -p /tmp/libredesk &&
+            sed "s/__ENCRYPTION_KEY__/${LIBREDESK_ENCRYPTION_KEY}/g" /libredesk/config.toml > /tmp/libredesk/config.toml &&
+            ./libredesk --install --idempotent-install --yes --config /tmp/libredesk/config.toml &&
+            ./libredesk --upgrade --yes --config /tmp/libredesk/config.toml &&
+            ./libredesk --config /tmp/libredesk/config.toml
     volumeMounts:
       - name: libredesk-config
         mountPath: /libredesk/config.toml
@@ -199,6 +212,9 @@ embedding:
 # LiveKit
 livekit:
   enabled: true
+  exposure:
+    # LiveKit signaling exposure: nodePort by default; use httpRoute to publish through a Gateway.
+    mode: nodePort
   nameOverride: livekit
   nodeSelector: {}
   image:
@@ -213,8 +229,12 @@ livekit:
       use_external_ip: false
       port_range_start: 50000
       port_range_end: 60000
-    keys:
-      APIhSHdhCSBtLXU: hueQUixySH0Yu6Vo6EYnLZYeIaQvhQfMLZTezKNNqgLA
+    keys: {}      # never ship keys here — loaded from Secret via storeKeysInSecret below
+    key_file: keys.yaml
+  storeKeysInSecret:
+    enabled: true
+    # Must match credentials.existingSecret. If you change the secret name, update both.
+    existingSecret: "telecom-credentials"
 
 # Models
 stt:

@@ -2,7 +2,8 @@
 #
 # SPDX-License-Identifier: MIT
 
-{{- if $.Values.livekit.enabled }}
+{{- $livekitExposureMode := default "nodePort" .Values.livekit.exposure.mode -}}
+{{- if and .Values.livekit.enabled (eq $livekitExposureMode "httpRoute") }}
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:

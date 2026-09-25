@@ -8,6 +8,9 @@ version = "0.1.0"
 requires-python = "==3.12.*"
 dependencies = [
     "livekit-agents[cartesia,openai,silero,turn-detector]==1.4.1",
+    # openai>=3 depends on httpx2 instead of httpx, which livekit-agents and this code import
+    "openai>=2,<3",
+    "httpx==0.28.1",
     "python-dotenv==1.2.1",
     "chromadb==1.5.0",
     "rank-bm25==0.2.2",

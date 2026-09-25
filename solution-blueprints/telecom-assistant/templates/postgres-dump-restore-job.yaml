@@ -9,13 +9,6 @@
 {{- $dbUsername := $.Values.infraServices.libredesk.db.username }}
 {{- $dbPassword := $.Values.infraServices.libredesk.db.password }}
 {{- $dbName := $.Values.infraServices.libredesk.db.name }}
-{{- $libredeskToken := $.Values.mainServices.agent.env.LIBREDESK_TOKEN }}
-{{- $tokenParts := splitList ":" $libredeskToken }}
-{{- if ne (len $tokenParts) 2 }}
-{{- fail (printf "mainServices.agent.env.LIBREDESK_TOKEN must be in 'api_key:api_secret' format, got: %s" $libredeskToken) }}
-{{- end }}
-{{- $apiKey := index $tokenParts 0 }}
-{{- $apiSecret := index $tokenParts 1 }}
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -69,8 +62,8 @@ data:
                'offline',
                NULL,
                NULL,
-               '{{ $apiKey | replace "'" "''" }}',
-               crypt('{{ $apiSecret | replace "'" "''" }}', gen_salt('bf', 10)),
+               :'api_key',
+               crypt(:'api_secret', gen_salt('bf', 10)),
                NULL,
                NULL
            )
@@ -175,7 +168,12 @@ spec:
           args:
             - |
               echo "Restoring data..."
-              psql -v ON_ERROR_STOP=1 -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" -f /sql/seed.sql
+              API_KEY="${LIBREDESK_TOKEN%%:*}"
+              API_SECRET="${LIBREDESK_TOKEN#*:}"
+              psql -v ON_ERROR_STOP=1 -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" \
+                --set api_key="$API_KEY" \
+                --set api_secret="$API_SECRET" \
+                -f /sql/seed.sql
               echo "Data migration completed successfully"
           env:
             - name: PGHOST
@@ -188,6 +186,11 @@ spec:
               value: "{{ $dbUsername }}"
             - name: PGPASSWORD
               value: "{{ $dbPassword }}"
+            - name: LIBREDESK_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.credentials.existingSecret }}
+                  key: libredesk-token
           volumeMounts:
             - name: sql-script
               mountPath: /sql

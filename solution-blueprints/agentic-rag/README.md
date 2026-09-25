@@ -38,3 +38,34 @@ kubectl port-forward services/aimsb-agentic-rag-$name-agent-app 7860:80
 
 The application will be fully functional once the LLM, embedding and vectordb services are up and running. Note that the default models can be large and may take some time to start.
 kubectl get all
+
+## Unit tests
+
+The suites in `tests/` render this chart's templates and assert on the resulting manifests.
+Nothing is deployed and no cluster is needed. They run with the
+[helm-unittest](https://github.com/helm-unittest/helm-unittest) plugin:
+
+```bash
+helm plugin install https://github.com/helm-unittest/helm-unittest   # once
+```
+
+From a clone of this repository, vendor the subcharts first, since `charts/` is gitignored
+and the suites assert on subchart templates:
+
+```bash
+helm dependency build
+helm unittest .
+```
+
+The suites also ship inside the published chart, so you can run them against a release you
+have pulled. The subcharts are already vendored in the package, so there is no dependency
+build step here:
+
+```bash
+helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-agentic-rag --untar
+helm unittest ./aimsb-agentic-rag
+```
+
+That is worth doing if you change `values.yaml` or a template for your own deployment: the
+suites pin the service names and derived URLs the components use to reach each other, so
+they will tell you if an override has broken one of those contracts.

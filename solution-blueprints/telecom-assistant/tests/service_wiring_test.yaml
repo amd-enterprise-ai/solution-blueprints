@@ -1,0 +1,148 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+suite: agent service wiring
+templates:
+  - main-deployment.yaml
+release:
+  name: tel
+set:
+  # The frontend aborts without a resolvable LiveKit URL; covered in frontend_livekit_test.yaml.
+  livekit.httpRoute.hostSuffix: example.com
+tests:
+  - it: should derive model endpoints from the aliased subchart services
+    documentSelector:
+      path: metadata.labels.component
+      value: agent
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: LLM_BASE_URL
+            value: "http://aimsb-telecom-assistant-llm-tel/v1"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: STT_BASE_URL
+            value: "http://qwen-asr-tel/v1"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: TTS_BASE_URL
+            value: "http://qwen-tts-tel/v1"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: VLM_BASE_URL
+            value: "http://vlm-tel/v1"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: CHROMA_URL
+            value: "http://tel-chromadb:8000"
+
+  - it: should append /v1 to the embedding endpoint only
+    documentSelector:
+      path: metadata.labels.component
+      value: agent
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: EMBEDDINGS_URL
+            value: "http://tel-aimchart-embedding:7997/v1"
+
+  - it: should derive in-cluster endpoints for the sibling services
+    documentSelector:
+      path: metadata.labels.component
+      value: agent
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: BSSGATEWAY_URL
+            value: "http://aimsb-telecom-assistant-tel-bssgateway:8001"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: LIBREDESK_URL
+            value: "http://aimsb-telecom-assistant-tel-libredesk:9000"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: LIVEKIT_URL
+            value: "ws://tel-livekit:80"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: REDIS_HOST
+            value: "aimsb-telecom-assistant-tel-redis"
+
+  - it: should let an explicit env value win over the derived one
+    set:
+      mainServices.agent.env.LLM_BASE_URL: "http://external-llm.example.com/v1"
+    documentSelector:
+      path: metadata.labels.component
+      value: agent
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: LLM_BASE_URL
+            value: "http://external-llm.example.com/v1"
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: LLM_BASE_URL
+            value: "http://aimsb-telecom-assistant-llm-tel/v1"
+
+  # One gate per upstream the agent dials. Asserted as set membership, not by
+  # index or count: the agent needs each gate to exist, and nothing about the
+  # order they run in or how many there are in total. Pinning those would break
+  # on a reordering that changes no behaviour, and on a legitimate new upstream.
+  - it: should wait for every upstream dependency before starting the agent
+    documentSelector:
+      path: metadata.labels.component
+      value: agent
+    asserts:
+      - contains:
+          path: spec.template.spec.initContainers
+          any: true
+          content:
+            name: wait-for-qwen-stt
+      - contains:
+          path: spec.template.spec.initContainers
+          any: true
+          content:
+            name: wait-for-qwen-tts
+      - contains:
+          path: spec.template.spec.initContainers
+          any: true
+          content:
+            name: wait-for-llm
+      - contains:
+          path: spec.template.spec.initContainers
+          any: true
+          content:
+            name: wait-for-vlm
+      - contains:
+          path: spec.template.spec.initContainers
+          any: true
+          content:
+            name: wait-for-chromadb
+      - contains:
+          path: spec.template.spec.initContainers
+          any: true
+          content:
+            name: wait-for-embedding
+      - contains:
+          path: spec.template.spec.initContainers
+          any: true
+          content:
+            name: wait-for-livekit
+      - contains:
+          path: spec.template.spec.initContainers
+          any: true
+          content:
+            name: wait-for-libredesk

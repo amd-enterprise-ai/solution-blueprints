@@ -23,7 +23,7 @@ deployDemonstrationLLMs: false
 primary:
   platformDefaults:
     instinct:
-      image: "docker.io/amdenterpriseai/aim-meta-llama-llama-3-1-8b-instruct:0.11.1"
+      image: "docker.io/amdenterpriseai/aim-openai-gpt-oss-20b:0.11.1"
     radeon:
       image: "docker.io/amdenterpriseai/aim-radeon-meta-llama-llama-3-1-8b-instruct:0.12.0-preview"
 

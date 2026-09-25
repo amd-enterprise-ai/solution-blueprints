@@ -1,0 +1,114 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+suite: agent and knowledge-mcp service wiring
+templates:
+  - agent-app-deployment.yaml
+  - knowledge-mcp-deployment.yaml
+release:
+  name: rag
+tests:
+  - it: should point the agent at the knowledge-mcp SSE endpoint
+    documentSelector:
+      path: metadata.name
+      value: aimsb-agentic-rag-rag-agent-app
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: MCP_URL
+            value: "http://aimsb-agentic-rag-rag-knowledge-mcp:8000/sse"
+
+  - it: should point the agent at the in-cluster LLM
+    documentSelector:
+      path: metadata.name
+      value: aimsb-agentic-rag-rag-agent-app
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: VLLM_URL
+            value: "http://aimsb-agentic-rag-llm-rag/v1"
+
+  - it: should point the agent at the embedding service
+    documentSelector:
+      path: metadata.name
+      value: aimsb-agentic-rag-rag-agent-app
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: EMBEDDING_URL
+            value: "http://rag-aimchart-embedding:7997/v1/embeddings"
+
+  - it: should point knowledge-mcp at ChromaDB
+    documentSelector:
+      path: metadata.name
+      value: aimsb-agentic-rag-rag-knowledge-mcp
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: CHROMADB_URL
+            value: "http://rag-chromadb:8000"
+
+  - it: should point knowledge-mcp at the embedding service too
+    documentSelector:
+      path: metadata.name
+      value: aimsb-agentic-rag-rag-knowledge-mcp
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: EMBEDDING_URL
+            value: "http://rag-aimchart-embedding:7997/v1/embeddings"
+
+  # Each deployment has an init container that blocks startup until its upstreams
+  # answer. Its env is written out separately from the main container's, so the two
+  # can drift: the init container would then report a different service ready than
+  # the app actually dials, and the app would start against a dead address. These
+  # pin the init container to the same values asserted above.
+  - it: should wait for the same LLM and MCP addresses the agent dials
+    documentSelector:
+      path: metadata.name
+      value: aimsb-agentic-rag-rag-agent-app
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.initContainers
+          count: 1
+      - equal:
+          path: spec.template.spec.initContainers[0].name
+          value: wait-for-dependencies
+      - contains:
+          path: spec.template.spec.initContainers[0].env
+          content:
+            name: VLLM_URL
+            value: "http://aimsb-agentic-rag-llm-rag/v1"
+      - contains:
+          path: spec.template.spec.initContainers[0].env
+          content:
+            name: MCP_URL
+            value: "http://aimsb-agentic-rag-rag-knowledge-mcp:8000/sse"
+
+  - it: should wait for the same ChromaDB and embedding addresses knowledge-mcp dials
+    documentSelector:
+      path: metadata.name
+      value: aimsb-agentic-rag-rag-knowledge-mcp
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.initContainers
+          count: 1
+      - equal:
+          path: spec.template.spec.initContainers[0].name
+          value: wait-for-dependencies
+      - contains:
+          path: spec.template.spec.initContainers[0].env
+          content:
+            name: CHROMADB_URL
+            value: "http://rag-chromadb:8000"
+      - contains:
+          path: spec.template.spec.initContainers[0].env
+          content:
+            name: EMBEDDING_URL
+            value: "http://rag-aimchart-embedding:7997/v1/embeddings"

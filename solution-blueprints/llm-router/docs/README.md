@@ -48,10 +48,10 @@ The LLM Router is composed of the following components:
 | Router Controller | A proxy-like service responsible for routing OpenAI-compatible requests |
 | Router Classifier | A service that analyzes and classifies the user's prompt. Supports two classification approaches: embedding-based and LLM-based |
 | UI (Gradio) | Web interface for testing routing policies and sending prompts |
-| Primary AIM | Lighter-workload backend (default demo deployment: Llama 3.1 8B) |
+| Primary AIM | Lighter-workload backend (default demo deployment: gpt-oss-20b) |
 | Secondary AIM | Heavier-workload backend (default demo deployment: Llama 3.3 70B) |
 
-When deployed with demonstration LLMs (`deployDemonstrationLLMs=true`), the chart deploys two AIM backends by default: **primary** (Llama 3.1 8B) and **secondary** (Llama 3.3 70B). You can point the models at existing external LLM endpoints instead.
+When deployed with demonstration LLMs (`deployDemonstrationLLMs=true`), the chart deploys two AIM backends by default: **primary** (gpt-oss-20b) and **secondary** (Llama 3.3 70B). You can point the models at existing external LLM endpoints instead.
 
 ## LLM Router Details
 

@@ -1,0 +1,89 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# The parent chart hardcodes the in-cluster addresses of its subcharts into the
+# agent's environment (see service_wiring_test.yaml). Those assertions only prove
+# the parent is self-consistent -- they would still pass if a subchart bump
+# renamed the Service underneath. These tests render the subchart templates
+# themselves and pin the names the parent depends on, so a dependency bump that
+# breaks the contract fails here instead of at deploy time.
+suite: subchart contracts
+release:
+  name: tel
+set:
+  # The whole chart is rendered even when a suite selects a single template, so
+  # the frontend's LiveKit guard has to be satisfied here too; it is covered in
+  # frontend_livekit_test.yaml.
+  livekit.httpRoute.hostSuffix: example.com
+tests:
+  # Contract: service_wiring_test.yaml asserts LLM_BASE_URL is
+  # http://aimsb-telecom-assistant-llm-tel/v1 -- name and port must come from here.
+  - it: should expose the llm alias under the name the agent dials
+    templates:
+      - charts/llm/templates/service.yml
+    asserts:
+      - isKind:
+          of: Service
+      - equal:
+          path: metadata.name
+          value: aimsb-telecom-assistant-llm-tel
+      - equal:
+          path: spec.ports[0].port
+          value: 80
+      - equal:
+          path: spec.selector.app
+          value: aimsb-telecom-assistant-llm-tel
+
+  # Same subchart, second alias: vlm has no nameOverride, so the name falls back
+  # to the alias. Contract: VLM_BASE_URL is http://vlm-tel/v1.
+  - it: should expose the vlm alias under its aliased name
+    templates:
+      - charts/vlm/templates/service.yml
+    asserts:
+      - equal:
+          path: metadata.name
+          value: vlm-tel
+      - equal:
+          path: spec.ports[0].port
+          value: 80
+
+  - it: should route the llm service to the port the container listens on
+    templates:
+      - charts/llm/templates/service.yml
+    set:
+      llm.env_vars.AIM_PORT: 9000
+    asserts:
+      - equal:
+          path: spec.ports[0].targetPort
+          value: 9000
+
+  # stunner is pulled from https://l7mp.io/stunner, not from our registry.
+  # stunner-gateway.yaml sets only `gatewayClassName: stunner` and never names a
+  # Dataplane, so the operator falls back to the one called "default" when it
+  # provisions TURN pods. The dependency is real but invisible in the parent's
+  # own YAML: if this subchart stopped shipping that resource or renamed it, the
+  # Gateway would still render and simply never get a dataplane. Hence the pin.
+  # The operator's Deployment name and config-discovery port are stunner's own
+  # internals, which the parent does not reference, so they are not pinned.
+  - it: should provision the default stunner dataplane the gateway runs on
+    templates:
+      - charts/stunner/templates/stunner-default-dataplane.yaml
+    asserts:
+      - isKind:
+          of: Dataplane
+      - equal:
+          path: metadata.name
+          value: default
+
+  # Contract: stunner-udproute.yaml backends `{{ .Release.Name }}-livekit`, and
+  # main-deployment.yaml derives LIVEKIT_URL as ws://tel-livekit:80.
+  - it: should name the livekit service what the udproute and agent expect
+    templates:
+      - charts/livekit/templates/service.yaml
+    asserts:
+      - isKind:
+          of: Service
+      - equal:
+          path: metadata.name
+          value: tel-livekit

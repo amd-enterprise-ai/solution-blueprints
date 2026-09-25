@@ -15,8 +15,8 @@ class Settings(BaseSettings):
 
     pwd: ClassVar = Path(__file__).parent
 
-    livekit_api_key: SecretStr = SecretStr("APIhSHdhCSBtLXU")
-    livekit_api_secret: SecretStr = SecretStr("hueQUixySH0Yu6Vo6EYnLZYeIaQvhQfMLZTezKNNqgLA")
+    livekit_api_key: SecretStr
+    livekit_api_secret: SecretStr
     livekit_ws_url: WebsocketUrl
 
     llm_api_key: SecretStr = SecretStr("test_key")

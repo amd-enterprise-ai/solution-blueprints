@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MIT
 
-image: python:3.10-bullseye
+image: python:3.12-bookworm
 
 llm:
   # Use existing external AIM service instead of deploying our own

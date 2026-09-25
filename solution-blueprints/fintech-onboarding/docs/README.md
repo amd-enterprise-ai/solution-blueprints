@@ -134,7 +134,7 @@ kubectl port-forward services/${name}-aimsb-fintech-onboarding-ui 8080:8080 -n $
 1. Allow camera access when prompted by the browser.
 2. Live face capture: Click the `Start Liveness Check` button and follow the instructions.
 3. If you don’t have a US driver’s license, you can create a **test version** of one.
-   Use this [guide](https://github.com/amd-enterprise-ai/solution-blueprints/blob/main/solution-blueprints/fintech-onboarding/docs/create-test-driver-licenses.md).
+   Use [this guide](create-test-driver-licenses.md).
    **Please note**: The test driver licenses you create should be used
    **only for testing this service**. Do not use them for any other purpose or in production environments.
 4. `Upload front side (photo with face)`: Select a photo of your document that includes a face (currently supports driver’s licenses).

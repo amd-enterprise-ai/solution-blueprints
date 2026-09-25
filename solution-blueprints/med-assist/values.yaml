@@ -12,6 +12,15 @@ http_route:
     name: https
     namespace: envoy-gateway-system
 
+# Name of a Kubernetes Secret containing LiveKit credentials.
+# Create the Secret before deploying — see docs/README.md for instructions.
+# The Secret must contain these data keys:
+#   livekit-api-key    — LiveKit API key (agent and frontend env via secretKeyRef)
+#   livekit-api-secret — LiveKit API secret (agent and frontend env via secretKeyRef)
+#   keys.yaml          — LiveKit server key file only: "<livekit-api-key>: <livekit-api-secret>"
+credentials:
+  existingSecret: "med-assist-credentials"
+
 image:
   repository: "docker.io/amdenterpriseai/image-aimsb-med-assist-backend"
   tag: "{{ .Chart.Version }}"
@@ -48,8 +57,8 @@ pythonServices:
     run: python agent.py start
     port: null
     env:
-      LIVEKIT_API_KEY: "APIhSHdhCSBtLXU"
-      LIVEKIT_API_SECRET: "hueQUixySH0Yu6Vo6EYnLZYeIaQvhQfMLZTezKNNqgLA"
+      # LIVEKIT_API_KEY and LIVEKIT_API_SECRET are injected from the Secret named
+      # in credentials.existingSecret — do not set them here.
       LIVEKIT_WS_URL: ""
       LLM_API_KEY: "test-key"
       LLM_URL: ""
@@ -62,8 +71,8 @@ pythonServices:
     run: uvicorn --host 0.0.0.0 --port 7860 ui:app
     port: 7860
     env:
-      LIVEKIT_API_KEY: "APIhSHdhCSBtLXU"
-      LIVEKIT_API_SECRET: "hueQUixySH0Yu6Vo6EYnLZYeIaQvhQfMLZTezKNNqgLA"
+      # LIVEKIT_API_KEY and LIVEKIT_API_SECRET are injected from the Secret named
+      # in credentials.existingSecret — do not set them here.
       LIVEKIT_WS_URL: ""
     startupProbe:
       httpGet:
@@ -114,8 +123,12 @@ livekit:
       use_external_ip: false
       port_range_start: 50000
       port_range_end: 60000
-    keys:
-      APIhSHdhCSBtLXU: hueQUixySH0Yu6Vo6EYnLZYeIaQvhQfMLZTezKNNqgLA
+    keys: {}      # never ship keys here — loaded from Secret via storeKeysInSecret below
+    key_file: keys.yaml
+  storeKeysInSecret:
+    enabled: true
+    # Must match credentials.existingSecret. If you change the secret name, update both.
+    existingSecret: "med-assist-credentials"
 
 # =============================================================================
 # STUNner — Kubernetes-native WebRTC media gateway.

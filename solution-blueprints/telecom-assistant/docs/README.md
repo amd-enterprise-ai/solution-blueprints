@@ -111,33 +111,61 @@ cd solution-blueprints/telecom-assistant
 
 ### System Requirements
 
-#### Infrastructure
+This blueprint can be deployed on **AMD Instinct**. The blueprint requires the following cluster resources by default:
 
-- Kubernetes cluster
-- **STUNner Operator** installed on the cluster
-- Persistent storage for ChromaDB and Redis
+| Resource | Instinct |
+|----------|----------|
+| GPUs     | 5        |
+| CPUs     | 34 CPU cores |
+| RAM      | 421 GiB  |
 
-#### Application Layer (excluding AI model inference)
-
-| Resource | Requirement |
-|----------|-------------|
-| CPU      | 2–4 vCPUs   |
-| Memory   | 4–8 GB RAM  |
-| Storage  | 10–20 GB    |
-
-#### Self-Hosted AI Models
-
-If hosting AI models locally instead of using external endpoints:
-
-- 1–5 GPUs depending on the selected models, quantization strategy, and expected concurrency.
-- Additional storage for model weights and embeddings.
+> GPU count assumes all five AI model services (LLM, VLM, STT, TTS, Embedding) are deployed on-cluster. If you bring your own endpoints via `existingService`, the required GPU count reduces accordingly.
 
 ### Deployment
 
-For advanced deployment options, explore the [advanced deployment guide](./DEPLOYMENT.md). Solution Blueprints are packaged as OCI-compliant Helm charts in the Docker Hub registry and can be
+For advanced deployment options, explore the [advanced deployment guide](./DEPLOYMENT.md).
+
+#### Create namespace and credentials Secret
+
+The chart requires a Kubernetes Secret with LiveKit and LibreDesk credentials **before** running
+`helm template`. The default Secret name is `telecom-credentials`; see the [advanced deployment
+guide](./DEPLOYMENT.md#credentials) if you need a different name.
+
+Generate credentials and create the namespace and Secret. For example, using `openssl`. The `Aa-1` suffix on the LibreDesk password guarantees the required upper, lower, digit, and special mix — plain base64 omits a special character about one third of the time. The encryption key must be exactly 32 hex characters.
+
+```bash
+LIVEKIT_API_KEY="API$(openssl rand -hex 8)"
+LIVEKIT_API_SECRET="$(openssl rand -hex 32)"
+LIBREDESK_TOKEN="$(openssl rand -hex 16):$(openssl rand -hex 32)"
+LIBREDESK_SYSTEM_USER_PASSWORD="$(openssl rand -base64 24)Aa-1"
+LIBREDESK_ENCRYPTION_KEY="$(openssl rand -hex 16)"
+```
+
+Then create the Kubernetes secret:
+
+```bash
+kubectl create namespace "$namespace"
+
+kubectl create secret generic telecom-credentials \
+  --namespace "$namespace" \
+  --from-literal=livekit-api-key="$LIVEKIT_API_KEY" \
+  --from-literal=livekit-api-secret="$LIVEKIT_API_SECRET" \
+  --from-literal=keys.yaml="${LIVEKIT_API_KEY}: ${LIVEKIT_API_SECRET}" \
+  --from-literal=libredesk-token="$LIBREDESK_TOKEN" \
+  --from-literal=libredesk-system-user-password="$LIBREDESK_SYSTEM_USER_PASSWORD" \
+  --from-literal=libredesk-encryption-key="$LIBREDESK_ENCRYPTION_KEY"
+```
+
+> The `LIBREDESK_TOKEN` must be in `api_key:api_secret` format (colon-separated) — the two parts are split by the deployment seed Job and used for HTTP Basic authentication.
+
+#### Deploy
+
+Solution Blueprints are packaged as OCI-compliant Helm charts in the Docker Hub registry and can be
 deployed to a Kubernetes cluster with a single command. Define the `name` (deployment name) and the
 `namespace` (Kubernetes namespace) and also `frontend_livekit_ws_url` - variable with url to access
-to livekit, then pipe the output of `helm template` to `kubectl apply -f -`:
+to livekit, then pipe the output of `helm template` to `kubectl apply -f -`.
+
+> For instructions on how to derive `frontend_livekit_ws_url` for your cluster, see the [LiveKit WebSocket URL](./DEPLOYMENT.md#livekit-websocket-url) section in the advanced deployment guide.
 
 ```bash
 name="my-deployment"
@@ -145,6 +173,7 @@ namespace="my-namespace"
 frontend_livekit_ws_url="wss://livekit.example.com"
 helm template $name oci://registry-1.docker.io/amdenterpriseai/aimsb-telecom-assistant \
   --namespace $namespace \
+  --set "livekit.exposure.mode=httpRoute" \
   --set "mainServices.frontend.env.LIVEKIT_URL=$frontend_livekit_ws_url" \
   | kubectl apply -f - -n $namespace
 ```
@@ -163,20 +192,24 @@ Wait until all pods report `Running` and `Ready`.
 
 ### Connect to the UI
 
-To connect to the UI, port-forward to any chosen port, e.g., 3000. The UI will then be available
+This blueprint has two web interfaces. To open the Telecom Assistant UI, port-forward to any chosen port, e.g., 3000. The UI will then be available
 at [http://localhost:3000](http://localhost:3000) in your browser.
 
 ```bash
 kubectl port-forward "svc/aimsb-telecom-assistant-$name-frontend" 3000:3000 -n $namespace
 ```
 
-After deployment, open the web interface URL in your browser. The frontend supports:
+The frontend supports:
 
 - **Chat** — text-based conversation with the assistant.
 - **Voice** — real-time voice interaction via LiveKit (WebRTC).
 - **Media upload** — send photos or videos for multimodal troubleshooting.
 - **Document ingestion** — upload PDF files via the "Upload PDF" button (bottom right) to extend the
   RAG knowledge base without redeployment.
+
+#### LibreDesk (helpdesk UI)
+
+Used to view support tickets created by the agent during escalations. See [Viewing Tickets in LibreDesk](#viewing-tickets-in-libredesk) for login instructions.
 
 > Refer to [`docs/DEPLOYMENT.md`](./DEPLOYMENT.md) for full Connect to the UI instructions.
 
@@ -187,6 +220,7 @@ When you are finished, remove the deployed resources using the same deployment c
 ```bash
 helm template $name oci://registry-1.docker.io/amdenterpriseai/aimsb-telecom-assistant \
   --namespace $namespace \
+  --set "livekit.exposure.mode=httpRoute" \
   --set "mainServices.frontend.env.LIVEKIT_URL=$frontend_livekit_ws_url" \
   # ... (same parameters as deployment) ...
   | kubectl delete -f - -n $namespace
@@ -221,12 +255,20 @@ ticket in the helpdesk system (LibreDesk).
 Once a ticket is created, the agent provides the ticket ID. To view the ticket in the LibreDesk web
 interface:
 
-1. Log in to the LibreDesk web interface at your configured LibreDesk URL with username `System` and
-   the password from the environment variable `LIBREDESK_SYSTEM_USER_PASSWORD`
-> You can check the value of this default password using the command:
-> ```helm show values oci://registry-1.docker.io/amdenterpriseai/aimsb-telecom-assistant --jsonpath='{.infraServices.libredesk.env.LIBREDESK_SYSTEM_USER_PASSWORD}'```
-2. Navigate to the **Unassigned** section and select **ALL**.
-3. Search for the ticket using the provided ticket ID or filter by user details. Newly created
+1. Port-forward the LibreDesk service to your local machine:
+   ```bash
+   kubectl port-forward "svc/aimsb-telecom-assistant-$name-libredesk" 9000:9000 -n $namespace
+   ```
+2. Open [http://localhost:9000](http://localhost:9000) in your browser.
+3. Log in with:
+   - **Username:** `System`
+   - **Password:** the value stored in the `libredesk-system-user-password` key of the `telecom-credentials` Secret. Retrieve it with:
+     ```bash
+     kubectl get secret telecom-credentials -n $namespace \
+       -o jsonpath='{.data.libredesk-system-user-password}' | base64 -d
+     ```
+4. Navigate to the **Unassigned** section and select **ALL**.
+5. Search for the ticket using the provided ticket ID or filter by user details. Newly created
    tickets appear first in the list.
 
 ## Example Scenarios

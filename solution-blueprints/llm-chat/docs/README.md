@@ -32,7 +32,7 @@ The blueprint integrates **OpenWebUI** with an **AIM** LLM service.
 | Component | Role |
 |-----------|------|
 | OpenWebUI | Web chat interface and configuration |
-| AIM LLM | Inference for chat completions (default: Llama 3.1 8B) |
+| AIM LLM | Inference for chat completions (default: Gemma 4 31B IT, a multimodal vision-language model) |
 
 ### Key Features
 

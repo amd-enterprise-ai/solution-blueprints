@@ -2,6 +2,14 @@
 #
 # SPDX-License-Identifier: MIT
 
+{{/* Validate required credentials Secret */}}
+{{- if empty .Values.credentials.existingSecret }}
+{{- fail "credentials.existingSecret must be set to the name of a Kubernetes Secret containing LiveKit and LibreDesk credentials. See docs/README.md for instructions." }}
+{{- end }}
+{{- if ne .Values.credentials.existingSecret .Values.livekit.storeKeysInSecret.existingSecret }}
+{{- fail "credentials.existingSecret and livekit.storeKeysInSecret.existingSecret must refer to the same Secret name." }}
+{{- end }}
+
 {{- range $name, $svc := .Values.mainServices }}
 {{- if $svc.enabled }}
 {{- $root := $ -}}
@@ -61,6 +69,14 @@
     {{- $_ := set $env "AGENT_URL" (printf "http://%s:%s" $agentHost $agentPort) }}
   {{- end }}
 
+{{- end }}
+
+{{/* Inject LiveKit credentials from Secret for both agent and frontend */}}
+{{- $credSecret := $.Values.credentials.existingSecret }}
+{{- $_ := set $env "LIVEKIT_API_KEY" (dict "name" $credSecret "key" "livekit-api-key") }}
+{{- $_ := set $env "LIVEKIT_API_SECRET" (dict "name" $credSecret "key" "livekit-api-secret") }}
+{{- if eq $name "agent" }}
+{{- $_ := set $env "LIBREDESK_TOKEN" (dict "name" $credSecret "key" "libredesk-token") }}
 {{- end }}
 
 ---

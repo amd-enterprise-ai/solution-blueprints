@@ -133,7 +133,30 @@ This blueprint can be deployed on **AMD Instinct** (default) and **AMD Radeon**.
 
 ### Deployment
 
-For advanced deployment options, explore the [advanced deployment guide](./DEPLOYMENT.md). See the deployment docs and follow the instructions ([`docs/DEPLOYMENT.md`](./DEPLOYMENT.md)):
+#### Create credentials Secret
+
+The chart requires a Kubernetes Secret with LiveKit credentials before deployment.
+Use any credential generator you prefer — format requirements are:
+
+- **API key**: alphanumeric only (letters and digits, no spaces or special characters)
+- **API secret**: any random string of sufficient length (32+ characters recommended)
+
+```bash
+export LIVEKIT_API_KEY=<your-api-key>
+export LIVEKIT_API_SECRET=<your-api-secret>
+
+kubectl create secret generic med-assist-credentials \
+  --namespace $namespace \
+  --from-literal=livekit-api-key="$LIVEKIT_API_KEY" \
+  --from-literal=livekit-api-secret="$LIVEKIT_API_SECRET" \
+  --from-literal=keys.yaml="${LIVEKIT_API_KEY}: ${LIVEKIT_API_SECRET}"
+```
+
+#### Deploy
+
+See the deployment documentation and follow the instructions ([Deployment Guide](./DEPLOYMENT.md)):
+
+- Create the `med-assist-credentials` Secret first (see above).
 - Deploy from the OCI registry with `helm template ... | kubectl apply -f -`.
 - Set `pythonServices.frontend.env.LIVEKIT_WS_URL` to your external LiveKit WebSocket URL.
 - Optionally set `llm.existingService` and/or `qwen-asr.existingService` to reuse existing backends.
@@ -147,20 +170,54 @@ The frontend UI is exposed on port `7860` by the `frontend` service. To access t
 kubectl port-forward "svc/aimsb-med-assist-$name-frontend" 7860:7860 -n $namespace
 ```
 
+#### Usage
+
+1. Open the frontend at [http://localhost:7860](http://localhost:7860) (or your HTTPRoute URL).
+2. Select your microphone from the dropdown and connect.
+3. The three-panel consultation view appears:
+   - **Left** — Clinical alerts, populated as the conversation progresses.
+   - **Center** — Live transcript.
+   - **Right** — Report panel with a **Generate report** button.
+4. Conduct the consultation. All audio in the LiveKit room is transcribed in real time.
+5. Click **Generate report** in the right panel to generate a structured
+   report from the transcript so far:
+
+| Section | Content |
+|---------|---------|
+| **Subjective** | Patient-reported symptoms and history |
+| **Objective** | Observable or measurable findings mentioned |
+| **Assessment** | Likely diagnoses or clinical impressions |
+| **Plan** | Recommended next steps, treatments, or referrals |
+
+The report is editable.
+
+6. Click **Stop session** in the bottom bar when the consultation is complete.
+
+Throughout the session the agent periodically analyzes the transcript in the background and surfaces
+safety alerts in real time — a check is triggered every few utterances, independently of report
+generation:
+
+| Level | Examples |
+|-------|---------|
+| `critical` | Drug interactions, contraindicated treatments, urgent red-flag symptoms |
+| `warning` | Potentially missing information |
+| `info` | Fallback |
+
+
 #### Configuration Highlights
 
 - **LLM**: set `llm.existingService` to reuse an external LLM; otherwise the chart deploys the
   default LLM via the `llm` dependency.
 - **ASR (OpenAI-compatible)**: set `qwen-asr.existingService` to reuse an external ASR that exposes
   an OpenAI-compatible audio transcription API.
-- **Agent Secrets**: configure LiveKit and model access under `pythonServices.agent.env`:
-  - `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` — LiveKit credentials used by the agent.
+- **LiveKit credentials**: `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET` are injected automatically
+  from the `med-assist-credentials` Secret (see [Create credentials Secret](#create-credentials-secret) above). Do not set them in `values.yaml`.
+- **Agent configuration** (`pythonServices.agent.env`):
   - `LLM_API_KEY` — API key for the LLM backend when required by your `llm` deployment or external endpoint.
   - `STT_API_KEY` — API key for the external ASR service when using `qwen-asr.existingService`.
   - `STT_MODEL` — Model name for the external ASR service when using `qwen-asr.existingService`.
-- **Frontend Secrets**: configure LiveKit and model access under `pythonServices.frontend.env`:
+- **Frontend configuration** (`pythonServices.frontend.env`):
   - `LIVEKIT_WS_URL` — external LiveKit WebSocket URL; without this value, chart rendering fails. See [`docs/DEPLOYMENT.md`](./DEPLOYMENT.md) for details and examples.
-  - `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` — LiveKit credentials used by the frontend.
 - **Networking**:
     - `http_route.enabled=true` enables frontend HTTPRoute generation.
     - LiveKit HTTPRoute is created when `livekit.enabled=true`.
@@ -170,8 +227,8 @@ kubectl port-forward "svc/aimsb-med-assist-$name-frontend" 7860:7860 -n $namespa
       chosen **NodePort** (default `32080`) for WebSocket signaling.
     - For full details on STUNner configuration, Gateway/UDPRoute setup, and firewall rules, see
       [`docs/DEPLOYMENT.md`](./DEPLOYMENT.md).
-- **Security**: default API keys/secrets in `values.yaml` are placeholders and must be overridden
-  for production.
+- **Security**: LiveKit credentials are sourced from the `med-assist-credentials` Secret. Keep this
+  Secret secure and rotate credentials by updating the Secret and restarting affected pods.
 
 #### Model compatibility guidance
 

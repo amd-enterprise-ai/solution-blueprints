@@ -37,13 +37,67 @@ This does not work well with Enterprise clusters that often have limitations on 
 resources that
 regular users are allowed to create.
 
-An example for command-line usage:
+### Credentials
+
+The chart requires a Kubernetes Secret containing LiveKit and LibreDesk credentials to be created
+**before** running `helm template`. The default Secret name is `telecom-credentials`, configured
+via `credentials.existingSecret` in `values.yaml`.
+
+The Secret must have these data keys:
+
+| Key | Value |
+|-----|-------|
+| `livekit-api-key` | LiveKit API key |
+| `livekit-api-secret` | LiveKit API secret |
+| `keys.yaml` | Derived from the two values above — composed automatically in the `kubectl create secret` command below |
+| `libredesk-token` | LibreDesk API token in `api_key:api_secret` format (colon-separated) |
+| `libredesk-system-user-password` | LibreDesk `System` admin user password — must be 10–72 characters and include at least one uppercase letter, one lowercase letter, one number, and one special character. LibreDesk rejects a weaker password at startup. |
+| `libredesk-encryption-key` | 32-char hex key for LibreDesk at-rest encryption — generate with `openssl rand -hex 16`. **Do not rotate after first deployment** — changing this key will make previously stored LibreDesk data (OAuth tokens, SMTP credentials, etc.) unreadable. |
+
+### Generating values
+
+Generate the credentials using your preferred tool (e.g. `openssl`, Python `secrets`, or `docker run --rm livekit/livekit-server generate-keys`). Example using `openssl`. The `Aa-1` suffix on the LibreDesk password guarantees the required upper, lower, digit, and special mix. The encryption key must be exactly 32 hex characters.
+
+```bash
+LIVEKIT_API_KEY="API$(openssl rand -hex 8)"
+LIVEKIT_API_SECRET="$(openssl rand -hex 32)"
+LIBREDESK_TOKEN="$(openssl rand -hex 16):$(openssl rand -hex 32)"
+LIBREDESK_SYSTEM_USER_PASSWORD="$(openssl rand -base64 24)Aa-1"
+LIBREDESK_ENCRYPTION_KEY="$(openssl rand -hex 16)"
+```
+
+### Creating the Secret
+
+```bash
+kubectl create namespace "$namespace"
+
+kubectl create secret generic telecom-credentials \
+  --namespace "$namespace" \
+  --from-literal=livekit-api-key="$LIVEKIT_API_KEY" \
+  --from-literal=livekit-api-secret="$LIVEKIT_API_SECRET" \
+  --from-literal=keys.yaml="${LIVEKIT_API_KEY}: ${LIVEKIT_API_SECRET}" \
+  --from-literal=libredesk-token="$LIBREDESK_TOKEN" \
+  --from-literal=libredesk-system-user-password="$LIBREDESK_SYSTEM_USER_PASSWORD" \
+  --from-literal=libredesk-encryption-key="$LIBREDESK_ENCRYPTION_KEY"
+```
+
+To use a different Secret name, set both values at deploy time:
+```bash
+--set credentials.existingSecret=my-secret \
+--set livekit.storeKeysInSecret.existingSecret=my-secret
+```
+
+## Deployment
+
+Once the credentials Secret is created, deploy with the following command. See the [LiveKit WebSocket URL](#livekit-websocket-url) section below for how to derive `frontend_livekit_ws_url` for your cluster.
+
 ```bash
 name="my-deployment"
 namespace="my-namespace"
 frontend_livekit_ws_url="wss://livekit.example.com"
 helm template $name oci://registry-1.docker.io/amdenterpriseai/aimsb-telecom-assistant \
   --namespace $namespace \
+  --set "livekit.exposure.mode=httpRoute" \
   --set "mainServices.frontend.env.LIVEKIT_URL=$frontend_livekit_ws_url" \
   | kubectl apply -f - -n $namespace
 ```
@@ -65,6 +119,10 @@ Media traffic from the browser to LiveKit is routed through **STUNner** regardle
 - If this value is empty, chart rendering fails.
 - The agent service can still use in-cluster LiveKit automatically when
   `mainServices.agent.env.LIVEKIT_URL` is left empty.
+
+LiveKit signaling uses NodePort by default. To publish signaling through the Gateway instead, set
+`livekit.exposure.mode=httpRoute`. The HTTPRoute targets the default Gateway `https` in namespace
+`envoy-gateway-system`; configure `http_route.gateway` if your cluster differs.
 
 For the **frontend** (the URL the browser uses to connect to LiveKit WebSockets via the Gateway),
 the value for `LIVEKIT_URL` must be supplied when deploying; the chart cannot set it automatically.
@@ -186,16 +244,16 @@ helm template $name oci://registry-1.docker.io/amdenterpriseai/aimsb-telecom-ass
 > **WARNING**
 > Url for vlm.existingService should include '/v1'
 
-### Deploy with LiveKit
+### Deploy with LiveKit (local development)
 
-To deploy LiveKit we use official Helm chart for LiveKit.  You need to add repository to your helm repo:
+When running from a cloned copy of the repository rather than the OCI registry, LiveKit's Helm chart must be fetched locally first:
+
 ```bash
 helm repo add livekit https://helm.livekit.io
+helm dependency update
 ```
 
-Then perform dependencies update and build.
-
-Now you can execute:
+Then deploy using the local chart directory:
 
 ```bash
 name="my-deployment"
@@ -220,7 +278,7 @@ namespace="my-namespace"
 frontend_livekit_ws_url="wss://livekit.example.com"
 livekit_node="worker-gpu-01"
 
-helm template $name . \
+helm template $name oci://registry-1.docker.io/amdenterpriseai/aimsb-telecom-assistant \
   --set "mainServices.frontend.env.LIVEKIT_URL=$frontend_livekit_ws_url" \
   --set-string "livekit.nodeSelector.kubernetes\.io/hostname=$livekit_node" \
   --namespace $namespace \
@@ -242,7 +300,7 @@ Example:
 ```bash
 name="my-deployment"
 namespace="my-namespace"
-helm template $name . \
+helm template $name oci://registry-1.docker.io/amdenterpriseai/aimsb-telecom-assistant \
   --set llm.image=amdenterpriseai/aim-openai-gpt-oss-120b:<NEWER_TAG> \
   --namespace $namespace \
   | kubectl apply -f - -n $namespace
@@ -259,7 +317,9 @@ with the minimum required entities for the system to function correctly.
 LibreDesk requires two entities to be present in the database before it can process support tickets programmatically:
 
 **Agent** — A pre-created agent account is required to generate API credentials (API key and API secret). These
-credentials are used as the authorization token for LibreDesk API requests made by the Voice Agent.
+credentials are used as the authorization token for LibreDesk API requests made by the Voice Agent. The credentials
+are supplied via the `telecom-credentials` Kubernetes Secret (the `libredesk-token` key) created in the
+[Credentials](#credentials) section above.
 **Inbox** — A pre-created inbox is required because the Inbox ID is a mandatory field when creating a ticket via the
 LibreDesk API. Without an existing inbox, ticket creation requests will fail.
 
@@ -302,14 +362,17 @@ name="my-deployment"
 namespace="my-namespace"
 frontend_livekit_ws_url="wss://livekit.example.com"
 
-helm template $name . \
+helm template $name oci://registry-1.docker.io/amdenterpriseai/aimsb-telecom-assistant \
   --set "mainServices.frontend.env.LIVEKIT_URL=$frontend_livekit_ws_url" \
   --set "http_route.enabled=true" \
+  --set "livekit.exposure.mode=httpRoute" \
   --namespace $namespace \
   | kubectl apply -f - -n $namespace
 ```
 
-When `livekit.enabled=true`, the chart also creates a LiveKit HTTPRoute resource (`livekit-httproute.yaml`) targeting service `<release>-livekit` on port 80.
+When `livekit.exposure.mode=httpRoute`, the chart creates a LiveKit HTTPRoute resource
+(`livekit-httproute.yaml`) targeting service `<release>-livekit` on port 80. The default
+`nodePort` mode does not create this route.
 
 **Obtaining frontend URL pattern:**
 
@@ -321,6 +384,17 @@ echo "https://aimsb-telecom-assistant-$name$(kubectl get gtw -A -o jsonpath='{.i
 
 Use your gateway/controller tooling to resolve the exact routable hostname in your cluster.
 
+## Production Security Checklist
+
+The following values ship with defaults suitable for development and testing only. **Override all of them before deploying to a production environment.**
+
+| Value | How to override |
+|-------|----------------|
+| PostgreSQL password | `--set infraServices.libredesk.db.password=<password>` and `--set infraServices.postgres.env.POSTGRES_PASSWORD=<same-password>` |
+| STUNner TURN credentials | `--set stunner.auth.username=<username>` and `--set stunner.auth.password=<password>` |
+
+LiveKit credentials, the LibreDesk API token, the LibreDesk system user password, and the LibreDesk encryption key are all handled via the `telecom-credentials` Kubernetes Secret (see [Credentials](#credentials)).
+
 ### Clean Up
 
 When you are finished, remove the deployed resources:
@@ -328,6 +402,7 @@ When you are finished, remove the deployed resources:
 ```bash
 helm template $name oci://registry-1.docker.io/amdenterpriseai/aimsb-telecom-assistant \
   --namespace $namespace \
+  --set "livekit.exposure.mode=httpRoute" \
   --set "mainServices.frontend.env.LIVEKIT_URL=$frontend_livekit_ws_url" \
   # ... (same parameters as deployment) ...
   | kubectl delete -f - -n $namespace

@@ -1,0 +1,62 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# The parent chart hardcodes the in-cluster addresses of its subcharts into the
+# agent-app and knowledge-mcp environments (see service_wiring_test.yaml). Those
+# assertions only prove the parent is self-consistent. They would still pass if
+# a subchart bump renamed the Service underneath, exactly as a broken nameOverride
+# did in testing. These tests render the subchart templates themselves and pin the
+# names, ports, and selectors the parent depends on, so a dependency bump that
+# breaks the contract fails here instead of at deploy time.
+suite: subchart contracts
+release:
+  name: rag
+tests:
+  - it: should expose the llm alias under the name the agent dials
+    templates:
+      - charts/llm/templates/service.yml
+    asserts:
+      - isKind:
+          of: Service
+      - equal:
+          path: metadata.name
+          value: aimsb-agentic-rag-llm-rag
+      - equal:
+          path: spec.ports[0].port
+          value: 80
+      - equal:
+          path: spec.selector.app
+          value: aimsb-agentic-rag-llm-rag
+
+  - it: should expose the embedding alias under the name both components dial
+    templates:
+      - charts/embedding/templates/service.yml
+    asserts:
+      - isKind:
+          of: Service
+      - equal:
+          path: metadata.name
+          value: rag-aimchart-embedding
+      - equal:
+          path: spec.ports[0].port
+          value: 7997
+      - equal:
+          path: spec.selector.app
+          value: rag-aimchart-embedding
+
+  - it: should expose the chromadb alias under the name knowledge-mcp dials
+    templates:
+      - charts/chromadb/templates/service.yml
+    asserts:
+      - isKind:
+          of: Service
+      - equal:
+          path: metadata.name
+          value: rag-chromadb
+      - equal:
+          path: spec.ports[0].port
+          value: 8000
+      - equal:
+          path: spec.selector.app
+          value: rag-chromadb

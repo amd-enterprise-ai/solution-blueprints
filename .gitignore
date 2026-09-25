@@ -214,3 +214,6 @@ __marimo__/
 *.tgz
 Chart.lock
 solution-blueprints/mri-doc/docs/architecture-diagram.drawio
+
+# Robot Framework test output artifacts
+test-results/

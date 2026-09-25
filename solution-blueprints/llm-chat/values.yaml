@@ -90,7 +90,7 @@ llm:
   #   key: api-key
   platformDefaults:
     instinct:
-      image: "docker.io/amdenterpriseai/aim-meta-llama-llama-3-1-8b-instruct:0.11.1"
+      image: "docker.io/amdenterpriseai/aim-google-gemma-4-31b-it:0.13.0-preview"
     radeon:
       image: "docker.io/amdenterpriseai/aim-radeon-qwen-qwen3-vl-8b-instruct:0.12.0-preview"
     epyc:

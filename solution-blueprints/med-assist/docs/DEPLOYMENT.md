@@ -49,6 +49,40 @@ To uninstall:
 > **Note:** STUNner routes media traffic from the browser to LiveKit. In most setups, you no longer
 > need to open UDP ports `50000-60000` on worker nodes.
 
+## Credentials
+
+The chart requires a Kubernetes Secret with LiveKit credentials before deployment. The Secret must
+be created in the same namespace as the blueprint.
+
+Use any credential generator you prefer — format requirements are:
+
+- **API key**: alphanumeric only (letters and digits, no spaces or special characters)
+- **API secret**: any random string of sufficient length (32+ characters recommended)
+
+```bash
+export LIVEKIT_API_KEY=<your-api-key>
+export LIVEKIT_API_SECRET=<your-api-secret>
+
+kubectl create secret generic med-assist-credentials \
+  --namespace $namespace \
+  --from-literal=livekit-api-key="$LIVEKIT_API_KEY" \
+  --from-literal=livekit-api-secret="$LIVEKIT_API_SECRET" \
+  --from-literal=keys.yaml="${LIVEKIT_API_KEY}: ${LIVEKIT_API_SECRET}"
+```
+
+The default Secret name is `med-assist-credentials`. To use a different name, set both values at deploy time:
+```bash
+--set credentials.existingSecret=my-secret \
+--set livekit.storeKeysInSecret.existingSecret=my-secret
+```
+
+**How credentials are injected:**
+
+- The `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET` environment variables in the agent and frontend
+  pods are sourced via `secretKeyRef` from the `med-assist-credentials` Secret.
+- The LiveKit server mounts `keys.yaml` from the same Secret as a file and reads the key/secret
+  pair from it at startup.
+
 ## Deployment
 
 Solution Blueprints are provided as Helm Charts. The recommended approach to deploy them is to pipe the output of `helm template` to
@@ -63,7 +97,7 @@ This blueprint supports **AMD Instinct** (default) and **AMD Radeon** platforms.
 
 - [Deploy on AMD Radeon](#amd-radeon-gpu)
 
-An example for command-line usage (see **LiveKit WebSocket URL** section for how to set `frontend_livekit_ws_url`):
+An example for command-line usage (create the credentials Secret first — see [Credentials](#credentials); see **LiveKit WebSocket URL** section for how to set `frontend_livekit_ws_url`):
 
 ```bash
 name="my-deployment"
@@ -209,28 +243,22 @@ services to your existing endpoint.
 - Disable bundled LiveKit: `livekit.enabled=false`
 - Set frontend URL: `pythonServices.frontend.env.LIVEKIT_WS_URL=wss://<your-livekit-host>`
 - Set agent URL: `pythonServices.agent.env.LIVEKIT_WS_URL=wss://<your-livekit-host>`
-- Set matching credentials for both services:
-    - `pythonServices.frontend.env.LIVEKIT_API_KEY` and
-      `pythonServices.frontend.env.LIVEKIT_API_SECRET`
-    - `pythonServices.agent.env.LIVEKIT_API_KEY` and `pythonServices.agent.env.LIVEKIT_API_SECRET`
+- Put that LiveKit server's API key and secret in the `med-assist-credentials` Secret (see
+  [Credentials](#credentials)). The agent and frontend read them from there via `secretKeyRef`.
+  Do not pass `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` via `--set`.
+- To use a different Secret name, set `credentials.existingSecret=my-secret` at deploy time.
 
-Example:
+Example (Secret must already exist in `$namespace` with the external LiveKit credentials):
 
 ```bash
 name="my-deployment"
 namespace="my-namespace"
 existing_livekit_ws_url="wss://livekit.example.com"
-livekit_api_key="my-livekit-key"
-livekit_api_secret="my-livekit-secret"
 
 helm template "$name" oci://registry-1.docker.io/amdenterpriseai/aimsb-med-assist \
   --set "livekit.enabled=false" \
   --set "pythonServices.frontend.env.LIVEKIT_WS_URL=$existing_livekit_ws_url" \
   --set "pythonServices.agent.env.LIVEKIT_WS_URL=$existing_livekit_ws_url" \
-  --set "pythonServices.frontend.env.LIVEKIT_API_KEY=$livekit_api_key" \
-  --set "pythonServices.frontend.env.LIVEKIT_API_SECRET=$livekit_api_secret" \
-  --set "pythonServices.agent.env.LIVEKIT_API_KEY=$livekit_api_key" \
-  --set "pythonServices.agent.env.LIVEKIT_API_SECRET=$livekit_api_secret" \
   --namespace $namespace \
   | kubectl apply -f - -n "$namespace"
 ```
@@ -428,7 +456,6 @@ name="my-deployment"
 namespace="my-namespace"
 helm template $name oci://registry-1.docker.io/amdenterpriseai/aimsb-med-assist \
   --set llm.image=amdenterpriseai/aim-meta-llama-llama-3-3-70b-instruct:<NEWER_TAG> \
-  --set pythonServices.app.env.APP_ELEVENLABS_API_KEY="<your_11labs_key>" \
   --namespace $namespace \
   | kubectl apply -f - -n $namespace
 ```

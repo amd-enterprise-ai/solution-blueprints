@@ -28,6 +28,19 @@ evaluation data for performance monitoring and quality assessment.
 
 Media traffic from the browser to LiveKit is routed through **STUNner**.
 
+### Required: create credentials Secret
+
+Before deploying, create a Kubernetes Secret named `telecom-credentials` in your namespace.
+
+```bash
+kubectl create secret generic telecom-credentials \
+  --namespace "$namespace" \
+  --from-literal=livekit-api-key="$LIVEKIT_API_KEY" \
+  --from-literal=livekit-api-secret="$LIVEKIT_API_SECRET" \
+  --from-literal=keys.yaml="${LIVEKIT_API_KEY}: ${LIVEKIT_API_SECRET}" \
+  --from-literal=libredesk-token="$LIBREDESK_TOKEN"
+```
+
 ### Required LiveKit WebSocket URL
 
 - Set `mainServices.frontend.env.LIVEKIT_URL` to an externally reachable LiveKit WebSocket URL used by the browser to connect to LiveKit via your Gateway.
@@ -53,9 +66,9 @@ helm template $name . \
 
 - By default, LLM, STT and TTS are provided by the `llm`, `vlm`, `stt` and `tts` dependencies.
 - With **STUNner** integration, media traffic from the browser is routed through the STUNner Gateway. Direct exposure of LiveKit UDP media ports (`50000-60000`) on worker nodes is usually **not required**.
-- LiveKit signaling remains exposed via HTTPRoute (Gateway API).
+- LiveKit signaling uses NodePort by default; set `livekit.exposure.mode=httpRoute` to publish it through a Gateway.
 - Ports/env are in `values.yaml`.
-- Set secrets via `--set`/override file or Kubernetes Secret refs.
+- Credentials (LiveKit keys, LibreDesk token) are loaded from the `telecom-credentials` Kubernetes Secret.
 
 ## List of deployable services
 
@@ -82,6 +95,37 @@ helm template $name . \
 - Deployment guide: `docs/DEPLOYMENT.md`
 - Architecture diagram (light): `docs/architecture-diagram-light-scheme`
 - Architecture diagram (dark): `docs/architecture-diagram-dark-scheme`
+
+## Unit tests
+
+The suites in `tests/` render this chart's templates and assert on the resulting manifests.
+Nothing is deployed and no cluster is needed. They run with the
+[helm-unittest](https://github.com/helm-unittest/helm-unittest) plugin:
+
+```bash
+helm plugin install https://github.com/helm-unittest/helm-unittest   # once
+```
+
+From a clone of this repository, vendor the subcharts first, since `charts/` is gitignored
+and the suites assert on subchart templates:
+
+```bash
+helm dependency build
+helm unittest .
+```
+
+The suites also ship inside the published chart, so you can run them against a release you
+have pulled. The subcharts are already vendored in the package, so there is no dependency
+build step here:
+
+```bash
+helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-telecom-assistant --untar
+helm unittest ./aimsb-telecom-assistant
+```
+
+That is worth doing if you change `values.yaml` or a template for your own deployment: the
+suites pin the service names and derived URLs the components use to reach each other, so
+they will tell you if an override has broken one of those contracts.
 
 ## Terms of Use
 

@@ -6,7 +6,7 @@ apiVersion: v2
 name: aimsb-fintech-onboarding
 description: A Helm chart for deploying FinTech Onboarding on Kubernetes
 type: application
-version: 0.1.3
+version: 0.1.4
 appVersion: "1.0.0"
 maintainers:
   - name: AMD
@@ -18,7 +18,6 @@ dependencies:
     alias: vlm
 annotations:
   org.opencontainers.image.vendor: AMD
-  com.amd.aim.release.notes: "FinTech Onboarding service v0.1.0"
   com.amd.aim.description.full: "KYC System"
   com.amd.aim.description.short: "KYC onboarding workflow for fintech customer verification."
   com.amd.aim.hfToken.required: "not-applicable"

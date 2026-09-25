@@ -1,0 +1,84 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+suite: optional components and image tagging
+release:
+  name: tel
+set:
+  livekit.httpRoute.hostSuffix: example.com
+tests:
+  - it: should tag the service images with the chart version
+    templates:
+      - main-deployment.yaml
+    chart:
+      version: 9.9.9
+    documentSelector:
+      path: metadata.labels.component
+      value: bssgateway
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: "docker.io/amdenterpriseai/image-aimsb-telecom-assistant-bssgateway:9.9.9"
+
+  # The count is here as the delta, not as a fact about the defaults: disabling
+  # one service must remove exactly that one. `notEqual` alone would also pass if
+  # every Deployment disappeared, since it holds vacuously over zero documents.
+  - it: should drop a service that is disabled
+    templates:
+      - main-deployment.yaml
+    set:
+      mainServices.bssgateway.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 2
+      - notEqual:
+          path: metadata.labels.component
+          value: bssgateway
+
+  - it: should render the STUNner gateway when enabled
+    templates:
+      - stunner-gateway.yaml
+    asserts:
+      - isKind:
+          of: Gateway
+      - equal:
+          path: metadata.name
+          value: aimsb-telecom-assistant-tel-stunner-gw
+      - equal:
+          path: spec.gatewayClassName
+          value: stunner
+
+  - it: should not render STUNner resources when disabled
+    templates:
+      - stunner-gateway.yaml
+      - stunner-gatewayconfig.yaml
+      - stunner-udproute.yaml
+    set:
+      stunner.enabled: false
+      mainServices.frontend.env.LIVEKIT_URL: "wss://livekit.example.org"
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: should not render an HTTPRoute unless routing is enabled
+    templates:
+      - httproute.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: should render an HTTPRoute against the configured gateway
+    templates:
+      - httproute.yaml
+    set:
+      http_route.enabled: true
+    asserts:
+      - isKind:
+          of: HTTPRoute
+      - equal:
+          path: spec.parentRefs[0].name
+          value: https
+      - equal:
+          path: spec.parentRefs[0].namespace
+          value: envoy-gateway-system

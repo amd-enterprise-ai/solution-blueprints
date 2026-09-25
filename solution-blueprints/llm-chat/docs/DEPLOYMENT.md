@@ -134,7 +134,7 @@ helm template $name oci://registry-1.docker.io/amdenterpriseai/aimsb-llm-chat \
 
 ## Default AIM image and platform compatibility
 
-By default, the chart deploys Meta Llama 3.1 8B with this AIM: `amdenterpriseai/aim-meta-llama-llama-3-1-8b-instruct:0.11.1` for the Instinct (GPU) platform.
+By default, the chart deploys Google Gemma 4 31B IT with this AIM: `amdenterpriseai/aim-google-gemma-4-31b-it` for the Instinct (GPU) platform. The Radeon default (`aim-radeon-qwen-qwen3-vl-8b-instruct`) is also multimodal. The EPYC (CPU) default (`aim-epyc-meta-llama-llama-3-1-8b-instruct`) is text-only; deploy a vision-capable AIM there if you need image inputs on CPU.
 
 On newer GPUs, this default image may not be the best match and can fail to start or run sub-optimally.
 To choose a newer AIM or deploy a different LLM, override `llm.image` to a compatible image. See the [catalog of available AIMs](https://enterprise-ai.docs.amd.com/en/latest/aims/catalog/models.html) for options.
@@ -145,7 +145,7 @@ Example:
 name="my-deployment"
 namespace="my-namespace"
 helm template $name oci://registry-1.docker.io/amdenterpriseai/aimsb-llm-chat \
-  --set llm.image=amdenterpriseai/aim-meta-llama-llama-3-1-8b-instruct:<NEWER_TAG> \
+  --set llm.image=amdenterpriseai/aim-google-gemma-4-31b-it:<NEWER_TAG> \
   | kubectl apply -f - -n $namespace
 ```
 
@@ -185,7 +185,7 @@ helm template $name oci://registry-1.docker.io/amdenterpriseai/aimsb-llm-chat \
 The URL to access the blueprint via HTTPRoute is formed by the service name and the hostname of the gateway. Use this command to produce the URL by querying the hostname from the cluster:
 
 ```bash
-echo "https://aimsb-llm-chat-$name$(kubectl get gtw -A -o jsonpath='{.items[*].spec.listeners[?(@.name=="https")].hostname}' | tr -d \*)/"
+echo "https://aimsb-llm-chat-$name$(kubectl get gtw -A -o jsonpath='{.items[*].spec.listeners[?(@.name=="https")].hostname}' | tr -d \* | awk '{print $1}')/"
 ```
 
 ## Clean Up

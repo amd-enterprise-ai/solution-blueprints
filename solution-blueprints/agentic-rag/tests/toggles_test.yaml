@@ -1,0 +1,62 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# agent-app hardcodes the knowledge-mcp URL, so it has no meaningful behaviour
+# without that service: turning knowledgeMcp off on its own either points agent-app
+# at a Service that does not exist, or is rejected outright, depending on whether
+# the fail-fast guard is present. Neither is a contract worth pinning, so the two
+# are disabled together below and MCP_URL is deliberately not asserted here.
+suite: optional components
+release:
+  name: rag
+tests:
+  - it: should drop agent-app resources when disabled
+    templates:
+      - agent-app-deployment.yaml
+      - agent-app-service.yaml
+      - configmap.yaml
+    set:
+      agentApp.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  # agentApp goes off too: it is the only caller of the knowledge-mcp URL helper,
+  # so leaving it enabled here would test an unsupported combination rather than
+  # the toggle itself.
+  - it: should drop knowledge-mcp resources when disabled
+    templates:
+      - knowledge-mcp-deployment.yaml
+      - knowledge-mcp-service.yaml
+    set:
+      knowledgeMcp.enabled: false
+      agentApp.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: should not render an HTTPRoute unless routing is enabled
+    templates:
+      - httproute.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: should render an HTTPRoute against the configured gateway when enabled
+    templates:
+      - httproute.yaml
+    set:
+      http_route.enabled: true
+    asserts:
+      - isKind:
+          of: HTTPRoute
+      - equal:
+          path: spec.parentRefs[0].name
+          value: https
+      - equal:
+          path: spec.parentRefs[0].namespace
+          value: envoy-gateway-system
+      - equal:
+          path: spec.rules[0].backendRefs[0].port
+          value: 80

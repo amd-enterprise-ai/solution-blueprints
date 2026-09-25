@@ -55,9 +55,23 @@ spec:
           {{- if $svc.args }}
           args: {{ toYaml $svc.args | nindent 10 }}
           {{- end }}
-          {{- if $svc.env }}
+          {{- if or $svc.env (eq $name "libredesk") }}
           env:
+            {{- if $svc.env }}
             {{- include "container.env" (dict "env" $svc.env "root" $root) | nindent 12 }}
+            {{- end }}
+            {{- if eq $name "libredesk" }}
+            - name: LIBREDESK_SYSTEM_USER_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.credentials.existingSecret }}
+                  key: libredesk-system-user-password
+            - name: LIBREDESK_ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.credentials.existingSecret }}
+                  key: libredesk-encryption-key
+            {{- end }}
           {{- end }}
           ports:
             {{- range $svc.ports }}
