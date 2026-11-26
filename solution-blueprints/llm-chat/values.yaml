@@ -54,6 +54,20 @@ livenessProbe:
     port: http
   failureThreshold: 1
   periodSeconds: 10
+# Wait for the model before starting Open WebUI. This prevents a usable-looking
+# chat UI from starting while the model is unavailable.
+modelWait:
+  pollSeconds: 10
+# Resource requests and limits for the model readiness init container.
+initContainerResources:
+  requests:
+    cpu: 50m
+    memory: 32Mi
+  limits:
+    cpu: 100m
+    memory: 64Mi
+# The AIM startup probe permits 60 minutes for model loading.
+progressDeadlineSeconds: 4200
 readinessProbe:
   httpGet:
     path: /health/db

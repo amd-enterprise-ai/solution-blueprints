@@ -16,7 +16,7 @@ spec:
     {{- if $.Values.enableUI }}
     - name: {{ $name }}
       port: {{ $.Values.deployment.ports.ui }}
-      targetPort: {{ $port }}
+      targetPort: {{ $.Values.deployment.ports.api }}
     {{- end }}
     {{- else }}
     - name: {{ $name }}

@@ -1,0 +1,170 @@
+/*
+Copyright © Advanced Micro Devices, Inc., or its affiliates.
+
+SPDX-License-Identifier: MIT
+*/
+
+.wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.count {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-half-dim);
+  font-size: 13px;
+}
+
+.legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 6px;
+  color: var(--text-dim);
+  font-size: 12px;
+}
+
+.swatch {
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  margin-left: 4px;
+}
+
+.swatchBright {
+  background: var(--red);
+}
+
+.swatchDark {
+  background: var(--accent-bright);
+}
+
+.actions {
+  display: inline-flex;
+  gap: 8px;
+}
+
+/* Full column width so it lines up with the processing-stages figure below. A tall
+   scan is centred and pillarboxed against this rather than growing the tab. */
+.frame {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #000000;
+}
+
+/* Matches the rendered scan exactly, which is what makes the percentage-positioned
+   boxes line up. Its width is set inline from the scan's aspect ratio. */
+.inner {
+  position: relative;
+  line-height: 0;
+  max-width: 100%;
+}
+
+.image {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+/* A thin border keeps small regions readable as outlines; a 2px one turned a
+   4px region into a solid blob. pointer-events stay on so the box can be hovered. */
+.box {
+  position: absolute;
+  border: 1.5px solid var(--red);
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55);
+  pointer-events: auto;
+}
+
+/* Hypointense regions, in cyan rather than red, so the two kinds are told apart on a
+   greyscale scan where both would otherwise look identical. */
+.boxDark {
+  border-color: var(--accent-bright);
+}
+
+.boxDark:hover {
+  border-color: var(--accent-bright);
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.55),
+    0 0 8px rgba(51, 161, 182, 0.85);
+}
+
+.boxDark .label {
+  background: var(--accent-bright);
+  color: #04222a;
+}
+
+/* MIN_REGION_AREA is 20px, so a region can be ~4px square — an impossible hover
+   target. This invisible cushion makes every box reachable without resizing it. */
+.box::before {
+  content: "";
+  position: absolute;
+  inset: -6px;
+}
+
+/* Raised so the hovered box and its label paint above later siblings; without this
+   a label in a dense cluster is covered by the boxes that follow it in the DOM. */
+.box:hover {
+  z-index: 2;
+  border-color: var(--red-bright);
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.55),
+    0 0 8px rgba(237, 28, 36, 0.8);
+}
+
+/* Sits outside the box, above-left, so it never covers the region it labels.
+   Hidden until hover: with dozens of regions the badges overlap each other and
+   the findings underneath. The "Show numbers" toggle pins them all on. */
+.label {
+  position: absolute;
+  z-index: 1;
+  bottom: 100%;
+  /* Flush with the box, not -2px: .frame clips, so a left-edge region lost its badge. */
+  left: 0;
+  margin-bottom: 4px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: var(--red);
+  color: #ffffff;
+  font-family: var(--mono);
+  font-size: 9px;
+  line-height: 1.5;
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+  pointer-events: none;
+}
+
+.box:hover .label {
+  opacity: 1;
+}
+
+/* Pinned by the toggle. Slightly transparent so the scan still reads through a cluster. */
+.numbersOn .label {
+  opacity: 0.88;
+}
+
+.numbersOn .box:hover .label {
+  opacity: 1;
+}
+
+/* Near the top edge there is no room above, so drop it below instead. */
+.labelBelow {
+  bottom: auto;
+  top: 100%;
+  margin-top: 4px;
+  margin-bottom: 0;
+}

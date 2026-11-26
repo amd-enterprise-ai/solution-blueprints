@@ -1,0 +1,227 @@
+/*
+Copyright © Advanced Micro Devices, Inc., or its affiliates.
+
+SPDX-License-Identifier: MIT
+*/
+
+/* ============================================================================
+   Global design tokens — dark by default, with a light theme available via
+   [data-theme="light"] on <html> (see hooks/useTheme.tsx). Every dark value
+   that needs a legible light-mode counterpart (surfaces, text, status
+   pills, semantic accent colors used as text/border on their own tinted
+   background) gets one in the [data-theme="light"] override block further
+   down. Colors used only as translucent tints over the page (the -dim/-mid
+   rgba tokens) or as solid marks with their own built-in contrast (dots,
+   confidence-bar fills) don't need per-theme values -- they read fine against
+   either background without change.
+   ============================================================================ */
+
+:root {
+  /* surfaces — exact Figma values (dark, default) */
+  --bg: #0c0e12; /* main background AND column body (same color) */
+  --surface: #0c0e12; /* columns share the page background */
+  --surface-2: #13161b; /* selected note / column headers (lighter gray) */
+  --surface-3: #0d1320; /* slightly inset panels */
+  --border: #22262f; /* column 1px borders */
+  --border-b: #2a3f5a;
+
+  /* text */
+  --text: #f7f7f7; /* headers like "Clinical Notes" */
+  --text-dim: #94979c; /* middle-column note text */
+  --text-pill: #cecfd2; /* header pill labels */
+  --text-xs: #4a6080;
+
+  /* brand + accents */
+  --blue: #3b82f6;
+  --blue-action: #0086c9; /* Analyze button, + New icon */
+  --blue-bright: #38bdf8;
+  --blue-dim: rgba(59, 130, 246, 0.1);
+  --blue-mid: rgba(59, 130, 246, 0.18);
+  --cyan: #22d3ee;
+
+  /* status: "Ready" pill (blue) */
+  --ready-bg: #102a56;
+  --ready-border: #1849a9;
+  --ready-dot: #2e90fa;
+  --ready-text: #84b7ff;
+
+  /* status: "Insufficient" pill (red) */
+  --insuf-bg: #55160c;
+  --insuf-text: #fda29b;
+  --insuf-border: #912018;
+  --insuf-dot: #f04438;
+
+  /* header pill green (system status dots + "System ready" badge) */
+  --hdr-dot-green: #17b26a;
+  --sysready-bg: #053321;
+  --sysready-text: #75e0a7;
+  --sysready-border: #085d3a;
+
+  --green: #22c55e;
+  --green-dim: rgba(34, 197, 94, 0.1);
+  --green-mid: rgba(34, 197, 94, 0.18);
+
+  --red: #ef4444;
+  --red-dim: rgba(239, 68, 68, 0.1);
+  --red-mid: rgba(239, 68, 68, 0.18);
+
+  --amber: #f59e0b;
+  --amber-dim: rgba(245, 158, 11, 0.1);
+  --amber-mid: rgba(245, 158, 11, 0.18);
+
+  --purple: #a78bfa;
+  --purple-dim: rgba(167, 139, 250, 0.1);
+
+  /* entity-category colors (match legacy hl-* + cat-chip palette) */
+  --cat-symptom: #f87171;
+  --cat-disease: #a78bfa;
+  --cat-finding: #22d3ee;
+  --cat-procedure: #4ade80;
+  --cat-other: #94a3b8;
+
+  /* note-viewer banners (analyzed / insufficient) */
+  --banner-analyzed-bg: #082119;
+  --banner-insufficient-bg: #30120f;
+
+  /* subtle overlays used on top of a surface (not tied to any one hue) */
+  --subtle-border: rgba(255, 255, 255, 0.08);
+  --scrim-soft: rgba(0, 0, 0, 0.25);
+
+  /* Graph action-button hover fill (DiagnosisCard) */
+  --graph-btn-hover-bg: #17233c;
+
+  /* shadows */
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.3);
+  --shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+  --shadow-lg: 0 20px 60px rgba(0, 0, 0, 0.5);
+
+  /* radii */
+  --r-sm: 6px;
+  --r-md: 8px;
+  --r-lg: 12px;
+
+  /* type */
+  --font-sans: "Inter", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", monospace;
+
+  /* layout */
+  --header-h: 80px; /* top app header (logo bar) */
+  --col-head-h: 76px; /* per-column header row */
+  --col-radius: 12px; /* column card corners */
+  --btn-h: 36px; /* New / Analyze buttons */
+  --btn-radius: 8px;
+}
+
+/* ============================================================================
+   Light theme overrides. Only tokens that need a different value to stay
+   legible on a light background are listed here -- everything else (button
+   fills, translucent -dim/-mid tints, solid dots/bars, shadows sized for
+   accent-on-accent contrast) carries over unchanged from :root.
+   ============================================================================ */
+:root[data-theme="light"] {
+  --bg: #f5f6f8;
+  --surface: #f5f6f8;
+  --surface-2: #e9ebef;
+  --surface-3: #eef2f9;
+  --border: #d7dbe2;
+  --border-b: #c3cfdd;
+
+  --text: #14181f;
+  --text-dim: #565b63;
+  --text-pill: #3d424a;
+  --text-xs: #52657d;
+
+  --ready-bg: #e4eefc;
+  --ready-border: #a9c8ef;
+  --ready-dot: #1f6fd6;
+  --ready-text: #0b57a4;
+
+  --insuf-bg: #fdeceb;
+  --insuf-text: #b42318;
+  --insuf-border: #f3aca4;
+  --insuf-dot: #d92d20;
+
+  --sysready-bg: #e6f6ec;
+  --sysready-text: #0a7d47;
+  --sysready-border: #a6e0c0;
+
+  --green: #15803d;
+  --red: #dc2626;
+  --amber: #a15c07;
+  --purple: #6d28d9;
+
+  --cat-symptom: #b91c1c;
+  --cat-disease: #6d28d9;
+  --cat-finding: #0e7490;
+  --cat-procedure: #15803d;
+  --cat-other: #475569;
+
+  --banner-analyzed-bg: #e6f6ec;
+  --banner-insufficient-bg: #fdeceb;
+
+  --subtle-border: rgba(0, 0, 0, 0.08);
+  --scrim-soft: rgba(0, 0, 0, 0.06);
+
+  --graph-btn-hover-bg: #e3e8f0;
+
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.08);
+  --shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+  --shadow-lg: 0 20px 60px rgba(0, 0, 0, 0.16);
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  overflow: hidden;
+}
+
+/* shared thin scrollbar */
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+*::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 3px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+button {
+  font-family: inherit;
+  cursor: pointer;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.4;
+  }
+}

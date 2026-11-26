@@ -1,0 +1,9 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+frontend/node_modules
+frontend/dist
+charts
+.git
+**/.DS_Store

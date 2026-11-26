@@ -1,0 +1,46 @@
+/*
+Copyright © Advanced Micro Devices, Inc., or its affiliates.
+
+SPDX-License-Identifier: MIT
+*/
+
+:root {
+  --bg-page: #ffffff;
+  --bg-surface: #fafafa;
+  --bg-card: #f0f0ee;
+  --ink: #1a1a1a;
+  --ink-2: #6b6b6b;
+  --ink-3: #9a9793;
+  --rule: #e5e3df;
+
+  --icon-1: #181d27;
+  --icon-2: #414651;
+  --icon-3: #a4a7ae;
+
+  --accent: #2f7ff0;
+  --accent-deep: #0086c9;
+  --accent-deep-text: #026aa2;
+  --accent-soft: #edf4fe;
+  --accent-line: #bcd7f8;
+  --success: #17b26a;
+
+  --sans: "Inter", system-ui, -apple-system, sans-serif;
+  --tight: "Inter Tight", "Inter", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+
+  --dur: 0.42s;
+  --ease: cubic-bezier(0.4, 0, 0.2, 1);
+
+  --gap: 20px;
+  --w-dock: clamp(340px, 25vw, 452px);
+  --w-cart: clamp(296px, 21vw, 412px);
+
+  --z-shop: 1;
+  --z-scrim: 45;
+  --z-cart: 50;
+  --z-pdp: 60;
+  --z-order: 80;
+  --z-dock: 100;
+  --z-intro: 110;
+  --z-arch: 120;
+}

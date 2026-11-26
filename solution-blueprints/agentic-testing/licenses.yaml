@@ -1,0 +1,13 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+components:
+  - name: Playwright MCP
+    spdx: Apache-2.0
+  - name: OpenAI Python SDK
+    spdx: Apache-2.0
+  - name: Streamlit
+    spdx: Apache-2.0
+  - name: MCP (Model Context Protocol)
+    spdx: MIT

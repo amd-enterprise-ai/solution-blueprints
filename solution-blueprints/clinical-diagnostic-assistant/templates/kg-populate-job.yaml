@@ -1,0 +1,135 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# A Job has no native "wait for a Deployment's readiness" primitive the way
+# initContainers-on-the-same-pod do for files, so this pod's own initContainer polls
+# Neo4j's HTTP port directly (same unauthenticated discovery endpoint the docker-compose
+# healthcheck already relies on) before the main container -- which actually writes to
+# Neo4j -- ever starts.
+{{- if eq (include "clinical-diagnostic-assistant.neo4jEnabled" .) "true" }}
+{{- if ne (include "clinical-diagnostic-assistant.medcatEnabled" .) "true" }}
+{{- fail "neo4j.enabled requires medcat.enabled (kg-populate mounts the model-artifacts PVC, which is only created when medcat.enabled is true, to derive its concept vocabulary from MedCAT's CDB). Set both true, or set neo4j.enabled false too." }}
+{{- end }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "clinical-diagnostic-assistant.fullname" . }}-kg-populate
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "clinical-diagnostic-assistant.labels" . | nindent 4 }}
+spec:
+  backoffLimit: {{ .Values.kgPopulate.backoffLimit }}
+  template:
+    metadata:
+      labels:
+        app: {{ include "clinical-diagnostic-assistant.fullname" . }}-kg-populate
+    spec:
+      restartPolicy: OnFailure
+      # kg-populate's container runs as non-root appuser (see its Dockerfile); the
+      # snomed-release PVC is provisioned fresh and would otherwise be root-owned,
+      # same reasoning as fsGroup on ner/embedding-deployment.yaml.
+      securityContext:
+        fsGroup: 1000
+      {{- if ne (include "clinical-diagnostic-assistant.multiNodeAccess" .Values.storage.modelArtifacts.accessModes) "true" }}
+      # The model-artifacts volume is ReadWriteOnce and already mounted by the medcat pod, so
+      # this pod must run on the same node to mount it too. It stays Pending until the medcat
+      # pod is scheduled.
+      affinity:
+        podAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels:
+                  app: {{ include "clinical-diagnostic-assistant.fullname" . }}-medcat
+              topologyKey: kubernetes.io/hostname
+      {{- end }}
+      {{- include "clinical-diagnostic-assistant.imagePullSecrets" . | nindent 6 }}
+      initContainers:
+        - name: wait-for-neo4j
+          image: {{ .Values.images.alpine.repository }}:{{ .Values.images.alpine.tag }}
+          imagePullPolicy: IfNotPresent
+          resources:
+            {{- toYaml .Values.initContainerResources | nindent 12 }}
+          command:
+            - /bin/sh
+            - -c
+            - |
+              apk add --no-cache wget --quiet
+              i=0
+              until wget -qO- "{{ include "clinical-diagnostic-assistant.neo4jHttpUrl" . }}" >/dev/null 2>&1; do
+                i=$((i + 1))
+                if [ "$i" -ge 60 ]; then
+                  echo "Neo4j still unreachable after 5 minutes — failing rather than waiting forever." >&2
+                  exit 1
+                fi
+                echo "Waiting for Neo4j... ($i/60)"
+                sleep 5
+              done
+        - name: wait-for-medcat-model
+          image: {{ .Values.images.alpine.repository }}:{{ .Values.images.alpine.tag }}
+          imagePullPolicy: IfNotPresent
+          resources:
+            {{- toYaml .Values.initContainerResources | nindent 12 }}
+          command:
+            - /bin/sh
+            - -c
+            - |
+              i=0
+              until [ -f "{{ .Values.medcat.modelPackPath }}" ]; do
+                i=$((i + 1))
+                if [ "$i" -ge 540 ]; then
+                  echo "MedCAT model pack still not present after 45 minutes — failing rather than waiting forever." >&2
+                  exit 1
+                fi
+                echo "Waiting for MedCAT model pack ({{ .Values.medcat.modelPackPath }})... ($i/540)"
+                sleep 5
+              done
+          volumeMounts:
+            - name: model-artifacts
+              mountPath: /cat/models
+              readOnly: true
+      containers:
+        - name: kg-populate
+          image: {{ include "clinical-diagnostic-assistant.image" (dict "root" . "svc" .Values.images.kgPopulate) }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          env:
+            - name: NEO4J_URI
+              value: {{ include "clinical-diagnostic-assistant.neo4jBoltUrl" . | quote }}
+            - name: NEO4J_USERNAME
+              value: "neo4j"
+            - name: NEO4J_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.neo4jAuthSecret }}
+                  key: password
+            - name: UMLS_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.medcatCredentialsSecret }}
+                  key: UMLS_API_KEY
+            - name: MEDCAT_MODEL_PACK_PATH
+              value: {{ .Values.medcat.modelPackPath | quote }}
+            - name: SNOMED_RELEASE_DIR
+              value: "/artifacts/snomed_release"
+            - name: KG_MIN_TRAINING_COUNT
+              value: {{ .Values.kgPopulate.minTrainingCount | quote }}
+            - name: KG_MAX_CONCEPTS
+              value: {{ .Values.kgPopulate.maxConcepts | quote }}
+          resources:
+            {{- toYaml .Values.kgPopulate.resources | nindent 12 }}
+          volumeMounts:
+            # Mounted at the same path as the medcat container's own mount so
+            # MEDCAT_MODEL_PACK_PATH (a /cat/models/... path) resolves unchanged here.
+            - name: model-artifacts
+              mountPath: /cat/models
+              readOnly: true
+            - name: snomed-release
+              mountPath: /artifacts/snomed_release
+      volumes:
+        - name: model-artifacts
+          persistentVolumeClaim:
+            claimName: {{ include "clinical-diagnostic-assistant.fullname" . }}-model-artifacts
+        - name: snomed-release
+          persistentVolumeClaim:
+            claimName: {{ include "clinical-diagnostic-assistant.fullname" . }}-snomed-release
+{{- end }}

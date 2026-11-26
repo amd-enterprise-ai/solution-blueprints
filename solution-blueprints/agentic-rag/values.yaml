@@ -12,29 +12,46 @@ http_route:
 metadata:
   labels: {}
 
+imagePullSecrets: []
+
 # Global Environment variables for both Agent and Server
 env_vars:
+  # Enables the OpenAI-compatible embedding API.
   USE_OPENAI_COMPATIBLE_EMBEDDINGS: "true"
+  # Number of attempts for transient embedding requests.
   MAX_RETRIES: "3"
+  # Number of attempts used while discovering service models.
   INIT_RETRIES: "5"
+  # Initial delay between retries, in seconds.
   INITIAL_DELAY: "1.0"
+  # Multiplier applied to each subsequent retry delay.
   BACKOFF_FACTOR: "2.0"
+  # Target chunk size, measured in tokens when a tokenizer is available.
   CHUNK_SIZE: "300"
+  # Overlap between adjacent chunks, measured in tokens when a tokenizer is available.
   CHUNK_OVERLAP: "60"
+  # Number of chunks retrieved for each search.
   TOP_K_DOCS: "6"
+  # Maximum number of retrieval rounds allowed for one question.
+  MAX_SEARCHES: "3"
+  # Default generation temperature for questions that do not provide one.
+  LLM_TEMPERATURE: "0.0"
 
 # AGENT UI (Runs rag_app.py)
 agentApp:
   enabled: true
   image:
-    repository: python
-    tag: "3.12"
-    pullPolicy: Always
+    repository: registry-1.docker.io/amdenterpriseai/image-aimsb-agentic-rag-agent-app
+    tag: "{{ .Chart.Version }}"
+    pullPolicy: IfNotPresent
   service:
     port: 7860
   resources:
     requests: { cpu: "1", memory: "4Gi" }
     limits: { cpu: "1", memory: "4Gi" }
+  initContainerResources:
+    requests: { cpu: "10m", memory: "16Mi" }
+    limits: { cpu: "100m", memory: "64Mi" }
   storage:
     ephemeral:
       quantity: 20Gi
@@ -61,18 +78,20 @@ knowledgeMcp:
   port: 8000
   image:
     repository: python
-    tag: "3.12"
-    pullPolicy: Always
+    tag: "3.12.16-slim-bookworm"
+    pullPolicy: IfNotPresent
   resources:
     requests: { cpu: "1", memory: "2Gi" }
     limits: { cpu: "2", memory: "4Gi" }
+  initContainerResources:
+    requests: { cpu: "10m", memory: "16Mi" }
+    limits: { cpu: "100m", memory: "64Mi" }
   storage:
     ephemeral:
       quantity: 10Gi
       storageClassName: mlstorage
   readinessProbe:
-    httpGet:
-      path: /sse  # Standard FastMCP endpoint
+    tcpSocket:
       port: 8000
     # Increase delay to account for 'pip install' and 'init_model' calls
     initialDelaySeconds: 120
@@ -80,14 +99,16 @@ knowledgeMcp:
     # Increase threshold so it doesn't kill the pod while it's still installing
     failureThreshold: 10 # 10 * 10s = 100 seconds of total "warm-up" time
   startupProbe:
-    httpGet:
-      path: /sse
+    tcpSocket:
       port: 8000
     failureThreshold: 30 # 30 * 10s = 5 minutes of total "warm-up" time
     periodSeconds: 10
 
 kaiwo:
   enabled: false
+
+global:
+  platform: instinct
 
 # 2. SUBCHART DEPENDENCIES:
 
@@ -110,20 +131,45 @@ llm:
       quantity: 512Gi
   platformDefaults:
     instinct:
-      image: "docker.io/amdenterpriseai/aim-openai-gpt-oss-20b:0.11.1"
+      image: "docker.io/amdenterpriseai/aim-openai-gpt-oss-120b:0.11.1"
     radeon:
       image: "docker.io/amdenterpriseai/aim-radeon-qwen-qwen3-vl-8b-instruct:0.12.0-preview"
+    epyc:
+      image: "docker.io/amdenterpriseai/aim-epyc-meta-llama-llama-3-2-1b-instruct:0.11.0-preview"
+      gpus: 0
+      # Smaller LLM sized to share a NUMA node with embedding, ChromaDB, and app services.
+      memory: 96
+      cpus: 94
+      env_vars:
+        AIM_PRECISION: "bf16"
+        AIM_ALLOW_UNOPTIMIZED: "true"
+        HF_TOKEN:
+          name: hf-token
+          key: hf-token
 
 # Values passed to the `embedding` Subchart (aimchart-embedding)
 embedding:
   nameOverride: "aimchart-embedding"
+  platformDefaults:
+    epyc:
+      resources:
+        requests:
+          cpu: "48"
+          memory: "32Gi"
+        limits:
+          cpu: "48"
+          memory: "32Gi"
+      env_vars:
+        HF_TOKEN:
+          name: hf-token
+          key: hf-token
 
 # Values passed to the `chromadb` Subchart (aimchart-chromadb)
 chromadb:
   metadata:
     labels: {}
   image:
-    repository: "chromadb/chroma"
+    repository: "docker.io/chromadb/chroma"
     tag: "1.3.5"
   resources:
     requests: { cpu: "1", memory: "4Gi" }

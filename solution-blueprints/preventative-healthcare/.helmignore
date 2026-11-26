@@ -1,0 +1,11 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+.git
+.gitignore
+frontend/node_modules
+frontend/.npm
+frontend/.vite
+frontend/dist
+*.tsbuildinfo

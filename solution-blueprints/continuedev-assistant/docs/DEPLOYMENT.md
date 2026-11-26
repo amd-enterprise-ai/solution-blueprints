@@ -143,12 +143,6 @@ The URL to access the blueprint via HTTPRoute is formed by the service name and 
 echo "https://aimsb-continuedev-assistant-$name$(kubectl get gtw -A -o jsonpath='{.items[*].spec.listeners[?(@.name=="https")].hostname}' | tr -d \*)/"
 ```
 
-## Using Continue.dev
-
-The Continue.dev extension is installed and by default appears inside the extensions tab on the left-hand side. The user experience is probably best if you drag the extension to the right side pane (see point three [here](https://docs.continue.dev/ide-extensions/install)).
-
-To get familiar with Continue.dev features, see [the quick start guide](https://docs.continue.dev/ide-extensions/quick-start).
-
 ### Browser recommendation
 
 Note that the Continue.dev assistant and code-server functionality may not work perfectly in every browser. This has been tested with Chrome.

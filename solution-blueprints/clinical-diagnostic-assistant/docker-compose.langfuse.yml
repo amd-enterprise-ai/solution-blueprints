@@ -1,0 +1,143 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# Self-hosted Langfuse stack, gated behind the "eval" profile -- brought up together
+# with the evaluator service via the root docker-compose.yml's own "eval" profile
+# services, or run standalone with:
+# docker compose -f docker-compose.yml -f docker-compose.langfuse.yml --profile eval up -d
+#
+# Every secret below is REQUIRED (`${VAR:?...}`, no fallback): compose refuses to start
+# until it is set in .env, so no stack ever runs on shared default credentials. Generate
+# values with e.g. `openssl rand -hex 32` (see .env.example). This file is only loaded
+# for the eval harness, so these requirements never affect a plain `up` of either deployment profile.
+#
+# Object storage is NOT bundled: point LANGFUSE_S3_* at an
+# existing S3-compatible store and create the bucket there first -- Langfuse does not
+# create it. A store running on the Docker host is reachable as host.docker.internal.
+
+services:
+  langfuse-postgres:
+    image: postgres:16.15-alpine
+    profiles: ["eval"]
+    container_name: langfuse-postgres
+    environment:
+      POSTGRES_USER: langfuse
+      POSTGRES_PASSWORD: "${LANGFUSE_DB_PASSWORD:?set LANGFUSE_DB_PASSWORD in .env}"
+      POSTGRES_DB: langfuse
+    volumes:
+      - langfuse-postgres-data:/var/lib/postgresql/data
+    networks: [hc-net]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U langfuse"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  langfuse-clickhouse:
+    image: clickhouse/clickhouse-server:26.4.5-alpine
+    profiles: ["eval"]
+    container_name: langfuse-clickhouse
+    environment:
+      CLICKHOUSE_USER: langfuse
+      CLICKHOUSE_PASSWORD: "${LANGFUSE_CLICKHOUSE_PASSWORD:?set LANGFUSE_CLICKHOUSE_PASSWORD in .env}"
+      CLICKHOUSE_DB: langfuse
+    volumes:
+      - langfuse-clickhouse-data:/var/lib/clickhouse
+    networks: [hc-net]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8123/ping || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Valkey (BSD-3-Clause), Redis-protocol compatible.
+  langfuse-redis:
+    image: valkey/valkey:8.1.11-alpine
+    profiles: ["eval"]
+    container_name: langfuse-redis
+    command: ["valkey-server", "--requirepass", "${LANGFUSE_REDIS_PASSWORD:?set LANGFUSE_REDIS_PASSWORD in .env}"]
+    networks: [hc-net]
+    healthcheck:
+      test: ["CMD", "valkey-cli", "-a", "${LANGFUSE_REDIS_PASSWORD:?set LANGFUSE_REDIS_PASSWORD in .env}", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  langfuse-worker:
+    image: langfuse/langfuse-worker:4.36.1
+    profiles: ["eval"]
+    container_name: langfuse-worker
+    environment: &langfuse-env
+      DATABASE_URL: "postgresql://langfuse:${LANGFUSE_DB_PASSWORD:?set LANGFUSE_DB_PASSWORD in .env}@langfuse-postgres:5432/langfuse"
+      CLICKHOUSE_URL: "http://langfuse-clickhouse:8123"
+      CLICKHOUSE_MIGRATION_URL: "clickhouse://langfuse-clickhouse:9000"
+      CLICKHOUSE_USER: langfuse
+      CLICKHOUSE_PASSWORD: "${LANGFUSE_CLICKHOUSE_PASSWORD:?set LANGFUSE_CLICKHOUSE_PASSWORD in .env}"
+      CLICKHOUSE_CLUSTER_ENABLED: "false"
+      REDIS_CONNECTION_STRING: "redis://:${LANGFUSE_REDIS_PASSWORD:?set LANGFUSE_REDIS_PASSWORD in .env}@langfuse-redis:6379"
+      # External S3-compatible store (not bundled); the bucket must already exist.
+      LANGFUSE_S3_EVENT_UPLOAD_BUCKET: "${LANGFUSE_S3_BUCKET:-langfuse}"
+      LANGFUSE_S3_EVENT_UPLOAD_REGION: "${LANGFUSE_S3_REGION:-auto}"
+      LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: "${LANGFUSE_S3_ENDPOINT:?set LANGFUSE_S3_ENDPOINT in .env (external S3-compatible store)}"
+      LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID: "${LANGFUSE_S3_ACCESS_KEY:?set LANGFUSE_S3_ACCESS_KEY in .env}"
+      LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY: "${LANGFUSE_S3_SECRET_KEY:?set LANGFUSE_S3_SECRET_KEY in .env}"
+      LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE: "${LANGFUSE_S3_FORCE_PATH_STYLE:-true}"
+      SALT: "${LANGFUSE_SALT:?set LANGFUSE_SALT in .env}"
+      ENCRYPTION_KEY: "${LANGFUSE_ENCRYPTION_KEY:?set LANGFUSE_ENCRYPTION_KEY in .env (64 hex chars, openssl rand -hex 32)}"
+      # No anonymous usage telemetry to the Langfuse vendor, and no self-service sign-up
+      # (only the headless-initialised admin user below can log in).
+      TELEMETRY_ENABLED: "${LANGFUSE_TELEMETRY_ENABLED:-false}"
+      AUTH_DISABLE_SIGNUP: "${LANGFUSE_AUTH_DISABLE_SIGNUP:-true}"
+      # Headless initialization (self-hosted-only feature) -- provisions org/project/user/API
+      # keys automatically against an EMPTY database on first boot; a no-op on every later
+      # restart once these already exist.
+      LANGFUSE_INIT_ORG_ID: "${LANGFUSE_INIT_ORG_ID:-aimsb-clinical-diagnostic-assistant}"
+      LANGFUSE_INIT_ORG_NAME: "${LANGFUSE_INIT_ORG_NAME:-AIMSB Clinical Diagnostic Assistant}"
+      LANGFUSE_INIT_PROJECT_ID: "${LANGFUSE_INIT_PROJECT_ID:-ddx-eval}"
+      LANGFUSE_INIT_PROJECT_NAME: "${LANGFUSE_INIT_PROJECT_NAME:-DDx Evaluation}"
+      # Set to the SAME values as LANGFUSE_PUBLIC_KEY/LANGFUSE_SECRET_KEY below -- single
+      # source of truth, nothing to copy after the fact once bootstrap completes.
+      LANGFUSE_INIT_PROJECT_PUBLIC_KEY: "${LANGFUSE_PUBLIC_KEY:?set LANGFUSE_PUBLIC_KEY in .env}"
+      LANGFUSE_INIT_PROJECT_SECRET_KEY: "${LANGFUSE_SECRET_KEY:?set LANGFUSE_SECRET_KEY in .env}"
+      LANGFUSE_INIT_USER_EMAIL: "${LANGFUSE_INIT_USER_EMAIL:-admin@example.com}"
+      LANGFUSE_INIT_USER_NAME: "${LANGFUSE_INIT_USER_NAME:-Admin}"
+      LANGFUSE_INIT_USER_PASSWORD: "${LANGFUSE_INIT_USER_PASSWORD:?set LANGFUSE_INIT_USER_PASSWORD in .env}"
+      # eval-nginx's Docker-assigned IP on hc-net (the SSRF guard requires an
+      # explicit allowlist for private-range webhook targets). Docker assigns it at
+      # container creation, so set it in .env after the first `up` (see .env.example);
+      # empty rejects all webhook calls. Recreating eval-nginx may change the address.
+      LANGFUSE_WEBHOOK_WHITELISTED_IPS: "${LANGFUSE_WEBHOOK_WHITELISTED_IPS:-}"
+    depends_on:
+      langfuse-postgres: { condition: service_healthy }
+      langfuse-clickhouse: { condition: service_healthy }
+      langfuse-redis: { condition: service_healthy }
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks: [hc-net]
+
+  langfuse-web:
+    image: langfuse/langfuse:4.36.1
+    profiles: ["eval"]
+    container_name: langfuse-web
+    environment:
+      <<: *langfuse-env
+      NEXTAUTH_URL: "${LANGFUSE_PUBLIC_URL:-http://localhost:3000}"
+      NEXTAUTH_SECRET: "${LANGFUSE_NEXTAUTH_SECRET:?set LANGFUSE_NEXTAUTH_SECRET in .env}"
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${LANGFUSE_PORT:-3000}:3000"
+    depends_on:
+      langfuse-worker: { condition: service_started }
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks: [hc-net]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://$(hostname):3000/api/public/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+volumes:
+  langfuse-postgres-data:
+  langfuse-clickhouse-data:

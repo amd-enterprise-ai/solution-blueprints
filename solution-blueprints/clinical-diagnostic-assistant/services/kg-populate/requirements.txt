@@ -1,0 +1,13 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# 2.8.6, not the 1.x line: the model packs this project downloads (named
+# v2_<...>, with a cdb/ directory + .schema.json/.serialised_by markers inside) are
+# MedCAT v2 format (medcat 2.8.6's CAT.load_cdb() in medcat/cat.py expects exactly
+# that cdb/ subfolder layout; medcat 1.13.0 expects a flat cdb.dat file and cannot
+# read this). v2's base install (no extras) also has zero pkg_resources usage and
+# imports AdamW directly from torch.optim, so it needs no compatibility workarounds.
+medcat==2.8.6
+neo4j==5.26.0
+requests==2.32.3

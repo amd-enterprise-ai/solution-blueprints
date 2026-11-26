@@ -65,6 +65,27 @@ limits:
   value: {{ .Values.deployment.ports.api | quote }}
 - name: TRANSLATE_BASE_URL
   value: "http://127.0.0.1:{{ .Values.deployment.ports.api }}/"
+- name: MAX_AUDIO_UPLOAD_BYTES
+  value: {{ .Values.audio.maxUploadBytes | int | quote }}
+- name: MAX_AUDIO_DURATION_SECONDS
+  value: {{ .Values.audio.maxDurationSeconds | quote }}
+{{- if (index .Values "qwen-asr" "enabled") }}
+{{/* Qwen ASR Service Configuration */}}
+{{- $asr := dict
+      "Values" (merge (dict) (index .Values "qwen-asr"))
+      "Release" .Release
+      "Chart" (dict "Name" "qwen-asr")
+-}}
+- name: ASR_ENABLED
+  value: "true"
+- name: ASR_BASE_URL
+  value: {{ include "aimchart-qwen-asr.url" $asr | quote }}
+- name: ASR_MODEL
+  value: {{ (index .Values "qwen-asr").model | quote }}
+{{- else }}
+- name: ASR_ENABLED
+  value: "false"
+{{- end }}
 {{- range $key, $value := .Values.env_vars }}
 {{- if (typeIs "string" $value) }}
 - name: {{ $key }}

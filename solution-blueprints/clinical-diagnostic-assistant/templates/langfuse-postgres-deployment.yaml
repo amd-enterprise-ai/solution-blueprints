@@ -1,0 +1,68 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+{{- if .Values.evaluator.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "clinical-diagnostic-assistant.fullname" . }}-langfuse-postgres
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "clinical-diagnostic-assistant.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+    rollingUpdate: null
+  selector:
+    matchLabels:
+      app: {{ include "clinical-diagnostic-assistant.fullname" . }}-langfuse-postgres
+  template:
+    metadata:
+      labels:
+        app: {{ include "clinical-diagnostic-assistant.fullname" . }}-langfuse-postgres
+    spec:
+      {{- include "clinical-diagnostic-assistant.imagePullSecrets" . | nindent 6 }}
+      containers:
+        - name: langfuse-postgres
+          image: {{ .Values.images.langfusePostgres.repository }}:{{ .Values.images.langfusePostgres.tag }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          ports:
+            - containerPort: 5432
+          env:
+            - name: POSTGRES_USER
+              value: "langfuse"
+            - name: POSTGRES_DB
+              value: "langfuse"
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.langfuseSecret }}
+                  key: POSTGRES_PASSWORD
+          resources:
+            {{- toYaml .Values.langfuse.postgres.resources | nindent 12 }}
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "langfuse"]
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 5
+          livenessProbe:
+            exec:
+              command: ["pg_isready", "-U", "langfuse"]
+            initialDelaySeconds: 10
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 5
+          volumeMounts:
+            - name: langfuse-postgres-data
+              mountPath: /var/lib/postgresql/data
+      volumes:
+        - name: langfuse-postgres-data
+          persistentVolumeClaim:
+            claimName: {{ include "clinical-diagnostic-assistant.fullname" . }}-langfuse-postgres-data
+{{- end }}

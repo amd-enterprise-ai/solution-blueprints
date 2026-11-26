@@ -1,0 +1,111 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+{{/*
+Caption-text (BGE-M3) and keyframe-image (CLIP) embeddings, served with ROCm vLLM.
+
+Both models run in one container because amd.com/gpu is a whole-device resource: two pods
+each requesting a GPU are scheduled onto two different GPUs, so one card means one container.
+*/}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "blueprint.embed.name" . }}
+  labels:
+    {{- include "release.labels" . | nindent 4 }}
+    app.kubernetes.io/component: embed
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: {{ include "blueprint.embed.name" . }}
+  template:
+    metadata:
+      labels:
+        app: {{ include "blueprint.embed.name" . }}
+        app.kubernetes.io/component: embed
+    spec:
+      {{- include "blueprint.imagePullSecrets" . | nindent 6 }}
+      containers:
+        - name: embed
+          image: {{ .Values.embed.image | quote }}
+          command:
+            - /bin/bash
+            - -c
+            - |
+              set -euo pipefail
+              vllm serve {{ .Values.embed.textModel | quote }} \
+                --runner pooling \
+                --port {{ .Values.embed.textPort }} \
+                --gpu-memory-utilization {{ .Values.embed.gpuMemoryUtilization }} &
+              vllm serve {{ .Values.embed.imageModel | quote }} \
+                --runner pooling \
+                --port {{ .Values.embed.imagePort }} \
+                --gpu-memory-utilization {{ .Values.embed.gpuMemoryUtilization }} &
+              # Hybrid retrieval needs both servers, so neither is allowed to outlive the other.
+              wait -n
+              echo "an embedding server exited, restarting the pod" >&2
+              exit 1
+          env:
+            - name: VLLM_USE_TRITON_FLASH_ATTN
+              value: "0"
+            {{- if .Values.hfTokenSecret }}
+            - name: HF_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.hfTokenSecret }}
+                  key: HF_TOKEN
+            {{- end }}
+          ports:
+            - name: text
+              containerPort: {{ .Values.embed.textPort }}
+            - name: image
+              containerPort: {{ .Values.embed.imagePort }}
+          readinessProbe:
+            exec:
+              command:
+                - /bin/bash
+                - -c
+                - >-
+                  curl -sf localhost:{{ .Values.embed.textPort }}/health &&
+                  curl -sf localhost:{{ .Values.embed.imagePort }}/health
+            initialDelaySeconds: 60
+            periodSeconds: 15
+            failureThreshold: 120
+          resources:
+            {{- toYaml .Values.embed.resources | nindent 12 }}
+          volumeMounts:
+            - name: dshm
+              mountPath: /dev/shm
+            - name: model-cache
+              mountPath: /root/.cache/huggingface
+      volumes:
+        - name: dshm
+          emptyDir:
+            medium: Memory
+            sizeLimit: {{ .Values.embed.shmSize | quote }}
+        - name: model-cache
+          emptyDir:
+            sizeLimit: {{ .Values.embed.modelCacheSize | quote }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "blueprint.embed.name" . }}
+  labels:
+    {{- include "release.labels" . | nindent 4 }}
+    app.kubernetes.io/component: embed
+spec:
+  type: ClusterIP
+  selector:
+    app: {{ include "blueprint.embed.name" . }}
+  ports:
+    - name: text
+      port: {{ .Values.embed.textPort }}
+      targetPort: text
+    - name: image
+      port: {{ .Values.embed.imagePort }}
+      targetPort: image

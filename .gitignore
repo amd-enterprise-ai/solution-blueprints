@@ -213,7 +213,7 @@ __marimo__/
 # Helm library chart installation artifacts
 *.tgz
 Chart.lock
-solution-blueprints/mri-doc/docs/architecture-diagram.drawio
+solution-blueprints/mri-analysis/docs/architecture-diagram.drawio
 
 # Robot Framework test output artifacts
 test-results/

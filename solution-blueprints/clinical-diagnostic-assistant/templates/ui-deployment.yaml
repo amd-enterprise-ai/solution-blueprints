@@ -1,0 +1,55 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "clinical-diagnostic-assistant.fullname" . }}-ui
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "clinical-diagnostic-assistant.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels:
+      app: {{ include "clinical-diagnostic-assistant.fullname" . }}-ui
+  template:
+    metadata:
+      labels:
+        app: {{ include "clinical-diagnostic-assistant.fullname" . }}-ui
+    spec:
+      {{- include "clinical-diagnostic-assistant.imagePullSecrets" . | nindent 6 }}
+      containers:
+        - name: ui
+          image: {{ include "clinical-diagnostic-assistant.image" (dict "root" . "svc" .Values.images.ui) }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          ports:
+            - containerPort: {{ .Values.ports.ui }}
+          resources:
+            {{- toYaml .Values.ui.resources | nindent 12 }}
+          volumeMounts:
+            - name: nginx-config
+              mountPath: /etc/nginx/conf.d/ui.conf
+              subPath: ui.conf
+              readOnly: true
+          livenessProbe:
+            httpGet:
+              path: /nginx-health
+              port: {{ .Values.ports.ui }}
+            initialDelaySeconds: 10
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /nginx-health
+              port: {{ .Values.ports.ui }}
+            initialDelaySeconds: 10
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 3
+      volumes:
+        - name: nginx-config
+          configMap:
+            name: {{ include "clinical-diagnostic-assistant.fullname" . }}-ui-nginx

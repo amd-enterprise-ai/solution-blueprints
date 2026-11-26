@@ -1,0 +1,12 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# Only Dockerfile inputs: src/ (backend) and frontend/ (UI sources).
+*
+!src/*.py
+!src/*.json
+!src/requirements.txt
+!frontend/
+frontend/node_modules/
+frontend/dist/

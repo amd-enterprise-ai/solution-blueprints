@@ -1,0 +1,74 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "clinical-diagnostic-assistant.fullname" . }}-orchestrator
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "clinical-diagnostic-assistant.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels:
+      app: {{ include "clinical-diagnostic-assistant.fullname" . }}-orchestrator
+  template:
+    metadata:
+      labels:
+        app: {{ include "clinical-diagnostic-assistant.fullname" . }}-orchestrator
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+    spec:
+      {{- include "clinical-diagnostic-assistant.imagePullSecrets" . | nindent 6 }}
+      containers:
+        - name: orchestrator
+          image: {{ include "clinical-diagnostic-assistant.image" (dict "root" . "svc" .Values.images.orchestrator) }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          ports:
+            - containerPort: {{ .Values.ports.orchestrator }}
+          envFrom:
+            - configMapRef:
+                name: {{ include "clinical-diagnostic-assistant.fullname" . }}-config
+          {{- if or (eq (include "clinical-diagnostic-assistant.graphEnabled" .) "true") .Values.medgemma.apiKeySecretRef .Values.medgemma.apiKey }}
+          env:
+            {{- if eq (include "clinical-diagnostic-assistant.graphEnabled" .) "true" }}
+            - name: NEO4J_USERNAME
+              value: "neo4j"
+            - name: NEO4J_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.neo4jAuthSecret }}
+                  key: password
+            {{- end }}
+            {{- if or .Values.medgemma.apiKeySecretRef .Values.medgemma.apiKey }}
+            - name: LLM_API_KEY
+              {{- if .Values.medgemma.apiKeySecretRef }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.medgemma.apiKeySecretRef.name }}
+                  key: {{ .Values.medgemma.apiKeySecretRef.key }}
+              {{- else }}
+              value: {{ .Values.medgemma.apiKey | quote }}
+              {{- end }}
+            {{- end }}
+          {{- end }}
+          resources:
+            {{- toYaml .Values.orchestrator.resources | nindent 12 }}
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: {{ .Values.ports.orchestrator }}
+            initialDelaySeconds: 20
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: {{ .Values.ports.orchestrator }}
+            initialDelaySeconds: 20
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 3

@@ -1,0 +1,104 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+{{/* Main Deployment definition for the video-intelligence blueprint. */}}
+{{- define "blueprint.deployment" -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "release.fullname" . }}
+  labels:
+    {{- include "release.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "release.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "release.selectorLabels" . | nindent 8 }}
+    spec:
+      {{- include "blueprint.imagePullSecrets" . | nindent 6 }}
+      initContainers:
+      {{- with .Values.samples }}
+      {{- $preload := compact (.preload | default list) }}
+      {{- if $preload }}
+      - name: copy-samples
+        image: {{ printf "%s:%s" (tpl .image.repository $) (tpl .image.tag $) | quote }}
+        command: ["/copy-samples", "/workload/samples"]
+        args:
+          {{- range $preload }}
+          - {{ base . | quote }}
+          {{- end }}
+        resources:
+          {{- toYaml .resources | nindent 10 }}
+        volumeMounts:
+        - name: ephemeral-storage
+          mountPath: /workload
+      {{- end }}
+      {{- end }}
+      - name: wait-for-dependencies
+        image: curlimages/curl:8.8.0
+        command: ['sh', '-c']
+        args:
+        - |
+          # Each wait is bounded and non-fatal, so a slow-loading model or the optional
+          # tracker cannot stop the app from serving.
+          retries={{ .Values.dependencyWait.retries }}
+          track_retries={{ .Values.dependencyWait.trackerRetries }}
+          wait_for() {
+            url="$1"; name="$2"; max="$3"; i=0
+            while [ "$i" -lt "$max" ]; do
+              if curl -s -f -o /dev/null "$url"; then echo "$name ready"; return 0; fi
+              i=$((i + 1)); sleep 5
+            done
+            echo "WARNING: $name not ready after $((max * 5))s; starting anyway"
+          }
+          echo "Waiting for backend services (bounded; app starts regardless)..."
+          {{- $cdb := dict "Values" (merge (dict) .Values.chromadb) "Release" .Release "Chart" (dict "Name" "chromadb") }}
+          wait_for "{{ include "aim-chromadb.url" $cdb }}/api/v2/heartbeat" "ChromaDB" "$retries"
+          {{- $llm := dict "Values" (merge (dict) .Values.llm) "Release" .Release "Chart" (dict "Name" "llm") }}
+          wait_for "{{ include "aimchart-llm.url" $llm }}/models" "LLM" "$retries"
+          wait_for "http://{{ include "blueprint.vlm.name" . }}:{{ .Values.vlm.port }}/v1/models" "VLM" "$retries"
+          wait_for "{{ include "blueprint.embedText.url" . }}/health" "Text embeddings" "$retries"
+          wait_for "{{ include "blueprint.embedImage.url" . }}/health" "Image embeddings" "$retries"
+          wait_for "http://{{ include "blueprint.track.name" . }}:{{ .Values.track.port }}/health" "Tracker (optional)" "$track_retries"
+          echo "Dependency checks complete; starting app"
+        resources:
+          {{- toYaml .Values.dependencyWait.resources | nindent 10 }}
+      containers:
+        - name: {{ .Chart.Name }}
+          image: {{ printf "%s:%s" (tpl .Values.image.repository .) (tpl .Values.image.tag .) | quote }}
+          imagePullPolicy: {{ .Values.imagePullPolicy | quote }}
+          command: ["python", "-m", "uvicorn", "app:app", "--host", "0.0.0.0", "--port", "{{ .Values.deployment.ports.http }}"]
+          ports:
+            {{- range $key, $value := .Values.deployment.ports }}
+            - name: {{ $key }}
+              containerPort: {{ $value }}
+            {{- end }}
+          env:
+            {{- include "blueprint.container.env" . | nindent 12 }}
+          {{- if .Values.startupProbe }}
+          startupProbe:
+            {{- toYaml .Values.startupProbe | nindent 12 -}}
+          {{- end }}
+          {{- if .Values.livenessProbe }}
+          livenessProbe:
+            {{- toYaml .Values.livenessProbe | nindent 12 -}}
+          {{- end }}
+          {{- if .Values.readinessProbe }}
+          readinessProbe:
+            {{- toYaml .Values.readinessProbe | nindent 12 -}}
+          {{- end }}
+          resources:
+            {{- include "blueprint.container.resources" . | nindent 12 }}
+          volumeMounts:
+            {{- include "blueprint.container.volumeMounts" . | nindent 12 }}
+      volumes:
+        {{- include "blueprint.container.volumes" . | nindent 8 }}
+{{- end }}
+
+{{/* Entrypoint: render the deployment defined above. */}}
+{{- include "blueprint.deployment" . -}}

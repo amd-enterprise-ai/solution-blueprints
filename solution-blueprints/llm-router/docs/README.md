@@ -48,10 +48,11 @@ The LLM Router is composed of the following components:
 | Router Controller | A proxy-like service responsible for routing OpenAI-compatible requests |
 | Router Classifier | A service that analyzes and classifies the user's prompt. Supports two classification approaches: embedding-based and LLM-based |
 | UI (Gradio) | Web interface for testing routing policies and sending prompts |
-| Primary AIM | Lighter-workload backend (default demo deployment: gpt-oss-20b) |
-| Secondary AIM | Heavier-workload backend (default demo deployment: Llama 3.3 70B) |
+| Embedding AIM | Embedding-based classifier backend (default: `intfloat/multilingual-e5-large-instruct` on Instinct and Radeon) |
+| Primary AIM | Lighter-workload backend (default: GPT-OSS 20B on Instinct, Llama 3.1 8B Instruct on Radeon) |
+| Secondary AIM | Heavier-workload backend (default: Llama 3.3 70B Instruct on Instinct, Qwen3-VL 8B Instruct on Radeon) |
 
-When deployed with demonstration LLMs (`deployDemonstrationLLMs=true`), the chart deploys two AIM backends by default: **primary** (gpt-oss-20b) and **secondary** (Llama 3.3 70B). You can point the models at existing external LLM endpoints instead.
+When deployed with demonstration LLMs (`deployDemonstrationLLMs=true`), the chart deploys the primary and secondary AIM backends listed in the table above. You can point the models at existing external LLM endpoints instead.
 
 ## LLM Router Details
 
@@ -182,7 +183,7 @@ embedding:
 
 ## Getting Started
 
-This is a quick start guide on how to deploy the blueprint. For advanced options, such as connecting to existing LLM endpoints, configuring routing rules, or enabling HTTPRoute access, see [Deploying Solution Blueprints with Helm](https://enterprise-ai.docs.amd.com/en/latest/solution-blueprints/deployment.html) or explore the [advanced deployment guide](./DEPLOYMENT.md).
+This is a quick start guide on how to deploy the blueprint. For advanced options, such as connecting to existing LLM endpoints, configuring routing rules, enabling HTTPRoute access, or running the embedding service on CPU instead of GPU, see [Deploying Solution Blueprints with Helm](https://enterprise-ai.docs.amd.com/en/latest/solution-blueprints/deployment.html) or explore the [advanced deployment guide](./DEPLOYMENT.md).
 
 ### Prerequisites
 
@@ -196,7 +197,7 @@ This blueprint can be deployed on **AMD Instinct** (default) and **AMD Radeon**.
 | CPUs | 4 CPU cores | 4 CPU cores |
 | RAM | 192 Gi | 32 Gi |
 
-For demo deployment with self-hosted LLMs (`deployDemonstrationLLMs=true`), plan for **3 GPUs** total (2 demonstration LLMs + 1 embedding service). If you use external LLM endpoints via `models` configuration, GPU requirements for those services are defined by their own deployments.
+For demo deployment with self-hosted LLMs (`deployDemonstrationLLMs=true`), plan for **3 GPUs** total (2 demonstration LLMs + 1 embedding service). You can run the embedding service on CPUs instead to reduce the number of GPUs used; see [Running the Embedding Service on CPU](./DEPLOYMENT.md#running-the-embedding-service-on-cpu). If you use external LLM endpoints via `models` configuration, GPU requirements for those services are defined by their own deployments.
 
 To deploy to the Kubernetes cluster, ensure the following prerequisites are met:
 
@@ -205,7 +206,7 @@ To deploy to the Kubernetes cluster, ensure the following prerequisites are met:
 
 ### Deployment
 
-For advanced deployment options, explore the [advanced deployment guide](./DEPLOYMENT.md). Solution Blueprints are packaged as OCI-compliant Helm charts in the Docker Hub registry and can be deployed to a Kubernetes cluster with a single command. Define the `name` (deployment name) and the `namespace` (Kubernetes namespace), then pipe the output of `helm template` to `kubectl apply -f -`.
+Solution Blueprints are packaged as OCI-compliant Helm charts in the Docker Hub registry and can be deployed to a Kubernetes cluster with a single command. Define the `name` (deployment name) and the `namespace` (Kubernetes namespace), then pipe the output of `helm template` to `kubectl apply -f -`.
 
 Find the deployment command below. The examples set `deployDemonstrationLLMs=true` to deploy with self-hosted AIM backends.
 
@@ -225,7 +226,7 @@ helm template $name oci://registry-1.docker.io/amdenterpriseai/aimsb-llm-router 
 
 #### AMD Radeon (GPU)
 
-When deployed with demonstration LLMs (`deployDemonstrationLLMs=true`), the chart deploys two AIM backends by default: **primary** (Llama 3.1 8B) and **secondary** (Qwen3 VL 8B). The primary Radeon AIM is a **gated** model, so provide a Hugging Face token through a Kubernetes secret.
+The primary Radeon AIM (Llama 3.1 8B Instruct) is a **gated** model, so provide a Hugging Face token through a Kubernetes secret.
 
 ```bash
 name="my-deployment"

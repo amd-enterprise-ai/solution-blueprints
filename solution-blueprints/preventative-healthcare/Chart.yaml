@@ -6,7 +6,7 @@ apiVersion: v2
 name: aimsb-preventative-healthcare
 description: Preventative Healthcare blueprint
 type: application
-version: 0.2.4
+version: 0.3.1
 maintainers:
 - name: AMD
   url: https://www.amd.com/
@@ -20,4 +20,6 @@ annotations:
   com.amd.aim.description.full: "This is a multi-agent system built on top of AutoGen agents designed to automate and optimize preventative healthcare outreach. It uses multiple agents, large language models (LLMs) and asynchronous programming to streamline the process of identifying patients who meet specific screening criteria and generating personalized outreach emails."
   com.amd.aim.description.short: "Multi-agent preventive healthcare outreach system that identifies screening candidates and drafts personalized emails."
   com.amd.aim.hfToken.required: "not-applicable"
-  com.amd.aim.title: "Preventative Healthcare Application"
+  com.amd.aim.title: "Preventative Healthcare"
+  com.amd.aim.tags: "agentic, multi-agent"
+  com.amd.aim.verticals: "healthcare-and-life-sciences"

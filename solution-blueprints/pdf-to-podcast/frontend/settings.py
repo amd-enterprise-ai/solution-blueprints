@@ -23,6 +23,7 @@ TEST_USER_ID: Final[str] = "test-userid"
 MAX_RETRIES: Final[int] = 5
 RETRY_DELAY: Final[int] = 1
 MAX_WAIT_TIMEOUT: Final[int] = 40 * 60  # 40 minutes in seconds
+CANCEL_POLL_INTERVAL: Final[float] = 1.0
 
 # WebSocket settings
 WS_RECONNECT_DELAY: Final[float] = 1.0
@@ -36,8 +37,6 @@ DEFAULT_VOICE_SPEAKER_2: Final[str] = os.getenv("DEFAULT_VOICE_SPEAKER_2", "Aide
 # Podcast settings
 DEFAULT_PODCAST_NAME: Final[str] = "pdf-to-podcast-test"
 DEFAULT_DURATION: Final[int] = 2
-DEFAULT_SPEAKER_1_NAME: Final[str] = os.getenv("DEFAULT_SPEAKER_1_NAME", "Ryan").strip("\"'").strip()
-DEFAULT_SPEAKER_2_NAME: Final[str] = os.getenv("DEFAULT_SPEAKER_2_NAME", "Aiden").strip("\"'").strip()
 
 # Gradio
 GRADIO_CACHE_DIR: Final[str] = get_upload_folder()

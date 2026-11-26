@@ -45,8 +45,6 @@ def get_llm_response(llm: BaseChatModel, system_prompt: str, human_prompts: list
         messages.append(HumanMessagePromptTemplate.from_template(human_prompt))
     prompt_template = ChatPromptTemplate.from_messages(messages)
     prompt = prompt_template.invoke(context)
-    # print(prompt)  # for debugging
-
     # Query LLM and return response
     response = llm.invoke(prompt)
     return response

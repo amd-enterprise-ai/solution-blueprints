@@ -1,0 +1,40 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+services:
+  orchestrator:
+    build:
+      context: ../services/orchestrator
+      dockerfile: Dockerfile
+    image: "${REGISTRY:?Must set REGISTRY}/${ORG:?Must set ORG}/image-aimsb-clinical-diagnostic-assistant-orchestrator:${TAG:?Must set TAG}"
+
+  ner:
+    build:
+      context: ../services/ner
+      dockerfile: Dockerfile
+    image: "${REGISTRY:?Must set REGISTRY}/${ORG:?Must set ORG}/image-aimsb-clinical-diagnostic-assistant-ner:${TAG:?Must set TAG}"
+
+  embedding:
+    build:
+      context: ../services/embedding
+      dockerfile: Dockerfile
+    image: "${REGISTRY:?Must set REGISTRY}/${ORG:?Must set ORG}/image-aimsb-clinical-diagnostic-assistant-embedding:${TAG:?Must set TAG}"
+
+  ui:
+    build:
+      context: ../services/ui
+      dockerfile: Dockerfile
+    image: "${REGISTRY:?Must set REGISTRY}/${ORG:?Must set ORG}/image-aimsb-clinical-diagnostic-assistant-ui:${TAG:?Must set TAG}"
+
+  kg-populate:
+    build:
+      context: ../services/kg-populate
+      dockerfile: Dockerfile
+    image: "${REGISTRY:?Must set REGISTRY}/${ORG:?Must set ORG}/image-aimsb-clinical-diagnostic-assistant-kg-populate:${TAG:?Must set TAG}"
+
+  evaluator:
+    build:
+      context: ../services/evaluator
+      dockerfile: Dockerfile
+    image: "${REGISTRY:?Must set REGISTRY}/${ORG:?Must set ORG}/image-aimsb-clinical-diagnostic-assistant-evaluator:${TAG:?Must set TAG}"

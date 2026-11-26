@@ -22,11 +22,11 @@ AMD Solution Blueprints are packaged as [helm charts](https://helm.sh/) for depl
   <img alt="Agentic Testing consists of three components: an LLM server for test reasoning, a Playwright MCP server for browser automation, and a Streamlit UI server for the application itself." src="architecture-diagram-light-scheme.png">
 </picture>
 
-The user enters test specifications in Gherkin format (Given-When-Then syntax) through the Streamlit web UI. The UI provides real-time feedback during test execution, displaying live logs and results as the agent interacts with the browser via Playwright MCP.
+The user enters test specifications in Gherkin format (Given-When-Then syntax) through the Streamlit web UI. The agent interprets those specifications with an AMD Inference Microservice (AIM). The UI provides real-time feedback during test execution, displaying live logs and results as the agent interacts with the browser via Playwright MCP.
 
 | Component | Role |
 | --- | --- |
-| LLM Service | OpenAI-compatible endpoint (AIM vLLM or external), used for test reasoning and interpretation |
+| LLM Service | OpenAI-compatible endpoint (AIM vLLM or external), used for test reasoning and interpretation (default: GPT-OSS 120B on Instinct, Qwen3-VL 8B Instruct on Radeon) |
 | Playwright MCP Server | Exposes browser automation tools via Model Context Protocol |
 | Streamlit UI | Web interface |
 | Testing Agent | Python-based orchestrator that connects LLM reasoning with MCP browser automation |
@@ -63,7 +63,7 @@ To deploy to the Kubernetes cluster, ensure the following prerequisites are met:
 
 ### Deployment
 
-For advanced deployment options, explore the [advanced deployment guide](./DEPLOYMENT.md). Solution Blueprints are packaged as OCI-compliant Helm charts in the Docker Hub registry and can be deployed to a Kubernetes cluster with a single command. Define the `name` (deployment name) and the `namespace` (Kubernetes namespace), then pipe the output of `helm template` to `kubectl apply -f -`.
+Solution Blueprints are packaged as OCI-compliant Helm charts in the Docker Hub registry and can be deployed to a Kubernetes cluster with a single command. Define the `name` (deployment name) and the `namespace` (Kubernetes namespace), then pipe the output of `helm template` to `kubectl apply -f -`.
 
 Find the deployment command below. Note: You can create a namespace using `kubectl create namespace <my-namespace>`.
 

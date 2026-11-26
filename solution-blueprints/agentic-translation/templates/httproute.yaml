@@ -41,6 +41,7 @@ spec:
       backendRequest: 3600s
       request: 3605s
 
+  {{- if .Values.enableUI }}
   # --- UI component (Catch-all)
   - matches:
     - path: { type: PathPrefix, value: / }
@@ -57,4 +58,5 @@ spec:
     timeouts:
       backendRequest: 3600s
       request: 3605s
+  {{- end }}
 {{- end }}

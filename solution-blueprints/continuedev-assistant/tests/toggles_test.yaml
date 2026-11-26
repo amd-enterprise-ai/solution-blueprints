@@ -1,0 +1,143 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+suite: optional components
+release:
+  name: cda
+tests:
+  - it: should deploy both bundled llms by default
+    templates:
+      - charts/chatLLM/templates/deployment.yml
+      - charts/autocompleteLLM/templates/deployment.yml
+    asserts:
+      - hasDocuments:
+          count: 1
+
+  # Chart.yaml gates the autocompleteLLM dependency on `condition:
+  # autocomplete.enabled`, so turning the feature off has to remove the whole
+  # GPU workload, not just stop the app from calling it -- otherwise a second
+  # model sits deployed and unused. The dependency condition drops the subchart
+  # before rendering entirely, so its template paths don't exist for this render
+  # and a `templates:` filter naming them errors outright.
+  #
+  # Asserted WITHOUT a documentSelector on purpose. A name-based selector needs
+  # `skipEmptyTemplates` to tolerate zero matches, and that option makes
+  # helm-unittest skip the assertion rather than evaluate it -- so the test
+  # passed even when nothing matched, including if the workload came back under
+  # a different name. With no selector the assertion has to hold for every
+  # rendered document instead, which is the property actually wanted here:
+  # nothing anywhere may carry this name.
+  #
+  # NOTE: main-container.env is not gated the same way. AIM_AUTOCOMPLETE_BASE_URL
+  # and friends still render in deployment.yaml pointing at a Service that no
+  # longer exists once this dependency is dropped; only the generated
+  # config.yaml (gated by `{{- if .Values.autocomplete.enabled }}` around the
+  # second models entry) keeps the app from actually dialling it. That distinction
+  # is real but happens inside a heredoc this suite cannot assert on.
+  - it: should remove the autocomplete llm's service and deployment when the feature is disabled
+    set:
+      autocomplete.enabled: false
+    asserts:
+      - notEqual:
+          path: metadata.name
+          value: qwen2-5-coder-7b-cda
+
+  # Pairs with the test above: that one proves the autocomplete workload is
+  # gone, this one proves the render was not simply empty and that dropping the
+  # autocomplete dependency did not take the chat one with it. No
+  # `skipEmptyTemplates` here either -- if the chat Service and Deployment ever
+  # vanished, zero matches has to surface as "document not found" rather than a
+  # silently skipped assertion.
+  - it: should not exclude the chat llm when only autocomplete is disabled
+    set:
+      autocomplete.enabled: false
+    documentSelector:
+      path: metadata.name
+      value: qwen3-32b-cda
+      matchMany: true
+    asserts:
+      # hasDocuments counts per matched template, not a grand total: one
+      # matching Service and one matching Deployment, so count 1 twice.
+      - hasDocuments:
+          count: 1
+
+  - it: should render a plain Deployment by default
+    templates:
+      - deployment.yaml
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: Deployment
+
+  # Kaiwo does not replace the workload, it wraps it: the same Deployment spec
+  # is nested under a KaiwoService so the operator can schedule it onto GPU
+  # nodes. An empty or reshaped spec.deployment would still be valid YAML and
+  # would apply cleanly.
+  - it: should nest the same Deployment inside a KaiwoService when kaiwo is enabled
+    templates:
+      - deployment.yaml
+    set:
+      kaiwo.enabled: true
+    asserts:
+      - isKind:
+          of: KaiwoService
+      - equal:
+          path: spec.deployment.kind
+          value: Deployment
+      - equal:
+          path: spec.deployment.spec.selector.matchLabels.app
+          value: aimsb-continuedev-assistant-cda
+
+  - it: should not expose the app outside the cluster by default
+    templates:
+      - httproute.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  # The Service always names its container port "http" and exposes it on port
+  # 80 (service.yaml), which is what this pins on the httproute side.
+  - it: should route to the configured gateway on the service's http port
+    templates:
+      - httproute.yaml
+    set:
+      http_route.enabled: true
+    asserts:
+      - isKind:
+          of: HTTPRoute
+      - equal:
+          path: spec.parentRefs[0].name
+          value: https
+      - equal:
+          path: spec.parentRefs[0].namespace
+          value: envoy-gateway-system
+      - equal:
+          path: spec.rules[0].backendRefs[0].port
+          value: 80
+
+  # persistent_storage is off by default: enabling it must add the extra mount
+  # and volume without disturbing the three that are always present.
+  - it: should not mount a user pvc unless persistent storage is enabled
+    templates:
+      - deployment.yaml
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.containers[0].volumeMounts
+          count: 3
+
+  - it: should add the user pvc mount when persistent storage is enabled
+    templates:
+      - deployment.yaml
+    set:
+      persistent_storage.enabled: true
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.containers[0].volumeMounts
+          count: 4
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: pvc-user
+            mountPath: /workload/user

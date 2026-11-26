@@ -1,0 +1,57 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# The entrypoint seeds code-server's settings by copying a file off a
+# ConfigMap mounted into the pod. Four things have to agree and none of them
+# is validated by Kubernetes: the ConfigMap's name, the volume that
+# references it, the path that volume is mounted at, and the literal path the
+# entrypoint copies from. A renamed data key or a moved mount path renders
+# valid YAML, schedules normally, and then fails inside the container -- and
+# because the entrypoint runs under `bash -e`, the copy failing takes the
+# whole pod down rather than degrading quietly.
+suite: config volume contract
+release:
+  name: cda
+tests:
+  - it: should mount the ConfigMap the chart actually creates
+    templates:
+      - configmap.yaml
+      - deployment.yaml
+    asserts:
+      - equal:
+          path: metadata.name
+          value: aimsb-continuedev-assistant-cda
+        template: configmap.yaml
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: workload-mount
+            configMap:
+              name: aimsb-continuedev-assistant-cda
+        template: deployment.yaml
+
+  # Asserted with `equal` rather than isNotNullOrEmpty: the latter passes
+  # vacuously when the key is absent, so renaming the key would leave this
+  # green while the entrypoint's copy failed at startup.
+  - it: should publish the settings file the entrypoint copies
+    templates:
+      - configmap.yaml
+    asserts:
+      - equal:
+          path: data["default_settings.json"]
+          value: |
+            { "continue.enableNextEdit": false }
+
+  - it: should copy the settings file from the path the volume is mounted at
+    templates:
+      - deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: workload-mount
+            mountPath: /workload/mount
+      - matchRegex:
+          path: spec.template.spec.containers[0].args[0]
+          pattern: cp /workload/mount/default_settings\.json

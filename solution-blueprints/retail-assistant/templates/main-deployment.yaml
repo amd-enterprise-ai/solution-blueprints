@@ -1,0 +1,229 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+  #
+  # SPDX-License-Identifier: MIT
+
+{{- $credSecret := .Values.credentials.existingSecret | default "" -}}
+{{- if eq $credSecret "" }}
+{{- fail "credentials.existingSecret must be set to the name of a Kubernetes Secret containing postgres-admin-password, postgres-product-search-password, and redis-password. See docs/DEPLOYMENT.md for instructions." }}
+{{- end }}
+
+{{- range $name, $svc := .Values.mainServices }}
+{{- if $svc.enabled }}
+{{- $root := $ -}}
+{{- $fullname := include "release.componentName" (dict "root" $root "name" $name) -}}
+{{- $releaseFullname := include "release.fullname" $ -}}
+{{- $env := merge (dict) (default (dict) $svc.env) -}}
+{{- $redisHost := include "release.componentName" (dict "root" $ "name" "redis") -}}
+{{- $assistantHost := include "release.componentName" (dict "root" $ "name" "assistant-server") -}}
+{{- $assistantPort := (index $.Values.mainServices "assistant-server").port | toString -}}
+{{- $assistantUrl := printf "http://%s:%s" $assistantHost $assistantPort -}}
+{{- $productSearchHost := include "release.componentName" (dict "root" $ "name" "product-search") -}}
+{{- $productSearchPort := (index $.Values.mainServices "product-search").port | toString -}}
+{{- $productSearchUrl := printf "http://%s:%s" $productSearchHost $productSearchPort -}}
+{{- $safetyGateHost := include "release.componentName" (dict "root" $ "name" "safety-gate") -}}
+{{- $safetyGatePort := (index $.Values.mainServices "safety-gate").port | toString -}}
+{{- $safetyGateUrl := printf "http://%s:%s" $safetyGateHost $safetyGatePort -}}
+{{- $sessionStoreHost := include "release.componentName" (dict "root" $ "name" "session-store") -}}
+{{- $sessionStorePort := (index $.Values.mainServices "session-store").port | toString -}}
+{{- $sessionStoreUrl := printf "http://%s:%s" $sessionStoreHost $sessionStorePort -}}
+{{- $postgresHost := include "release.componentName" (dict "root" $ "name" "postgres") -}}
+{{- $bootstrapEnv := dict -}}
+
+{{- if eq $name "assistant-server" }}
+  {{- $urls := include "retail.serviceUrls" (dict "root" $) | fromYaml -}}
+  {{- $computed := dict
+        "LLM_BASE_URL"          $urls.llm
+        "VLM_BASE_URL"          $urls.vlm
+        "PRODUCT_SEARCH_URL"    $productSearchUrl
+        "SAFETY_GATE_URL"       $safetyGateUrl
+        "SESSION_STORE_URL"     $sessionStoreUrl
+  -}}
+  {{- $env = merge $env $computed -}}
+{{- end }}
+
+{{- if eq $name "product-search" }}
+  {{- $urls := include "retail.serviceUrls" (dict "root" $) | fromYaml -}}
+  {{- $computed := dict
+        "CHROMA_URL"     $urls.chromadb
+        "EMBEDDINGS_URL" (printf "%s/v1" $urls.embedding)
+        "CLIP_URL"       (printf "%s/v1" $urls.clip)
+        "POSTGRES_HOST"  $postgresHost
+        "SELF_BASE_URL"  $productSearchUrl
+  -}}
+  {{- $env = merge $env $computed -}}
+  {{- $_ := set $env "POSTGRES_PASSWORD" (dict "name" $credSecret "key" "postgres-product-search-password") -}}
+  {{- $_ := set $env "POSTGRES_ADMIN_PASSWORD" (dict "name" $credSecret "key" "postgres-admin-password") -}}
+  {{- /* bootstrap-db initContainer below gets the admin creds too; the
+         main container never does -- see product_search/ps_db.py's module
+         docstring. */ -}}
+  {{- $bootstrapEnv = merge (dict) $env -}}
+  {{- $env = omit $env "POSTGRES_ADMIN_USER" "POSTGRES_ADMIN_PASSWORD" -}}
+{{- end }}
+
+{{- if eq $name "safety-gate" }}
+  {{- $urls := include "retail.serviceUrls" (dict "root" $) | fromYaml -}}
+  {{- $computed := dict
+        "LLM_BASE_URL" $urls.llm
+  -}}
+  {{- $env = merge $env $computed -}}
+{{- end }}
+
+{{- if eq $name "session-store" }}
+  {{- $computed := dict
+        "REDIS_HOST"    $redisHost
+        "POSTGRES_HOST" $postgresHost
+  -}}
+  {{- $env = merge $env $computed -}}
+  {{- $_ := set $env "POSTGRES_PASSWORD" (dict "name" $credSecret "key" "postgres-admin-password") -}}
+  {{- $_ := set $env "REDIS_PASSWORD" (dict "name" $credSecret "key" "redis-password") -}}
+{{- end }}
+
+
+{{- if eq $name "frontend" }}
+
+  {{- if or (not (hasKey $env "ASSISTANT_SERVER_URL")) (eq (get $env "ASSISTANT_SERVER_URL") "") }}
+    {{- $_ := set $env "ASSISTANT_SERVER_URL" $assistantUrl }}
+  {{- end }}
+
+  {{- if or (not (hasKey $env "PRODUCT_SEARCH_URL")) (eq (get $env "PRODUCT_SEARCH_URL") "") }}
+    {{- $_ := set $env "PRODUCT_SEARCH_URL" $productSearchUrl }}
+  {{- end }}
+
+  {{- if or (not (hasKey $env "SESSION_STORE_URL")) (eq (get $env "SESSION_STORE_URL") "") }}
+    {{- $_ := set $env "SESSION_STORE_URL" $sessionStoreUrl }}
+  {{- end }}
+
+{{- end }}
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fullname }}
+  labels:
+    app: {{ $fullname }}
+    component: {{ $name }}
+    chart: {{ $.Chart.Name }}
+    {{- range $key, $value := $.Values.metadata.labels }}
+    {{ $key }}: {{ $value | quote }}
+    {{- end }}
+spec:
+  replicas: {{ default 1 $svc.replicas }}
+  selector:
+    matchLabels:
+      app: {{ $fullname }}
+  template:
+    metadata:
+      labels:
+        app: {{ $fullname }}
+        component: {{ $name }}
+    spec:
+      {{- if $.Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- range $.Values.imagePullSecrets }}
+        - name: {{ .name | quote }}
+        {{- end }}
+      {{- end }}
+
+      {{- if eq $name "assistant-server" }}
+      {{- $urls := include "retail.serviceUrls" (dict "root" $) | fromYaml }}
+      initContainers:
+        {{- range $w := list
+              (dict "name" "llm" "url" (printf "%s/models" $urls.llm))
+              (dict "name" "vlm" "url" (printf "%s/models" $urls.vlm)) }}
+        {{- include "retail.waitHttp" $w | nindent 8 }}
+        {{- end }}
+        {{- /* No wait-for-redis here: redis is a best-effort cache owned by
+               session-store (see ss_cache.py), not a dependency of
+               assistant-server itself -- assistant-server never talks to it
+               directly, so blocking pod startup on it defeats the whole
+               point of "best-effort". */}}
+        {{- include "retail.waitTcp" (dict "name" "product-search" "host" $productSearchHost "port" $productSearchPort) | nindent 8 }}
+        {{- include "retail.waitTcp" (dict "name" "safety-gate"    "host" $safetyGateHost    "port" $safetyGatePort) | nindent 8 }}
+        {{- include "retail.waitTcp" (dict "name" "session-store"  "host" $sessionStoreHost  "port" $sessionStorePort) | nindent 8 }}
+      {{- end }}
+
+      {{- if eq $name "product-search" }}
+      {{- $urls := include "retail.serviceUrls" (dict "root" $) | fromYaml }}
+      initContainers:
+        {{- range $w := list
+              (dict "name" "chromadb"  "url" (printf "%s/api/v2/heartbeat" $urls.chromadb))
+              (dict "name" "embedding" "url" (printf "%s/v1/models" $urls.embedding))
+              (dict "name" "clip"      "url" (printf "%s/v1/models" $urls.clip)) }}
+        {{- include "retail.waitHttp" $w | nindent 8 }}
+        {{- end }}
+        {{- include "retail.waitTcp" (dict "name" "postgres" "host" $postgresHost "port" 5432) | nindent 8 }}
+        - name: bootstrap-db
+          {{- if $svc.image }}
+          image: "{{ $svc.image.repository }}:{{ tpl $svc.image.tag $ }}"
+          {{- end }}
+          imagePullPolicy: {{ default $.Values.imagePullPolicy $svc.imagePullPolicy | quote }}
+          command: ["sh", "-c"]
+          args:
+            - |
+              set -e
+              cd /app
+              python ps_bootstrap.py
+          env:
+            {{- include "container.env" (dict "env" $bootstrapEnv "root" $root) | nindent 12 }}
+            {{- include "container.env" (dict "env" $.Values.env_vars "root" $root) | nindent 12 }}
+      {{- end }}
+
+      {{- if eq $name "safety-gate" }}
+      {{- $urls := include "retail.serviceUrls" (dict "root" $) | fromYaml }}
+      initContainers:
+        {{- include "retail.waitHttp" (dict "name" "llm" "url" (printf "%s/models" $urls.llm)) | nindent 8 }}
+      {{- end }}
+
+      {{- if eq $name "frontend" }}
+      initContainers:
+        {{- include "retail.waitTcp" (dict "name" "assistant-server" "host" $assistantHost "port" $assistantPort) | nindent 8 }}
+        {{- include "retail.waitTcp" (dict "name" "product-search"   "host" $productSearchHost "port" $productSearchPort) | nindent 8 }}
+      {{- end }}
+
+      {{- if eq $name "session-store" }}
+      initContainers:
+        {{- include "retail.waitTcp" (dict "name" "postgres" "host" $postgresHost "port" 5432) | nindent 8 }}
+      {{- end }}
+
+      containers:
+        - name: {{ $name }}
+          {{- if $svc.image }}
+          image: "{{ $svc.image.repository }}:{{ tpl $svc.image.tag $ }}"
+          {{- end }}
+          imagePullPolicy: {{ default $.Values.imagePullPolicy $svc.imagePullPolicy | quote }}
+          command: ["sh", "-c"]
+          args:
+            - |
+              set -e
+              mkdir -p /app
+              cd /app
+              {{ $svc.run }}
+          env:
+            {{- include "container.env" (dict "env" $env "root" $root) | nindent 12 }}
+            {{- include "container.env" (dict "env" $.Values.env_vars "root" $root) | nindent 12 }}
+          {{- if $svc.port }}
+          ports:
+            - name: http
+              containerPort: {{ $svc.port }}
+          {{- end }}
+          {{- if $svc.livenessProbe }}
+          livenessProbe:
+            {{- $svc.livenessProbe | toYaml | nindent 12 -}}
+          {{- end }}
+          {{- if $svc.readinessProbe }}
+          readinessProbe:
+            {{- $svc.readinessProbe | toYaml | nindent 12 -}}
+          {{- end }}
+          {{- if $svc.startupProbe }}
+          startupProbe:
+            {{- $svc.startupProbe | toYaml | nindent 12 -}}
+          {{- end }}
+          resources:
+            {{- toYaml (default $.Values.resources $svc.resources) | nindent 12 }}
+          volumeMounts:
+            {{- include "container.volumeMounts" (dict "workload" (default false $svc.ephemeralStorage)) | nindent 12 }}
+      volumes:
+        {{- include "container.volumes" (dict "root" $root "name" $name "workload" (default false $svc.ephemeralStorage)) | nindent 8 }}
+{{ end }}
+{{ end }}

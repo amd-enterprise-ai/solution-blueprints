@@ -1,0 +1,15 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+docker/
+src/
+
+.git/
+*.log
+*.tmp
+*.cache
+
+# IDE
+.idea/
+.vscode/

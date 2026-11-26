@@ -1,0 +1,33 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+components:
+  - name: FastAPI
+    spdx: MIT
+  - name: LangGraph
+    spdx: MIT
+  - name: ChromaDB
+    spdx: Apache-2.0
+  - name: PostgreSQL
+    spdx: PostgreSQL
+  - name: Redis
+    spdx: BSD-3-Clause
+  - name: Pydantic
+    spdx: MIT
+  - name: httpx
+    spdx: BSD-3-Clause
+  - name: uvicorn
+    spdx: BSD-3-Clause
+  - name: asyncpg
+    spdx: Apache-2.0
+  - name: Pillow
+    spdx: MIT-CMU
+  - name: python-multipart
+    spdx: Apache-2.0
+  - name: React
+    spdx: MIT
+  - name: ReactDOM
+    spdx: MIT
+  - name: PapaParse
+    spdx: MIT

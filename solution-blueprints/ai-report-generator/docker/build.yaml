@@ -1,0 +1,13 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# Build configuration for the application image.
+# The image tag is kept in sync with the chart version.
+
+services:
+  app:
+    build:
+      context: ../
+      dockerfile: ./docker/app.Dockerfile
+    image: "${REGISTRY:?Must set REGISTRY}/${ORG:?Must set ORG}/image-aimsb-ai-report-generator-app:${TAG:?Must set TAG}"

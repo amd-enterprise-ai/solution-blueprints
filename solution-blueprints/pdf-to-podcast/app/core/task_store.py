@@ -176,6 +176,8 @@ class TaskStore:
         statuses = {snap.status for snap in record.services.values() if snap.status is not None}
         if not statuses or statuses == {TaskStatus.PENDING}:
             return TaskStatus.PENDING
+        if TaskStatus.CANCELLED in statuses:
+            return TaskStatus.CANCELLED
         if TaskStatus.FAILED in statuses:
             return TaskStatus.FAILED
         if statuses.issuperset({TaskStatus.COMPLETED}) and len(statuses) == 1:

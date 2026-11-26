@@ -14,6 +14,7 @@ metadata:
     {{- end }}
 spec:
   replicas: 1
+  progressDeadlineSeconds: {{ .Values.progressDeadlineSeconds }}
   selector:
     matchLabels:
       app: {{ include "release.fullname" . }}
@@ -22,6 +23,23 @@ spec:
       labels:
         app: {{ include "release.fullname" . }}
     spec:
+      initContainers:
+        - name: wait-for-model
+          command: ["bash", "-e", "-u", "-o", "pipefail", "-c"]
+          args:
+            - |
+              auth=()
+              if [ -n "${OPENAI_API_KEYS:-}" ]; then auth=(-H "Authorization: Bearer ${OPENAI_API_KEYS}"); fi
+              until curl -fsS -o /dev/null -m 5 "${auth[@]}" "${OPENAI_API_BASE_URLS%/}/models"; do
+                echo "Waiting for model endpoint ${OPENAI_API_BASE_URLS%/}/models..."
+                sleep {{ .Values.modelWait.pollSeconds }}
+              done
+          env:
+            {{- include "container.env" . | nindent 12 }}
+          image: {{ .Values.image | quote }}
+          imagePullPolicy: {{ default "Always" .Values.imagePullPolicy | quote }}
+          resources:
+            {{- toYaml .Values.initContainerResources | nindent 12 }}
       containers:
         - name: {{ .Chart.Name }}
           {{- if .Values.entrypoint }}

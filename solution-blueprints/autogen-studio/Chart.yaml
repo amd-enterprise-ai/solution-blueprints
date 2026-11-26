@@ -9,7 +9,7 @@ type: application
 maintainers:
 - name: AMD
   url: https://www.amd.com/
-version: 0.5.6
+version: 0.5.9
 appVersion: "0.4.2.2"
 dependencies:
 - name: aimchart-llm
@@ -22,3 +22,5 @@ annotations:
   com.amd.aim.description.full: "A no-code visual interface for building agentic AI workflows. Design, test, and deploy AI agents that autonomously perform complex tasks by combining language models with custom tools and multi-step workflows."
   com.amd.aim.description.short: "No-code visual platform to design, test, and deploy agentic AI workflows with language models and tools."
   com.amd.aim.hfToken.required: "not-applicable"
+  com.amd.aim.tags: "agentic, multi-agent, no-code"
+  com.amd.aim.verticals: "software-development-tools"

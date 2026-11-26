@@ -1,0 +1,194 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+http_route:
+  enabled: false
+  gateway:
+    name: https
+    namespace: envoy-gateway-system
+
+metadata:
+  labels: {}
+
+# Application image (FastAPI backend + React UI), built by CI from the Dockerfile via
+# docker/build.yaml. Repository and tag are rendered with tpl: the name derives from the
+# chart name and the tag tracks the chart version, so neither repeats the blueprint name.
+image:
+  repository: "registry-1.docker.io/amdenterpriseai/image-{{ .Chart.Name }}-app"
+  tag: "{{ .Chart.Version }}"
+imagePullPolicy: Always
+imagePullSecrets: []
+# Example:
+# - name: my-registry-secret
+
+# Application configuration (segmentation, retrieval, recursive summary). The domain prompt and
+# chunk/keyframe settings are also editable at runtime from the UI.
+env_vars:
+  CHUNK_SECONDS: "10"
+  FRAMES_PER_CHUNK: "8"
+  SCENE_FANIN: "5"
+  RETRIEVAL_TOP_K: "20"
+  HYBRID_TOP_N: "12"
+  # A video with no more segments than this is answered from its whole timeline instead of
+  # by similarity search, which otherwise drops answers on videos of near-identical segments.
+  FULL_SCAN_MAX_SEGMENTS: "150"
+  ANSWER_MAX_TOKENS: "4096"
+  ANALYSIS_MAX_TOKENS: "8192"
+  # Longest side of the frames handed to the VLM. Small detail, such as a crack in a mug on
+  # a conveyor, is a few pixels wide once a 1080p frame is scaled down, and below roughly
+  # this width it is gone before the model sees it. Lowering the value speeds captioning up
+  # and costs fine detail.
+  FRAME_MAX_SIDE: "1280"
+  REQUEST_TIMEOUT_S: "300"
+
+deployment:
+  ports:
+    http: 8090
+
+resources:
+  requests: { cpu: "2", memory: "6Gi" }
+  limits: { cpu: "8", memory: "16Gi" }
+
+storage:
+  ephemeral:
+    quantity: 50Gi
+    storageClassName: mlstorage
+  dshm:
+    sizeLimit: 8Gi
+
+startupProbe:
+  httpGet: { path: /api/health, port: http }
+  initialDelaySeconds: 15
+  periodSeconds: 10
+  failureThreshold: 120
+livenessProbe:
+  httpGet: { path: /api/health, port: http }
+  periodSeconds: 15
+readinessProbe:
+  httpGet: { path: /api/health, port: http }
+  periodSeconds: 10
+
+# initContainer dependency readiness waits (retries x 5s). Non-fatal: the app starts even
+# if these elapse.
+dependencyWait:
+  retries: 240        # ~20 min, covers first-time model load/compile for the LLM and VLM
+  trackerRetries: 24  # ~2 min; object tracking is an on-demand feature
+  resources:
+    requests: { cpu: "100m", memory: "64Mi" }
+    limits: { cpu: "500m", memory: "128Mi" }
+
+# Optional Secret (key HF_TOKEN) for gated/faster model pulls by the VLM.
+hfTokenSecret: ""
+
+# -- Sample clips added and indexed at startup, so the library opens with them instead of
+# empty. Listed in library order (top first); names are files in samples/. They ship in an
+# image built by CI from samples/ via docker/build.yaml; the tag tracks the chart version.
+# Set preload to [] to start with an empty library. --
+samples:
+  preload:
+    - intersection.mp4
+    - conveyor_cups10.mp4
+  image:
+    repository: "registry-1.docker.io/amdenterpriseai/image-{{ .Chart.Name }}-samples"
+    tag: "{{ .Chart.Version }}"
+  resources:
+    requests: { cpu: "100m", memory: "64Mi" }
+    limits: { cpu: "500m", memory: "128Mi" }
+
+# -- Values passed to the `llm` subchart (aimchart-llm): recursive summaries + grounded answers --
+llm:
+  service:
+    enabled: true
+    type: ClusterIP
+  image: "amdenterpriseai/aim-qwen-qwen3-32b:0.11.1"
+  model: "Qwen/Qwen3-32B"   # served-model name; the app also queries /v1/models
+  apiKey: "" # If connecting to an external LLM service, optionally specify an API key
+  apiKeySecretRef: {}
+  storage:
+    ephemeral:
+      storageClassName: mlstorage
+      quantity: 512Gi
+
+# -- Values passed to the `chromadb` subchart (aimchart-chromadb): hybrid-retrieval vector store --
+chromadb:
+  metadata:
+    labels: {}
+  image:
+    repository: "chromadb/chroma"
+    tag: "1.3.5"
+  resources:
+    requests: { cpu: "1", memory: "4Gi" }
+    limits: { cpu: "2", memory: "8Gi" }
+  deployment:
+    ports:
+      http: 8000
+  persistence:
+    enabled: true
+    size: 25Gi
+    storageClassName: mlstorage
+
+# -- In-chart vision-language model (captioning), ROCm vLLM. --
+# amd.com/gpu under limits requires the AMD GPU device plugin on the node.
+vlm:
+  image: "vllm/vllm-openai-rocm:v0.22.0"
+  model: "Qwen/Qwen3-VL-8B-Instruct"
+  port: 8000
+  maxModelLen: 32768
+  gpuMemoryUtilization: "0.85"
+  extraArgs: []
+  shmSize: 16Gi
+  modelCacheSize: 80Gi
+  resources:
+    requests: { cpu: "8", memory: "32Gi" }
+    limits: { cpu: "16", memory: "64Gi", amd.com/gpu: 1 }
+
+# -- Caption-text (BGE-M3) and keyframe-image (CLIP) embeddings, both served by one ROCm vLLM
+# pod in pooling mode on a single GPU. CLIP embeds images and short text queries into a shared
+# space, which is what lets a typed question match a keyframe directly.
+# amd.com/gpu under limits requires the AMD GPU device plugin on the node. --
+embed:
+  image: "vllm/vllm-openai-rocm:v0.22.0"
+  textModel: "BAAI/bge-m3"
+  imageModel: "openai/clip-vit-base-patch32"
+  textPort: 8100
+  imagePort: 8101
+  # Fraction of the card each server may reserve. vLLM claims most of the card by default,
+  # which leaves nothing for the second server; these models need only a small slice of it.
+  gpuMemoryUtilization: "0.10"
+  shmSize: 8Gi
+  modelCacheSize: 20Gi
+  resources:
+    requests: { cpu: "4", memory: "16Gi" }
+    limits: { cpu: "8", memory: "32Gi", amd.com/gpu: 1 }
+
+# -- In-chart object detection + tracking (open-vocabulary OmDet-Turbo + ByteTrack), GPU. Image built
+# and published by CI from components/track via docker/build.yaml; the tag tracks the chart
+# version. --
+track:
+  image:
+    repository: "registry-1.docker.io/amdenterpriseai/image-{{ .Chart.Name }}-track"
+    tag: "{{ .Chart.Version }}"
+  # Open-vocabulary weights: the objects to find are given per request as text, so footage
+  # outside a fixed class list is labelled for what it is instead of the nearest wrong class.
+  model: "omlab/omdet-turbo-swin-tiny-hf"
+  # Detector resolution. Small or distant objects, such as aerial footage, need 1280, which
+  # also detects each frame as overlapping tiles and takes several times as long; 640 suits
+  # close, street-level scenes.
+  imgsz: 640
+  # Objects looked for when a request names none and the video has no captions to draw on.
+  vocabulary: "person,car,truck,bus,motorcycle,bicycle,van,traffic light,traffic cone,dog,cat,backpack,handbag,box,pallet,forklift,machine,tool"
+  # Two tracks count as touching while the gap between their boxes stays under this fraction
+  # of the larger box for contactHoldSeconds. Separation is measured on screen, so the app
+  # confirms every candidate against the frames and these values favour reporting too many.
+  contactGap: 0.05
+  contactHoldSeconds: 0.15
+  # Detections drop out as two objects meet, because a detector returns one box for the pair
+  # once they overlap. A run survives a gap this long, so one event is not split into pieces
+  # too short to report.
+  contactExpireSeconds: 0.5
+  port: 8102
+  shmSize: 8Gi
+  resources:
+    requests: { cpu: "4", memory: "16Gi" }
+    limits: { cpu: "8", memory: "32Gi", amd.com/gpu: 1 }

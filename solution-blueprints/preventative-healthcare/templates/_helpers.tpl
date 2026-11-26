@@ -40,7 +40,7 @@ limits:
 # Container environment variables helper (LLM URL from openaiBaseUrl or llm subchart / existingService)
 {{- define "container.env" -}}
 - name: PYTHONPATH
-  value: /workload/mount
+  value: /app
 {{- $baseUrl := .Values.openaiBaseUrl }}
 {{- if not $baseUrl }}
   {{- $bundled := .Values.llm.enabled | default true }}
@@ -92,18 +92,10 @@ limits:
 {{- end }}
 {{- end -}}
 
-# Container volume mounts helper (ConfigMap is read-only; app runs from writable copy)
+# Container volume mounts helper
 {{- define "container.volumeMounts" -}}
-- mountPath: /workload
+- mountPath: /tmp
   name: ephemeral-storage
-- mountPath: /workload/mount
-  name: app-files
-- mountPath: /workload/config-src
-  name: workload-config
-  readOnly: true
-- mountPath: /workload/mount/prompts_healthcare
-  name: prompts-config
-  readOnly: true
 - mountPath: /dev/shm
   name: dshm
 {{- end -}}
@@ -134,12 +126,4 @@ limits:
     medium: Memory
     sizeLimit: {{ .Values.storage.dshm.sizeLimit }}
   name: dshm
-- emptyDir: {}
-  name: app-files
-- configMap:
-    name: {{ include "release.fullname" . }}
-  name: workload-config
-- configMap:
-    name: {{ include "release.fullname" . }}-prompts
-  name: prompts-config
 {{- end -}}

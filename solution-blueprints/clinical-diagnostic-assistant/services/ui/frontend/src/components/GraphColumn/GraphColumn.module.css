@@ -1,0 +1,19 @@
+/*
+Copyright © Advanced Micro Devices, Inc., or its affiliates.
+
+SPDX-License-Identifier: MIT
+*/
+
+/* Matches GraphPanelContent's own "No graph data for this diagnosis" empty state --
+   same visual treatment for both "no diagnosis selected at all" (here) and
+   "diagnosis selected but not in the curated graph" (GraphPanelContent's own). */
+.empty {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-xs);
+  font-size: 13px;
+  text-align: center;
+  padding: 24px;
+}

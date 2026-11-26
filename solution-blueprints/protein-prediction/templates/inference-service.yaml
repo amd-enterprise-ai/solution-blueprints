@@ -1,0 +1,21 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+{{- if not .Values.inference.existingService }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "release.fullname" . }}-inference
+  labels:
+    app: {{ include "release.fullname" . }}-inference
+    app.kubernetes.io/component: inference
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: {{ .Values.inference.port }}
+      targetPort: http
+  selector:
+    app: {{ include "release.fullname" . }}-inference
+{{- end }}

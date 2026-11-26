@@ -1,0 +1,115 @@
+/*
+Copyright © Advanced Micro Devices, Inc., or its affiliates.
+
+SPDX-License-Identifier: MIT
+*/
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+}
+
+.heading {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.fileInput {
+  display: none;
+}
+
+.dropWrap {
+  position: relative;
+}
+
+/* Sits over the dropzone rather than inside it: a button cannot nest in a button. */
+.remove {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: flex;
+  width: 24px;
+  height: 24px;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid var(--border-b);
+  border-radius: 999px;
+  background: var(--surface2);
+  color: var(--text-dim);
+  font-family: var(--sans);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    color 0.12s ease,
+    border-color 0.12s ease;
+}
+
+.remove:hover {
+  border-color: var(--red);
+  color: var(--red-bright);
+}
+
+.remove:focus-visible {
+  outline: 2px solid var(--accent-bright);
+  outline-offset: 2px;
+}
+
+.dropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: 100%;
+  min-height: 92px;
+  padding: 16px;
+  border: 1px dashed var(--border-b);
+  border-radius: 11px;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--sans);
+  cursor: pointer;
+  transition:
+    border-color 0.12s ease,
+    background 0.12s ease;
+}
+
+.dropzone:hover:not(:disabled),
+.dragging {
+  border-color: var(--accent);
+  background: var(--accent-dim);
+}
+
+.dropzone:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.dropzone:focus-visible {
+  outline: 2px solid var(--accent-bright);
+  outline-offset: 2px;
+}
+
+.fileName {
+  font-size: 13px;
+  font-weight: 600;
+  word-break: break-all;
+}
+
+.fileMeta {
+  color: var(--text-dim);
+  font-size: 12px;
+}
+
+.actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}

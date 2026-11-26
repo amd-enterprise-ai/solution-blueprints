@@ -1,0 +1,19 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+components:
+  - name: FastAPI
+    spdx: MIT
+  - name: Inter
+    spdx: OFL-1.1
+  - name: JetBrains Mono
+    spdx: OFL-1.1
+  - name: OpenCV
+    spdx: Apache-2.0
+  - name: React
+    spdx: MIT
+  - name: Uvicorn
+    spdx: BSD-3-Clause
+  - name: Vite
+    spdx: MIT

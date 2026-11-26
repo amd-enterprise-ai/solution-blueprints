@@ -4,33 +4,22 @@ Copyright © Advanced Micro Devices, Inc., or its affiliates.
 SPDX-License-Identifier: MIT
 -->
 
-# Preventative Healthcare with AutoGen
+# Preventative Healthcare
 
-Starting the service
+This is a multi-agent system built on top of AutoGen agents designed to automate and optimize preventative healthcare outreach. It uses multiple agents, large language models (LLMs) and asynchronous programming to streamline the process of identifying patients who meet specific screening criteria and generating personalized outreach emails.
 
-First set the name of your deployment and the namespace.
+## Documentation
 
-```bash
-name="preventative-healthcare"
-namespace="my-namespace"
-```
+- [Overview and quick start](docs/README.md)
+- [Deployment and configuration](docs/DEPLOYMENT.md)
 
-Then build the dependencies:
+## Chart Structure
 
-```bash
-helm dependency build
-```
+- `Chart.yaml`: chart metadata, dependencies, and annotations
+- `values.yaml`: default configuration
+- `templates/`: rendered Kubernetes resources
+- `docs/`: canonical user documentation
 
-Use `helm template` to assemble the template, and pass the output to `kubectl apply` to start it up on kubernetes:
+## Development
 
-```bash
-helm template $name . |  kubectl apply -f - -n $namespace
-```
-
-When the blueprint service has started, port-forward 8501 to be able to access the UI. The UI will then be available at <http://localhost:8501>
-
-```bash
-kubectl port-forward services/aimsb-preventative-healthcare-$name 8501:8501 -n $namespace
-```
-
-This blueprint will work only when the LLM service is also up and running. Note that the default model used is large and can take ~10 minutes to start.
+For blueprint development guidance, see the [Solution Blueprints development guide](../README.md).

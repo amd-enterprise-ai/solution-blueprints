@@ -1,0 +1,58 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+metadata:
+  labels: {}
+
+imagePullSecrets: []
+
+imagePullPolicy: Always
+
+# UI image. The tag is rendered with tpl, so "{{ .Chart.Version }}" tracks the chart.
+ui:
+  port: 8080
+  image:
+    repository: registry-1.docker.io/amdenterpriseai/image-aimsb-protein-prediction-ui
+    tag: "{{ .Chart.Version }}"
+  resources:
+    requests:
+      cpu: "500m"
+      memory: 1Gi
+    limits:
+      cpu: "2"
+      memory: 2Gi
+
+inference:
+  image: docker.io/amdenterpriseai/aim-instinct-target-openfold-openfold3-model-openfold-openfold3:0.13.0
+  port: 8000
+  # This profileId is used to select the profile for the inference service. Temporary fix for the OpenFold3 model.
+  profileId: bentoml-mi300x-fp16-tp1-latency
+  # Service name or full URL. When set, the inference Deployment is not rendered.
+  existingService: null
+  gpus: 1
+  cpu: "8"
+  memory: 64Gi
+  # Read timeout for POST /predict. Longer than the AIM's 600s request cap.
+  predictTimeoutSeconds: 660
+
+# Defaults for the Configuration fields in the UI. Diffusion samples is how many
+# candidate structures are drawn for the seed.
+prediction:
+  defaultSeed: 101001
+  defaultDiffusionSamples: 1
+  maxDiffusionSamples: 20
+
+# Shared upload volume for .npz MSAs. Must be readable from both pods, so use a
+# ReadWriteMany storage class when the UI and GPU pod can land on different nodes.
+msa:
+  mountPath: /msa
+  quantity: 10Gi
+  storageClassName: ""
+  maxUploadBytes: "33554432"
+
+http_route:
+  enabled: false
+  gateway:
+    name: https
+    namespace: envoy-gateway-system

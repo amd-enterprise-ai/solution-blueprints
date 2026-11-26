@@ -6,7 +6,7 @@ apiVersion: v2
 name: aimsb-agentic-translation
 description: Agentic translation blueprint
 type: application
-version: 0.8.6
+version: 0.8.10
 maintainers:
 - name: AMD
   url: https://www.amd.com/
@@ -15,9 +15,16 @@ dependencies:
   version: 0.3.0
   repository: oci://registry-1.docker.io/amdenterpriseai
   alias: llm
+- name: aimchart-qwen-asr
+  version: 0.1.2
+  repository: oci://registry-1.docker.io/amdenterpriseai
+  alias: qwen-asr
+  condition: qwen-asr.enabled
 annotations:
   org.opencontainers.image.vendor: AMD
   com.amd.aim.description.full: "This blueprint demonstrates agentic translation using AIMs, where multiple LLM agents work collaboratively—critiquing, evaluating, and refining each other's outputs—to produce higher-quality translations than a single model could achieve alone."
   com.amd.aim.description.short: "Multi-agent translation workflow where LLM agents critique and refine outputs to improve translation quality."
   com.amd.aim.hfToken.required: "not-applicable"
   com.amd.aim.title: "Agentic Translation"
+  com.amd.aim.tags: "agentic, multi-agent, translation"
+  com.amd.aim.verticals: "knowledge-work"

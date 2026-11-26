@@ -15,6 +15,7 @@ data:
         models:
 {{- range $className, $classData := $rule.classes }}
           - name: {{ $className | quote }}
+            backend: {{ $classData.backend | quote }}
             description: {{ $classData.description | default "" | quote }}
 {{- $apiKey := include "llm.backendApiKey" (dict "backend" $classData.backend "Values" $.Values "Release" $.Release) }}
 {{- $apiKeyEnvVar := include "llm.backendApiKeyEnvVar" (dict "backend" $classData.backend "Values" $.Values "Release" $.Release) | trim }}

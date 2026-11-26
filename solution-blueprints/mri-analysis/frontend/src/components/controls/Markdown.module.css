@@ -1,0 +1,106 @@
+/*
+Copyright © Advanced Micro Devices, Inc., or its affiliates.
+
+SPDX-License-Identifier: MIT
+*/
+
+.markdown {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 13.5px;
+  line-height: 1.65;
+  color: var(--text-half-dim);
+}
+
+.markdown h2,
+.markdown h3,
+.markdown h4,
+.markdown h5,
+.markdown h6 {
+  margin-top: 8px;
+  color: var(--text);
+  font-weight: 700;
+}
+
+.markdown h2 {
+  font-size: 16px;
+}
+
+.markdown h3 {
+  font-size: 14.5px;
+}
+
+.markdown h4,
+.markdown h5,
+.markdown h6 {
+  font-size: 13.5px;
+}
+
+.markdown ul,
+.markdown ol {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-left: 20px;
+}
+
+.markdown strong {
+  color: var(--text);
+  font-weight: 650;
+}
+
+.markdown code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--surface2);
+  font-family: var(--mono);
+  font-size: 12.5px;
+}
+
+.markdown blockquote {
+  padding: 8px 12px;
+  border-left: 3px solid var(--gold);
+  border-radius: 0 8px 8px 0;
+  background: var(--gold-dim);
+  color: var(--text-half-dim);
+}
+
+.markdown hr {
+  height: 0;
+  margin: 2px 0;
+  border: none;
+  border-top: 1px solid var(--border);
+}
+
+/* Reports are mostly tables, so they get to scroll rather than squeeze. */
+.table {
+  display: block;
+  overflow-x: auto;
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+
+.table th,
+.table td {
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.table th {
+  background: var(--surface2);
+  color: var(--text);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.table td {
+  color: var(--text-half-dim);
+}
+
+.table tr:nth-child(even) td {
+  background: rgba(255, 255, 255, 0.015);
+}

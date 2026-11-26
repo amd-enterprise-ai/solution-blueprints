@@ -1,0 +1,172 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+#
+# Local/dev runner for this blueprint. It builds and runs the same source (src/) and
+# tracker image (components/track) that the Helm chart ships, and is excluded from the
+# Helm package via .helmignore.
+#
+# Bring up:  docker compose up -d --build
+# UI:        http://<host>:8090
+name: video-intelligence
+
+services:
+  chromadb:
+    image: chromadb/chroma:1.3.5
+    container_name: video-intelligence-chromadb
+    network_mode: host
+    volumes:
+      - ./data/chroma-server:/data
+    restart: unless-stopped
+
+  vllm-vlm:
+    image: ${VLLM_IMAGE:-vllm/vllm-openai-rocm:v0.22.0}
+    container_name: video-intelligence-vlm
+    devices: [/dev/kfd, /dev/dri]
+    group_add: [video]
+    cap_add: [SYS_PTRACE]
+    security_opt: [seccomp=unconfined]
+    ipc: host
+    shm_size: "16g"
+    ports:
+      - "${VLM_PORT:-30082}:8000"
+    environment:
+      HIP_VISIBLE_DEVICES: "${VLM_GPU:-0}"
+      VLLM_USE_TRITON_FLASH_ATTN: "0"
+      HF_TOKEN: "${HF_TOKEN:-}"
+    volumes:
+      - ${HF_CACHE:-/root/.cache/huggingface}:/root/.cache/huggingface
+    command: >
+      --model ${VLM_MODEL:-Qwen/Qwen3-VL-8B-Instruct}
+      --served-model-name ${VLM_MODEL:-Qwen/Qwen3-VL-8B-Instruct}
+      --max-model-len 32768 --gpu-memory-utilization 0.85
+    restart: unless-stopped
+
+  # LLM served as an AMD Inference Microservice (default), matching aimchart-llm.
+  aim-llm:
+    image: ${AIM_LLM_IMAGE:-amdenterpriseai/aim-qwen-qwen3-32b:0.11.0}
+    container_name: video-intelligence-llm
+    devices: [/dev/kfd, /dev/dri]
+    group_add: [video]
+    cap_add: [SYS_PTRACE]
+    security_opt: [seccomp=unconfined]
+    ipc: host
+    shm_size: "16g"
+    ports:
+      - "${LLM_PORT:-30081}:8000"
+    environment:
+      HIP_VISIBLE_DEVICES: "${LLM_GPU:-1}"
+      AIM_GPU_MODEL: "${AIM_GPU_MODEL:-MI355X}"
+      AIM_GPU_COUNT: "1"
+      AIM_PRECISION: "${AIM_PRECISION:-fp16}"
+      AIM_ENGINE_ARGS: "${AIM_ENGINE_ARGS:-}"
+      HF_TOKEN: "${HF_TOKEN:-}"
+    volumes:
+      - ${HF_CACHE:-/root/.cache/huggingface}:/root/.cache/huggingface
+    restart: unless-stopped
+
+  # Self-hosted vLLM LLM alternative. To use instead of aim-llm, stop aim-llm first:
+  #   docker compose stop aim-llm && COMPOSE_PROFILES=llm-vllm docker compose up -d vllm-llm
+  vllm-llm:
+    image: ${VLLM_IMAGE:-vllm/vllm-openai-rocm:v0.22.0}
+    container_name: video-intelligence-llm
+    profiles: ["llm-vllm"]
+    devices: [/dev/kfd, /dev/dri]
+    group_add: [video]
+    cap_add: [SYS_PTRACE]
+    security_opt: [seccomp=unconfined]
+    ipc: host
+    shm_size: "16g"
+    ports:
+      - "${LLM_PORT:-30081}:8000"
+    environment:
+      HIP_VISIBLE_DEVICES: "${LLM_GPU:-1}"
+      VLLM_USE_TRITON_FLASH_ATTN: "0"
+      HF_TOKEN: "${HF_TOKEN:-}"
+    volumes:
+      - ${HF_CACHE:-/root/.cache/huggingface}:/root/.cache/huggingface
+    command: >
+      --model ${LLM_MODEL:-Qwen/Qwen3-32B}
+      --served-model-name ${LLM_MODEL:-Qwen/Qwen3-32B}
+      --max-model-len 32768 --gpu-memory-utilization 0.90
+    restart: unless-stopped
+
+  # Both embedding models share one GPU in one container, the shape the chart deploys. BGE-M3
+  # handles caption text; CLIP handles keyframe images (chat-style) and text queries. The memory
+  # cap stops the first server to start from claiming the whole card, and hybrid retrieval needs
+  # both, so neither is allowed to outlive the other.
+  embed:
+    image: ${VLLM_IMAGE:-vllm/vllm-openai-rocm:v0.22.0}
+    container_name: video-intelligence-embed
+    network_mode: host
+    devices: [/dev/kfd, /dev/dri]
+    group_add: [video]
+    cap_add: [SYS_PTRACE]
+    security_opt: [seccomp=unconfined]
+    ipc: host
+    shm_size: "8g"
+    environment:
+      HIP_VISIBLE_DEVICES: "${EMBED_GPU:-3}"
+      HF_TOKEN: "${HF_TOKEN:-}"
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        set -euo pipefail
+        vllm serve "${EMBED_TEXT_MODEL:-BAAI/bge-m3}" --runner pooling --port 8100 \
+          --gpu-memory-utilization "${EMBED_GPU_MEM_UTIL:-0.10}" &
+        vllm serve "${EMBED_IMAGE_MODEL:-openai/clip-vit-base-patch32}" --runner pooling --port 8101 \
+          --gpu-memory-utilization "${EMBED_GPU_MEM_UTIL:-0.10}" &
+        wait -n
+        echo "an embedding server exited, stopping the container" >&2
+        exit 1
+    volumes:
+      - ${HF_CACHE:-/root/.cache/huggingface}:/root/.cache/huggingface
+    restart: unless-stopped
+
+  track:
+    build:
+      context: ./components/track
+    image: video-intelligence-track:local
+    container_name: video-intelligence-track
+    network_mode: host
+    devices: [/dev/kfd, /dev/dri]
+    group_add: [video]
+    cap_add: [SYS_PTRACE]
+    security_opt: [seccomp=unconfined]
+    ipc: host
+    shm_size: "8g"
+    environment:
+      HIP_VISIBLE_DEVICES: "${TRACK_GPU:-2}"
+      TRACK_MODEL: "${TRACK_MODEL:-omlab/omdet-turbo-swin-tiny-hf}"
+    restart: unless-stopped
+
+  # The app (backend + React UI) is built from the same Dockerfile CI uses for the chart image.
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: video-intelligence-app
+    network_mode: host
+    # Docker creates the bind-mounted ./data owned by root, which the image's unprivileged
+    # user cannot write to.
+    user: "0:0"
+    environment:
+      VLM_BASE_URL: "http://127.0.0.1:${VLM_PORT:-30082}/v1"
+      VLM_MODEL: "${VLM_MODEL:-Qwen/Qwen3-VL-8B-Instruct}"
+      LLM_BASE_URL: "http://127.0.0.1:${LLM_PORT:-30081}/v1"
+      LLM_MODEL: "${LLM_MODEL:-Qwen/Qwen3-32B}"
+      LLM_API_KEY: "EMPTY"
+      EMBED_TEXT_URL: "http://127.0.0.1:8100"
+      EMBED_TEXT_MODEL: "${EMBED_TEXT_MODEL:-BAAI/bge-m3}"
+      EMBED_IMAGE_URL: "http://127.0.0.1:8101"
+      EMBED_IMAGE_MODEL: "${EMBED_IMAGE_MODEL:-openai/clip-vit-base-patch32}"
+      TRACK_URL: "http://127.0.0.1:8102"
+      CHROMA_URL: "http://127.0.0.1:8000"
+      DATA_DIR: "/data"
+    volumes:
+      - ./data:/data
+    depends_on:
+      - chromadb
+      - embed
+      - track
+    restart: unless-stopped

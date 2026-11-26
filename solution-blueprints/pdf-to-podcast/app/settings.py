@@ -30,8 +30,7 @@ class Settings(BaseSettings):
     celery_backend_url: str = Field(default="redis://localhost:6379/0", description="Celery result backend URL")
 
     tts_model: str = Field(default="Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice", description="TTS model identifier")
-    tts_audio_format: str = Field(default="mp3", description="Output audio format (mp3, opus, aac, flac, wav)")
-    tts_concurrent_limit: int = Field(default=1, description="Max concurrent TTS batch size")
+    tts_concurrent_limit: int = Field(default=4, description="Max concurrent TTS batch size")
     tts_voice_1_default: str = Field(default="Ryan", description="Default voice for speaker-1")
     tts_voice_2_default: str = Field(default="Aiden", description="Default voice for speaker-2")
     tts_speed: float = Field(default=1.0, description="TTS speech speed (0.25-4.0)")

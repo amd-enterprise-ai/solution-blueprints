@@ -1,0 +1,25 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+{{ range $name, $svc := .Values.infraServices }}
+{{- if and $svc.enabled $svc.persistence }}
+{{- if $svc.persistence.enabled }}
+{{- $root := $ -}}
+{{- $fullname := include "release.componentName" (dict "root" $root "name" $name) -}}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $fullname }}-data
+spec:
+  accessModes:
+    - {{ default "ReadWriteOnce" $svc.persistence.accessMode }}
+  resources:
+    requests:
+      storage: {{ $svc.persistence.size }}
+  {{- if $svc.persistence.storageClassName }}
+  storageClassName: {{ $svc.persistence.storageClassName }}
+  {{- end }}
+{{- end }}
+{{- end }}
+{{ end }}

@@ -112,8 +112,6 @@ pythonServices:
     # Build image with: docker build -t pdf-to-podcast-ui:latest -f docker/ui.Dockerfile .
     env:
       API_SERVICE_URL: ""
-      DEFAULT_SPEAKER_1_NAME: "Ryan"
-      DEFAULT_SPEAKER_2_NAME: "Aiden"
       DEFAULT_VOICE_SPEAKER_1: "Ryan"
       DEFAULT_VOICE_SPEAKER_2: "Aiden"
 
@@ -125,6 +123,9 @@ infraServices:
       - name: redis
         port: 6379
     command: ["redis-server", "--appendonly", "no"]
+    resources:
+      requests: { cpu: "100m", memory: "256Mi" }
+      limits: { cpu: "500m", memory: "512Mi" }
 
 llm:
   nameOverride: "aimsb-pdf-to-podcast-llm"
@@ -139,9 +140,27 @@ llm:
   storage:
     ephemeral:
       storageClassName: mlstorage
-      quantity: 512Gi
+      quantity: 256Gi
+      accessModes:
+        - ReadWriteOnce
   platformDefaults:
     instinct:
       image: "docker.io/amdenterpriseai/aim-meta-llama-llama-3-3-70b-instruct:0.11.1"
     radeon:
       image: "docker.io/amdenterpriseai/aim-radeon-qwen-qwen3-vl-8b-instruct:0.12.0-preview"
+
+qwen-tts:
+  env:
+    # MIOpen is the ROCm library the speech model's audio decoder uses for convolution layers.
+    # FAST makes it pick a convolution algorithm from its built-in heuristics instead of
+    # benchmarking and compiling candidate kernels at runtime.
+    MIOPEN_FIND_MODE: "FAST"
+    # Seconds vLLM waits for the GPU worker to finish one model execution step
+    # before it treats the worker as unresponsive and stops the engine.
+    VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS: "900"
+
+# Resources for init containers. Required where a ResourceQuota is enforced
+# (every container must declare cpu and memory).
+initContainerResources:
+  requests: { cpu: "50m", memory: "64Mi" }
+  limits: { cpu: "200m", memory: "128Mi" }

@@ -1,0 +1,17 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+components:
+  - name: ChromaDB
+    spdx: Apache-2.0
+  - name: LibreDesk
+    spdx: AGPL-3.0-only
+  - name: LiveKit
+    spdx: Apache-2.0
+  - name: PyMuPDF
+    spdx: AGPL-3.0-only
+  - name: Redis
+    spdx: BSD-3-Clause
+  - name: STUNner
+    spdx: MIT

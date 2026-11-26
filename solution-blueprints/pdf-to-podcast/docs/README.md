@@ -22,23 +22,23 @@ AMD Solution Blueprints are packaged as [Helm charts](https://helm.sh/) for depl
   <img alt="Diagram of a PDF-to-podcast workflow: user uploads PDFs for ingestion, then an agent runs various stages to write the script with support from an AIM LLM, before using text-to-speech to produce the audio files for the user." src="architecture-diagram-light-scheme.png">
 </picture>
 
-The blueprint integrates a **Gradio** frontend, a **FastAPI** application with **Celery** workers, an **AIM** LLM service, a **Qwen TTS** service, and **Redis** for task queuing. By default, the AIM deploys Llama 3.3 70B for script generation and a Qwen TTS model for audio synthesis.
+The blueprint integrates a **Gradio** frontend, a **FastAPI** application with **Celery** workers, an **AMD Inference Microservice (AIM)** LLM, a **Qwen TTS** service, and **Redis** for task queuing.
 
 | Component | Role |
 |-----------|------|
 | Frontend (Gradio) | Web UI for uploading PDFs and managing conversions |
 | App (FastAPI) | REST API that coordinates the pipeline |
 | Celery worker | Background processing for PDF extraction, LLM calls, and TTS |
-| AIM LLM | Script generation (default: Llama 3.3 70B) |
-| Qwen TTS | Text-to-speech synthesis |
+| AIM LLM | Script generation (defaults: Llama 3.3 70B on AMD Instinct; Qwen 3 VL 8B on AMD Radeon) |
+| Qwen TTS | Text-to-speech synthesis (default: Qwen3-TTS-12Hz-1.7B-CustomVoice) |
 | Redis | Task queue and message broker |
 
 ### Key Features
 
-- End-to-end pipeline: Ingest PDFs, extract text, summarize/plan, generate dialogue or monologue with LLM, synthesize audio via TTS, and store artifacts
-- Agentic orchestration: Agent service coordinates PDF/TTS/LLM calls, uses Redis for tasks and MinIO for artifacts
-- Multiple modes: Podcast dialogue or monologue, controlled via request parameters
-- Flexible LLM and TTS configuration: Deploy bundled AIM services or connect to existing endpoints
+- **End-to-end pipeline:** Ingest PDFs, extract text, summarize/plan, generate dialogue or monologue with LLM, synthesize audio via TTS, and store artifacts
+- **Agentic orchestration:** Agent service coordinates PDF/TTS/LLM calls, uses Redis for task queuing, and stores artifacts on shared persistent storage
+- **Multiple modes:** Podcast dialogue or monologue, controlled via request parameters
+- **Flexible LLM and TTS configuration:** Deploy bundled AIM services or connect to existing endpoints
 
 ## Getting Started
 
@@ -56,18 +56,16 @@ This blueprint can be deployed on **AMD Instinct** (default) and **AMD Radeon**.
 | CPUs | 16 CPU cores | 16 CPU cores |
 | RAM | 104 Gi | 72 Gi |
 
-Model serving GPU requirements (default in this Blueprint):
-
-- **LLM model** (`amdenterpriseai/aim-meta-llama-llama-3-3-70b-instruct` via `aimchart-llm`): **1 GPU** (`amd.com/gpu: 1`)
-- **Speech model** (`Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice` via `aimchart-qwen-tts`): **1 GPU** (`amd.com/gpu: 1`)
-- **Total when both internal services are enabled**: **2 GPUs** (1 for LLM + 1 for TTS)
-- If you use `llm.existingService` and/or `qwen-tts.existingService`, GPU requirements for those external services are defined by their own deployments.
+The LLM and speech model each request one GPU, for a total of two GPUs. If you use `llm.existingService` and/or `qwen-tts.existingService`, GPU requirements for those external services are defined by their own deployments.
 
 Persistent storage defaults (from `values.yaml` in the repository):
 
-- **Ephemeral storage**: 20 Gi (ReadWriteOnce) for temporary workloads
-- **App storage**: 10 Gi (ReadWriteMany) for shared PDF and temp data
+- **Ephemeral storage**: 20 Gi (`ReadWriteOnce`) for temporary workloads
+- **App storage**: 10 Gi (`ReadWriteMany`) for shared PDF and temporary data. The access mode is configurable through `storage.appStorage.accessModes`, but a `ReadWriteMany (RWX)`-capable StorageClass is required for multi-node deployments.
+- **LLM model storage**: 256 Gi (`ReadWriteOnce`) for the bundled LLM model cache
 - **Shared memory (dshm)**: 32 Gi for `/dev/shm`
+
+Storage classes, access modes, quantities, and existing PVCs can be configured. See the [Storage configuration](./DEPLOYMENT.md#storage-configuration) section in the deployment guide.
 
 Note: Celery-worker resources should be increased to handle OOM issues during heavy PDF processing and LLM tasks. The specified memory requests for celery-worker are suitable for processing PDF files up to 20 MB in size. For larger files, significantly more memory may be required (proportionally to file size).
 
@@ -75,6 +73,7 @@ To deploy to the Kubernetes cluster, ensure the following prerequisites are met:
 
 - [kubectl](https://kubernetes.io/docs/tasks/tools/): Installed and configured to communicate with the cluster
 - [Helm](https://helm.sh/docs/intro/install/) 3.16 – 4.2.0: Installed on your local machine
+- A Kubernetes cluster with a usable StorageClass. The default is `mlstorage`; see the [Storage configuration](./DEPLOYMENT.md#storage-configuration) section for details and override instructions.
 
 ### Deployment
 
@@ -125,13 +124,23 @@ kubectl port-forward services/aimsb-pdf-to-podcast-${name}-frontend 7860:7860 -n
 
 Once connected, use the application as follows:
 
-1. Upload a **target file**: The main PDF document that will be converted into a podcast. Exactly one target file is required; the pipeline extracts text from it, generates dialogue or monologue, and optionally synthesizes audio.
-2. Optionally upload **context files**: Optional additional PDFs that provide extra information to the LLM. They are used as reference when generating the podcast from the target document (e.g. terminology, or background). You can upload multiple context files.
-3. Choose conversion options:
-   - **Monologue Only**: Single speaker, no dialogue
-   - **No TTS**: Skip audio generation; output is transcript only
-   - **Full audio**: Generate the full podcast; otherwise audio is limited to 3000 characters
-4. Start the conversion and download the transcript and audio when complete.
+The UI provides two input modes via tabs:
+
+**Upload PDF tab** — use your own documents:
+1. Upload a **Target PDF**: The main document to convert into a podcast. Text is extracted from this file to generate the script.
+2. Optionally upload one or more **Context PDFs**: Additional reference documents the LLM may consult when writing the script (e.g. background material or terminology). These are not the main podcast source.
+
+**Use example tab** — try it without any files:
+1. Click **Load example** to pre-fill the target and context text areas with a built-in demo document about AMD Inference Microservices. You can edit the text freely before generating.
+2. Alternatively, paste or type your own document text directly into the text areas.
+
+**Shared settings** (available in both modes):
+- **Voice settings** (collapsed by default): Choose the voice for Speaker 1 and Speaker 2. Custom voice names are accepted for TTS endpoints that support them. Default voices are `Ryan` (Speaker 1) and `Aiden` (Speaker 2).
+- **Monologue Only**: Single speaker, no dialogue.
+- **No TTS**: Skip audio generation; output is transcript only.
+- **Full audio**: Generate TTS for the complete podcast; otherwise TTS is generated only for a short preview limited to approximately 3000 dialogue characters.
+
+Click **Generate Podcast** to start. Progress is shown in the status log on the right. When complete, the generated audio plays directly in the browser and the transcript is available for download.
 
 If **No TTS** is selected, audio will not be generated even when **Full audio** is enabled.
 
@@ -146,7 +155,9 @@ helm template $name oci://registry-1.docker.io/amdenterpriseai/aimsb-pdf-to-podc
 
 ### LLM model compatibility
 
-This blueprint is validated with LLM backends exposed via `llm.existingService` or the default `aimchart-llm` dependency. The application is designed to operate correctly with models of capability level not lower than Llama 3.3 70B. Prompts and pipeline configuration have been tuned and tested for this class of models. Using smaller or less capable models may lead to issues such as incorrect or unstable structured output; in such cases, additional prompt or configuration tuning may be necessary.
+This blueprint is validated with LLM backends exposed via `llm.existingService` or the default `aimchart-llm` dependency. The AMD Instinct configuration is validated with Llama 3.3 70B, while the AMD Radeon configuration uses Qwen3-VL 8B. Using a smaller or less capable external model may lead to issues such as incorrect or unstable structured output; in such cases, additional prompt or configuration tuning may be necessary.
+
+The AMD Radeon configuration uses a smaller LLM than the AMD Instinct configuration, so script quality and accuracy on Radeon should be considered with that in mind. The podcast script is generated by an LLM and may contain errors or omissions, so compare it against the source document.
 
 ## Third-Party Components
 
@@ -158,6 +169,7 @@ This Solution Blueprint uses multiple third-party components. To see the full se
 | FastAPI | MIT |
 | Gradio | Apache 2.0 |
 | LangChain | MIT |
+| soundfile | BSD-3-Clause |
 
 ## Terms of Use
 

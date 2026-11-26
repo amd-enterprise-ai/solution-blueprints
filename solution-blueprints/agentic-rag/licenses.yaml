@@ -1,0 +1,21 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+components:
+  - name: LangGraph
+    spdx: MIT
+  - name: LangChain
+    spdx: MIT
+  - name: MCP (Model Context Protocol)
+    spdx: MIT
+  - name: FastMCP
+    spdx: Apache-2.0
+  - name: Gradio
+    spdx: Apache-2.0
+  - name: ChromaDB
+    spdx: Apache-2.0
+  - name: vLLM
+    spdx: Apache-2.0
+  - name: PyMuPDF
+    spdx: AGPL-3.0-only

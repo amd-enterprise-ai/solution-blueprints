@@ -81,6 +81,13 @@ routing:
 
 classifier:
   llmBackend: secondary
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 2
+      memory: 4Gi
 
 logLevel: "DEBUG"
 
@@ -97,7 +104,37 @@ storage:
   dshm:
     sizeLimit: 1Gi
 
+ui:
+  resources:
+    requests:
+      cpu: 100m
+      memory: 1Gi
+    limits:
+      cpu: 2
+      memory: 4Gi
+
+controller:
+  resources:
+    requests:
+      cpu: 2
+      memory: 128Mi
+    limits:
+      cpu: 2
+      memory: 4Gi
+
 # Minimal overrides only; everything else inherits aimchart-embedding defaults.
+# To run the embedding service on CPU instead of GPU, add --set embedding.platform=epyc at deploy time.
 embedding:
   enabled: true
   nameOverride: "aimchart-embedding"
+  # Keep the served model and classifier request model aligned on every platform.
+  model: "intfloat/multilingual-e5-large-instruct"
+  platformDefaults:
+    epyc:
+      resources:
+        requests:
+          cpu: "2"
+          memory: "32Gi"
+        limits:
+          cpu: "4"
+          memory: "32Gi"

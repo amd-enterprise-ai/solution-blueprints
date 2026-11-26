@@ -7,7 +7,7 @@ SPDX-License-Identifier: MIT
 # Agentic Translation Deployment Guide
 
 Solution Blueprints are provided as Helm Charts. The recommended approach to deploy them is to pipe the output of `helm template` to `kubectl apply -f -`.
-We don't recommend `helm install`, which by default uses a Secret to keep track of the related resources.
+This avoids creating a Helm release Secret, which does not work well with Enterprise clusters that often have limitations on the kinds of resources that regular users are allowed to create.
 This does not work well with Enterprise clusters that often have limitations on the kinds of resources that
 regular users are allowed to create.
 
@@ -30,6 +30,14 @@ helm template $name oci://registry-1.docker.io/amdenterpriseai/aimsb-agentic-tra
   | kubectl apply -f - -n $namespace
 ```
 
+To enable the bundled Qwen ASR voice path (requires a second GPU), add:
+
+```bash
+helm template $name oci://registry-1.docker.io/amdenterpriseai/aimsb-agentic-translation \
+  --set qwen-asr.enabled=true \
+  | kubectl apply -f - -n $namespace
+```
+
 > **Known issue (Helm 4.2.1+):** Helm 4.2.1 and newer leak `Pulled:`/`Digest:` metadata to stdout ([helm#32215](https://github.com/helm/helm/issues/32215)), which breaks the piped `helm template … | kubectl apply -f -`. Until the fix ships, either use Helm **3.16 – 4.2.0**, or split the pull and template steps, e.g.:
 >
 > ```bash
@@ -41,7 +49,7 @@ helm template $name oci://registry-1.docker.io/amdenterpriseai/aimsb-agentic-tra
 
 ### AMD Radeon (GPU)
 
-To deploy the blueprint, run the following command:
+Radeon currently runs in text-only mode (ASR remains disabled; the chart default). To deploy the blueprint, run the following command:
 
 ```bash
 name="my-deployment"
@@ -50,6 +58,47 @@ helm template $name oci://registry-1.docker.io/amdenterpriseai/aimsb-agentic-tra
   --set global.platform=radeon \
   | kubectl apply -f - -n $namespace
 ```
+
+## Qwen ASR configuration
+
+Voice transcription is **optional** and **disabled by default**. Enable it with `--set qwen-asr.enabled=true` (Instinct only; needs a second GPU). That deploys `Qwen/Qwen3-ASR-1.7B` through the bundled `aimchart-qwen-asr` dependency. The service downloads its model on first startup. No API key is required for the bundled path.
+
+To use an existing OpenAI-compatible ASR service instead of deploying Qwen ASR, enable the dependency and set `qwen-asr.existingService`:
+
+```bash
+asr_url="https://asr.example.com"
+secretname="my-asr-credentials"
+
+kubectl create secret generic $secretname -n $namespace \
+  --from-literal=api-key="<YOUR_ASR_API_KEY>"
+
+asr_model="qwen-1234"
+
+helm template $name oci://registry-1.docker.io/amdenterpriseai/aimsb-agentic-translation \
+  --set qwen-asr.enabled=true \
+  --set qwen-asr.existingService=$asr_url \
+  --set qwen-asr.model=$asr_model \
+  --set env_vars.ASR_API_KEY.name=$secretname \
+  --set env_vars.ASR_API_KEY.key=api-key \
+  | kubectl apply -f - -n $namespace
+```
+
+The external service must expose an OpenAI-compatible `POST /v1/audio/transcriptions` endpoint. The application sends `qwen-asr.model` (default: `Qwen/Qwen3-ASR-1.7B`) on each request; if your ASR uses a different model id, set `--set qwen-asr.model=<their-model-id>`. The application reads `ASR_API_KEY` from the Kubernetes Secret reference. The bundled path has no required secrets.
+
+## Audio input limits
+
+The voice flow limits uploads to **25 MiB** and browser recordings to **5 minutes** by default. The backend accepts the formats verified with the bundled ASR service: WAV, AIFF/AIFC, MP3, FLAC, and OGG audio. The browser limits are only a convenience; backend validation remains authoritative.
+
+Override the limits when rendering the chart:
+
+```bash
+helm template $name oci://registry-1.docker.io/amdenterpriseai/aimsb-agentic-translation \
+  --set audio.maxUploadBytes=52428800 \
+  --set audio.maxDurationSeconds=600 \
+  | kubectl apply -f - -n $namespace
+```
+
+`audio.maxUploadBytes` is specified in bytes. The upload-size limit is enforced by the backend; the recording-duration limit is currently enforced by the browser. Keep the ingress or gateway request-body limit at least as large as this value, with some additional room for multipart request overhead.
 
 ## Using an existing deployment or external LLM
 

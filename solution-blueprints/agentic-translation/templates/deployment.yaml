@@ -33,17 +33,7 @@ spec:
           command: ["sh", "-c"]
           args:
           - |
-            {{- if .Values.enableUI }}
-            python /app/src/api.py &
-            python -m streamlit run /app/src/ui.py \
-              --server.port {{ .Values.deployment.ports.ui }} \
-              --client.toolbarMode viewer \
-              --browser.gatherUsageStats false \
-              --server.headless true \
-              --server.fileWatcherType none
-            {{- else }}
             python /app/src/api.py
-            {{- end }}
           env:
             {{- include "container.env" . | nindent 12 }}
           image: "{{ .Values.image.repository }}:{{ tpl .Values.image.tag $ }}"

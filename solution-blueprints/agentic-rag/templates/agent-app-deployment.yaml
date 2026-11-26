@@ -22,9 +22,13 @@ spec:
         app.kubernetes.io/component: agent-app
     spec:
       {{- $llmSub := dict "Values" (merge (dict) .Values.llm) "Release" .Release "Chart" (dict "Name" "llm") }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       initContainers:
         - name: wait-for-dependencies
-          image: alpine:latest
+          image: alpine:3.24.3
           command: ['sh', '-c']
           args:
             - |
@@ -36,7 +40,7 @@ spec:
               until curl -s -f -o /dev/null "$VLLM_BASE/health"; do sleep 5; done
               echo "VLLM service is up"
 
-              MCP_BASE="${MCP_URL%/sse}"
+              MCP_BASE="${MCP_URL%/mcp}"
               echo "Waiting for MCP server ($MCP_BASE/)..."
               until [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 "$MCP_BASE/")" != "000" ]; do sleep 5; done
               echo "MCP server is up"
@@ -45,16 +49,12 @@ spec:
               value: {{ include "aimchart-llm.url" $llmSub | quote }}
             - name: MCP_URL
               value: {{ include "mcp-server.url" . | quote }}
+          resources:
+            {{- toYaml .Values.agentApp.initContainerResources | nindent 12 }}
       containers:
-        - name: agent-ui
-          image: "{{ .Values.agentApp.image.repository }}:{{ .Values.agentApp.image.tag }}"
+        - name: agent-api
+          image: "{{ .Values.agentApp.image.repository }}:{{ tpl .Values.agentApp.image.tag . }}"
           imagePullPolicy: {{ .Values.agentApp.image.pullPolicy }}
-          command: ["/bin/sh", "-c"]
-          args:
-            - |
-              pip install --no-cache-dir -r /app/requirements.txt && \
-              cd /app && \
-              uvicorn rag_app:app --host 0.0.0.0 --port {{ .Values.agentApp.service.port }} --proxy-headers
           env:
             - name: MCP_URL
               value: {{ include "mcp-server.url" . | quote }}
@@ -76,10 +76,12 @@ spec:
             - name: VLLM_MODEL
               value: {{ .Values.llm.model | quote }}
             {{- end }}
-            - name: GRADIO_PORT
+            - name: API_PORT
               value: {{ .Values.agentApp.service.port | quote }}
             - name: PYTHONPATH
               value: "/app"
+            - name: STATIC_DIR
+              value: "/app/static"
             {{- range $key, $val := .Values.env_vars }}
             - name: {{ $key }}
               value: {{ $val | quote }}
@@ -87,9 +89,6 @@ spec:
           ports:
             - name: http
               containerPort: {{ .Values.agentApp.service.port }}
-          volumeMounts:
-            - name: code
-              mountPath: /app
           resources:
             {{- toYaml .Values.agentApp.resources | nindent 12 }}
           {{- with .Values.agentApp.startupProbe }}
@@ -104,8 +103,4 @@ spec:
           readinessProbe:
             {{- toYaml . | nindent 12 }}
           {{- end }}
-      volumes:
-        - name: code
-          configMap:
-            name: {{ .Release.Name }}-agentic-rag-agentic-app-code
 {{- end }}

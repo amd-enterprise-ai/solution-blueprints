@@ -1,0 +1,77 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+{{ range $name, $svc := .Values.infraServices }}
+{{- if $svc.enabled }}
+{{- $root := $ -}}
+{{- $fullname := include "release.componentName" (dict "root" $root "name" $name) -}}
+{{- $env := merge (dict) (default (dict) $svc.env) -}}
+{{- if or (eq $name "postgres") (eq $name "redis") }}
+  {{- $credSecret := $.Values.credentials.existingSecret | default "" -}}
+  {{- if eq $credSecret "" }}
+  {{- fail "credentials.existingSecret must be set to the name of a Kubernetes Secret containing postgres-admin-password, postgres-product-search-password, and redis-password. See docs/DEPLOYMENT.md for instructions." }}
+  {{- end }}
+  {{- if eq $name "postgres" }}
+  {{- $_ := set $env "POSTGRES_PASSWORD" (dict "name" $credSecret "key" "postgres-admin-password") -}}
+  {{- else }}
+  {{- $_ := set $env "REDIS_PASSWORD" (dict "name" $credSecret "key" "redis-password") -}}
+  {{- $_ := set $env "REDISCLI_AUTH" (dict "name" $credSecret "key" "redis-password") -}}
+  {{- end }}
+{{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+
+metadata:
+  name: {{ $fullname }}
+
+spec:
+  replicas: {{ default 1 $svc.replicas }}
+  selector:
+    matchLabels:
+      app: {{ $fullname }}
+  template:
+    metadata:
+      labels:
+        app: {{ $fullname }}
+    spec:
+      containers:
+        - name: {{ $name }}
+          image: {{ $svc.image }}
+          imagePullPolicy: {{ default "IfNotPresent" $.Values.imagePullPolicy | quote }}
+          {{- if $svc.command }}
+          command: {{ toYaml $svc.command | nindent 10 }}
+          {{- end }}
+          {{- if $svc.args }}
+          args: {{ toYaml $svc.args | nindent 10 }}
+          {{- end }}
+          {{- if $env }}
+          env:
+            {{- include "container.env" (dict "env" $env "root" $root) | nindent 12 }}
+          {{- end }}
+          ports:
+            {{- range $svc.ports }}
+            - name: {{ .name }}
+              containerPort: {{ .port }}
+              protocol: {{ default "TCP" .protocol }}
+            {{- end }}
+          {{- if $svc.livenessProbe }}
+          livenessProbe:
+            {{- $svc.livenessProbe | toYaml | nindent 12 }}
+          {{- end }}
+          {{- if $svc.readinessProbe }}
+          readinessProbe:
+            {{- $svc.readinessProbe | toYaml | nindent 12 }}
+          {{- end }}
+          resources:
+            {{- toYaml (default $.Values.resources $svc.resources) | nindent 12 }}
+          {{- if $svc.volumeMounts }}
+          volumeMounts:
+            {{- tpl (toYaml $svc.volumeMounts) $root | nindent 12 }}
+          {{- end }}
+      {{- if $svc.volumes }}
+      volumes:
+        {{- tpl (toYaml $svc.volumes) $root | nindent 8 }}
+      {{- end }}
+{{ end }}
+{{ end }}

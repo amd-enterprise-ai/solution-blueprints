@@ -1,0 +1,211 @@
+/*
+Copyright © Advanced Micro Devices, Inc., or its affiliates.
+
+SPDX-License-Identifier: MIT
+*/
+
+.modal {
+  position: absolute;
+  z-index: var(--z-pdp);
+  top: 50%;
+  left: var(--gap);
+  transform: translateY(-50%);
+  width: min(860px, calc(100vw - var(--w-dock) - var(--gap) * 3));
+  background: var(--bg-page);
+  border-radius: 8px;
+  overflow: hidden;
+  box-shadow: 0 40px 100px -20px rgba(26, 26, 26, 0.4);
+  display: grid;
+  grid-template-columns: minmax(0, 43%) minmax(0, 57%);
+  animation: lift 0.32s var(--ease);
+}
+
+.withCart {
+  width: min(860px, calc(100vw - var(--w-dock) - var(--w-cart) - var(--gap) * 4));
+}
+
+@keyframes lift {
+  from {
+    opacity: 0;
+    transform: translateY(-50%) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(-50%) scale(1);
+  }
+}
+
+.photo {
+  background: var(--bg-card);
+  aspect-ratio: 1;
+}
+
+.photo img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.info {
+  padding: clamp(22px, 2.4vw, 38px);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.brand {
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+
+.title {
+  font-weight: 300;
+  font-size: 31px;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  margin: 9px 0 14px;
+}
+
+.price {
+  font-size: 20px;
+  font-weight: 500;
+  margin-bottom: 20px;
+}
+
+.description {
+  font-size: 13.5px;
+  line-height: 1.65;
+  color: var(--ink-2);
+  padding-bottom: 20px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.specs {
+  padding: 18px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.specRow {
+  display: grid;
+  grid-template-columns: 96px 1fr;
+  gap: 22px;
+  font-size: 12px;
+}
+
+.specRow dt {
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+  padding-top: 1px;
+}
+
+.specRow dd {
+  color: var(--ink);
+}
+
+.styleNote {
+  background: var(--bg-surface);
+  border-radius: 6px;
+  padding: 13px 15px;
+  margin-bottom: auto;
+}
+
+.styleNote p {
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--ink-2);
+}
+
+.archetype {
+  font-size: 9.5px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--accent-deep) !important;
+  margin-bottom: 6px;
+}
+
+.add {
+  margin-top: 24px;
+  height: 48px;
+  background: var(--accent-deep);
+  color: #fff;
+  border-radius: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+
+.add:hover {
+  background: var(--accent);
+}
+
+.add:disabled {
+  background: var(--accent-deep);
+  opacity: 0.65;
+  cursor: default;
+}
+
+.added,
+.added:disabled {
+  background: var(--bg-page);
+  border: 1px solid var(--rule);
+  color: var(--ink-2);
+  opacity: 1;
+  cursor: default;
+}
+
+.live {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 16px;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+
+.live i {
+  width: 5px;
+  height: 5px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: breathe 2s infinite;
+}
+
+@keyframes breathe {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.close {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--bg-page);
+  color: var(--ink-2);
+  font-size: 15px;
+}
+
+.close:hover {
+  color: var(--ink);
+}

@@ -1,0 +1,98 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+metadata:
+  labels: {}
+
+image:
+  repository: registry-1.docker.io/amdenterpriseai/image-aimsb-mri-analysis-app
+  # Built and published by CI from docker/build.yaml, tagged with the chart version.
+  tag: "{{ .Chart.Version }}"
+imagePullPolicy: Always
+imagePullSecrets: []
+# - name: my-registry-secret
+
+enableUI: True
+
+gpus: 0
+memory_per_gpu: 32
+cpu_per_gpu: 0
+cpu_request: "500m"
+cpu_limit: "500m"
+
+env_vars: {}
+
+storage:
+  ephemeral:
+    quantity: 20Gi
+    storageClassName: mlstorage
+    accessModes:
+      - ReadWriteOnce
+  dshm:
+    sizeLimit: 32Gi
+
+deployment:
+  ports:
+    http: 7861
+
+# startupProbe - checks if the container has successfully started. It disables liveness and readiness probes until it succeeds, useful for slow-starting applications.
+# livenessProbe - checks if the container is still alive. If it fails, Kubernetes restarts the container to recover from failure.
+# readinessProbe - checks if the container is ready to serve traffic. If it fails, the container is removed from the service's endpoints but remains running.
+# ref: https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/
+# /healthz is a trivial endpoint that does no work, and the analysis runs on a worker
+# thread, so these keep answering while a scan is being processed.
+startupProbe:
+  httpGet:
+    path: /healthz
+    port: http
+  initialDelaySeconds: 5
+  periodSeconds: 10
+  failureThreshold: 30
+livenessProbe:
+  httpGet:
+    path: /healthz
+    port: http
+  initialDelaySeconds: 15
+  periodSeconds: 10
+readinessProbe:
+  httpGet:
+    path: /healthz
+    port: http
+  periodSeconds: 10
+
+# kaiwo settings (if enabled, use kaiwo CRDs to have kaiwo operator manage the workload)
+kaiwo:
+  enabled: false
+
+http_route:
+  enabled: false
+  gateway:
+    name: https
+    namespace: envoy-gateway-system
+
+llm:
+  nameOverride: "aimsb-mri-analysis-llm"
+
+  model: ""  # If connecting to an external LLM service, optionally specify model to use
+  apiKey: "" # If connecting to an external LLM service, optionally specify an API key
+  apiKeySecretRef: {}
+  # You may alternatively provide an API key that's stored in a Secret called `my-secretname` in the key `api-key` by adding:
+  # apiKeySecretRef:
+  #   name: my-secretname
+  #   key: api-key
+
+  storage:
+    ephemeral:
+      storageClassName: mlstorage
+      quantity: 120Gi
+  platformDefaults:
+    # Both defaults are vision models: the report prompt sends the scan as an image, so a
+    # text-only AIM here would silently fall back to describing the statistics alone.
+    instinct:
+      image: "docker.io/amdenterpriseai/aim-google-gemma-4-31b-it:0.13.0-preview"
+    radeon:
+      image: "docker.io/amdenterpriseai/aim-radeon-qwen-qwen3-vl-8b-instruct:0.12.0-preview"
+
+  env_vars:
+    AIM_PORT: 8000

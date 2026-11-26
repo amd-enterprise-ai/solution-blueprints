@@ -1,0 +1,15 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+components:
+  - name: FastAPI
+    spdx: MIT
+  - name: Gradio
+    spdx: Apache-2.0
+  - name: LiveKit
+    spdx: Apache-2.0
+  - name: STUNner
+    spdx: MIT
+  - name: Pydantic
+    spdx: MIT

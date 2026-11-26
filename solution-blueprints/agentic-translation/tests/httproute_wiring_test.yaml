@@ -1,0 +1,80 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# httproute.yaml backends both its rules on the Service by name and port,
+# derived independently from service.yaml. Both currently read the same
+# release.fullname helper and the same deployment.ports values, but nothing
+# enforces that stays true -- a rename on either side renders valid YAML,
+# applies cleanly, and only fails once traffic has nowhere to go. This
+# renders both templates and pins the same values on each side, so drift
+# between them fails the build instead of surfacing on a cluster.
+suite: httproute service wiring
+templates:
+  - templates/httproute.yaml
+  - templates/service.yaml
+release:
+  name: rel
+tests:
+  - it: should back the api route with the app's own service
+    set:
+      http_route.enabled: true
+    asserts:
+      - equal:
+          path: metadata.name
+          value: aimsb-agentic-translation-rel
+        template: service.yaml
+      - contains:
+          path: spec.ports
+          content:
+            name: api
+            port: 5000
+            targetPort: 5000
+        template: service.yaml
+      - equal:
+          path: spec.rules[0].backendRefs[0].name
+          value: aimsb-agentic-translation-rel
+        template: httproute.yaml
+      - equal:
+          path: spec.rules[0].backendRefs[0].port
+          value: 5000
+        template: httproute.yaml
+
+  - it: should back the ui catch-all route with the app's own service
+    set:
+      http_route.enabled: true
+    asserts:
+      - contains:
+          path: spec.ports
+          content:
+            name: ui
+            port: 8501
+            targetPort: 5000
+        template: service.yaml
+      - equal:
+          path: spec.rules[1].backendRefs[0].name
+          value: aimsb-agentic-translation-rel
+        template: httproute.yaml
+      - equal:
+          path: spec.rules[1].backendRefs[0].port
+          value: 8501
+        template: httproute.yaml
+
+  # Pairs with "should drop the ui port from the service when the UI is
+  # disabled" in toggles_test.yaml. Disabling the UI has to remove the
+  # catch-all rule, not just stop being backed by a real port -- a rule left
+  # pointing at a port the Service no longer exposes renders valid YAML and
+  # applies cleanly, and only fails when a request actually lands there.
+  - it: should drop the ui catch-all rule when the UI is disabled
+    set:
+      http_route.enabled: true
+      enableUI: false
+    templates:
+      - templates/httproute.yaml
+    asserts:
+      - lengthEqual:
+          path: spec.rules
+          count: 1
+      - equal:
+          path: spec.rules[0].backendRefs[0].port
+          value: 5000

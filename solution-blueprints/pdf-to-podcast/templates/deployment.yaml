@@ -100,7 +100,9 @@ spec:
       {{- $ttsUrl := include "aimchart-qwen-tts.url" $ttsSub }}
       initContainers:
         - name: wait-for-llm
-          image: curlimages/curl:latest
+          image: curlimages/curl:8.11.1
+          resources:
+            {{- toYaml $.Values.initContainerResources | nindent 12 }}
           command: ["sh", "-c"]
           args:
             - |
@@ -117,7 +119,9 @@ spec:
             {{- include "container.env" (dict "env" (dict "APP_API_KEY" (get $env "APP_API_KEY")) "root" $root) | nindent 12 }}
           {{- end }}
         - name: wait-for-tts
-          image: curlimages/curl:latest
+          image: curlimages/curl:8.11.1
+          resources:
+            {{- toYaml $.Values.initContainerResources | nindent 12 }}
           command: ["sh", "-c"]
           args:
             - |
@@ -131,7 +135,9 @@ spec:
       {{- $appUrl := printf "http://%s:8000" $appServiceName }}
       initContainers:
         - name: wait-for-app
-          image: curlimages/curl:latest
+          image: curlimages/curl:8.11.1
+          resources:
+            {{- toYaml $.Values.initContainerResources | nindent 12 }}
           command: ["sh", "-c"]
           args:
             - |
@@ -224,6 +230,10 @@ spec:
         - name: {{ $name }}
           image: {{ $svc.image }}
           imagePullPolicy: {{ default "IfNotPresent" $svc.imagePullPolicy }}
+          {{- with $svc.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           {{- if $svc.command }}
           command: {{ toYaml $svc.command | nindent 10 }}
           {{- end }}

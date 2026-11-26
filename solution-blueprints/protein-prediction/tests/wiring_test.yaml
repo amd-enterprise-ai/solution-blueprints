@@ -1,0 +1,219 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+suite: protein structure prediction service wiring
+release:
+  name: rel
+tests:
+  - it: should tag the UI image with the chart version
+    templates:
+      - templates/ui-deployment.yaml
+    chart:
+      version: 9.9.9
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: registry-1.docker.io/amdenterpriseai/image-aimsb-protein-prediction-ui:9.9.9
+      - equal:
+          path: spec.replicas
+          value: 1
+
+  - it: should point the UI at the in-cluster inference service
+    templates:
+      - templates/ui-deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: INFERENCE_URL
+            value: http://aimsb-protein-prediction-rel-inference:8000
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: MAX_UPLOAD_BYTES
+            value: "33554432"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DEFAULT_SEED
+            value: "101001"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DEFAULT_DIFFUSION_SAMPLES
+            value: "1"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: MAX_DIFFUSION_SAMPLES
+            value: "20"
+
+  - it: should pass overridden prediction defaults to the UI
+    templates:
+      - templates/ui-deployment.yaml
+    set:
+      prediction.defaultSeed: 7
+      prediction.defaultDiffusionSamples: 5
+      prediction.maxDiffusionSamples: 5
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DEFAULT_SEED
+            value: "7"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DEFAULT_DIFFUSION_SAMPLES
+            value: "5"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: MAX_DIFFUSION_SAMPLES
+            value: "5"
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: msa
+            persistentVolumeClaim:
+              claimName: aimsb-protein-prediction-rel-msa
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts[0].mountPath
+          value: /msa
+      - notExists:
+          path: spec.template.spec.containers[0].resources.requests['amd.com/gpu']
+
+  - it: should deploy the AIM image with one GPU and the shared MSA volume
+    templates:
+      - templates/inference-deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: docker.io/amdenterpriseai/aim-instinct-target-openfold-openfold3-model-openfold-openfold3:0.13.0
+      - notExists:
+          path: spec.template.spec.containers[0].command
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AIM_PROFILE_ID
+            value: bentoml-mi300x-fp16-tp1-latency
+      - equal:
+          path: spec.template.spec.containers[0].resources.limits['amd.com/gpu']
+          value: "1"
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.httpGet.path
+          value: /readyz
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.httpGet.path
+          value: /livez
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: msa
+            persistentVolumeClaim:
+              claimName: aimsb-protein-prediction-rel-msa
+      - lengthEqual:
+          path: spec.template.spec.volumes
+          count: 1
+
+  - it: should publish inference only as a cluster service
+    templates:
+      - templates/inference-service.yaml
+    asserts:
+      - equal:
+          path: spec.type
+          value: ClusterIP
+      - equal:
+          path: spec.ports[0].port
+          value: 8000
+      - equal:
+          path: metadata.name
+          value: aimsb-protein-prediction-rel-inference
+
+  - it: should expose the UI service on port 80
+    templates:
+      - templates/ui-service.yaml
+    asserts:
+      - equal:
+          path: metadata.name
+          value: aimsb-protein-prediction-rel
+      - equal:
+          path: spec.ports[0].port
+          value: 80
+
+  - it: should request a ReadWriteMany MSA volume
+    templates:
+      - templates/msa-pvc.yaml
+    asserts:
+      - equal:
+          path: spec.accessModes[0]
+          value: ReadWriteMany
+      - equal:
+          path: spec.resources.requests.storage
+          value: 10Gi
+
+  - it: should omit the inference deployment when an existing service is set
+    templates:
+      - templates/inference-deployment.yaml
+      - templates/inference-service.yaml
+    set:
+      inference.existingService: protein-prediction-inference
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: should point the UI at a named existing inference service
+    templates:
+      - templates/ui-deployment.yaml
+    set:
+      inference.existingService: protein-prediction-inference
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: INFERENCE_URL
+            value: http://protein-prediction-inference:8000
+
+  - it: should use an existing inference URL unchanged
+    templates:
+      - templates/ui-deployment.yaml
+    set:
+      inference.existingService: http://protein-prediction.example:9000
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: INFERENCE_URL
+            value: http://protein-prediction.example:9000
+
+  - it: should not render an HTTPRoute unless routing is enabled
+    templates:
+      - templates/httproute.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: should route only the UI service through the gateway
+    templates:
+      - templates/httproute.yaml
+    set:
+      http_route.enabled: true
+    asserts:
+      - isKind:
+          of: HTTPRoute
+      - equal:
+          path: spec.parentRefs[0].name
+          value: https
+      - equal:
+          path: spec.parentRefs[0].namespace
+          value: envoy-gateway-system
+      - equal:
+          path: spec.rules[0].backendRefs[0].name
+          value: aimsb-protein-prediction-rel
+      - equal:
+          path: spec.rules[0].backendRefs[0].port
+          value: 80
+      - lengthEqual:
+          path: spec.rules[0].backendRefs
+          count: 1

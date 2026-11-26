@@ -15,8 +15,8 @@ FROM rocm/dev-ubuntu-24.04:7.1.1-complete
 ENV LD_LIBRARY_PATH=/opt/rocm/lib:${LD_LIBRARY_PATH}
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        python3-pip \
-        python3-dev \
+    python3-pip \
+    python3-dev \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
@@ -32,18 +32,18 @@ RUN pip install --no-cache-dir --break-system-packages -r requirements.txt
 # known-working order) — amd-xgboost must be the last ROCm-linked package
 # installed so its matched libs are the ones actually resolved at runtime.
 RUN pip install --no-cache-dir --break-system-packages torch \
-        --index-url https://download.pytorch.org/whl/rocm7.1
+    --index-url https://download.pytorch.org/whl/rocm7.1
 
 # AMD-optimised XGBoost with ROCm GPU support
 RUN pip install --no-cache-dir --break-system-packages amd-xgboost \
-        --extra-index-url https://pypi.amd.com/rocm-7.1.1/simple
+    --extra-index-url https://pypi.amd.com/rocm-7.1.1/simple
 
 # ORT ROCm from AMD's own package index (same source as amd-xgboost).
 # Falls back to the generic onnxruntime.ai build, then CPU-only, if not available.
 RUN pip install --no-cache-dir --break-system-packages onnxruntime-rocm \
-        --extra-index-url https://pypi.amd.com/rocm-7.1.1/simple \
+    --extra-index-url https://pypi.amd.com/rocm-7.1.1/simple \
     || pip install --no-cache-dir --break-system-packages onnxruntime-rocm \
-        --extra-index-url https://download.onnxruntime.ai/ \
+    --extra-index-url https://download.onnxruntime.ai/ \
     || pip install --no-cache-dir --break-system-packages onnxruntime
 
 COPY config.yaml ./

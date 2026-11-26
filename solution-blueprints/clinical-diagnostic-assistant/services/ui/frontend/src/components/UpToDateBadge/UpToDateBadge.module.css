@@ -1,0 +1,40 @@
+/*
+Copyright © Advanced Micro Devices, Inc., or its affiliates.
+
+SPDX-License-Identifier: MIT
+*/
+
+/* Same dark chip treatment as every other badge on the card (CuiBadge,
+   the Graph button) -- the icon is a small multi-color image so it reads
+   fine on a dark background; only the wordmark's own color is overridden
+   (see .wordmark) since the brand's literal dark-gray text would otherwise
+   disappear against this background. */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  text-decoration: none;
+  flex-shrink: 0;
+  line-height: 1;
+}
+.badge:hover {
+  border-color: var(--blue-action);
+}
+
+.icon {
+  display: block;
+  flex-shrink: 0;
+  border-radius: 50%;
+}
+
+.wordmark {
+  font-size: 10px;
+  font-weight: 700;
+  font-family: var(--font-sans);
+  color: var(--blue-action);
+  letter-spacing: -0.01em;
+}

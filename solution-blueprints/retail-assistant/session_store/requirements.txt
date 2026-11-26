@@ -1,0 +1,9 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+asyncpg==0.30.0
+fastapi==0.116.1
+pydantic==2.11.7
+redis==5.2.1
+uvicorn[standard]==0.35.0

@@ -24,6 +24,7 @@ class ServiceStatus(str, Enum):
 
     COMPLETED = "completed"
     FAILED = "failed"
+    CANCELLED = "cancelled"
     PROCESSING = "processing"
     PENDING = "pending"
 
@@ -109,11 +110,14 @@ class StatusMonitor:
         self.last_statuses: dict[str, str | None] = {service: None for service in self.services}
         self.tts_completed = Event()
         self.failed = False
+        self.cancelled = False
         self.websocket: websockets.ClientConnection | None = None
         self.reconnect_delay = WS_RECONNECT_DELAY
         self.max_reconnect_delay = WS_MAX_RECONNECT_DELAY
         self.ready_event = asyncio.Event()
         self.thread: Thread | None = None
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._task: asyncio.Task | None = None
 
         # Callbacks
         self.on_status_update = on_status_update
@@ -168,6 +172,12 @@ class StatusMonitor:
             return
 
         self.stop_event.set()
+        # The loop only checks stop_event between messages, so interrupt a pending recv/sleep.
+        if self._loop is not None and self._task is not None:
+            try:
+                self._loop.call_soon_threadsafe(self._task.cancel)
+            except RuntimeError:
+                pass  # Loop already closed
         self.thread.join(timeout=timeout)
         self.thread = None
         log.debug("[%s] Status monitor stopped", self._get_time())
@@ -176,8 +186,12 @@ class StatusMonitor:
         """Run the asyncio event loop in a separate thread."""
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
+        self._loop = loop
+        self._task = loop.create_task(self._monitor_status())
         try:
-            loop.run_until_complete(self._monitor_status())
+            loop.run_until_complete(self._task)
+        except asyncio.CancelledError:
+            log.debug("[%s] Status monitor task cancelled during shutdown", self._get_time())
         finally:
             loop.close()
 
@@ -389,6 +403,8 @@ class StatusMonitor:
         # Handle completion and failure
         if status == ServiceStatus.FAILED:
             self._handle_failure(service, msg)
+        elif status == ServiceStatus.CANCELLED:
+            self._handle_cancellation()
         elif service == ServiceType.TTS and status == ServiceStatus.COMPLETED:
             self._handle_completion()
 
@@ -411,6 +427,13 @@ class StatusMonitor:
                 self.on_failed(service, message)
             except Exception as e:
                 log.error("[%s] Error in failure callback: %s", self._get_time(), e)
+
+    def _handle_cancellation(self) -> None:
+        """Handle task cancellation reported by the backend."""
+        log.info("[%s] Job cancelled", self._get_time())
+        self.cancelled = True
+        self.tts_completed.set()  # Unblock waiters
+        self.stop_event.set()
 
     def _handle_completion(self) -> None:
         """Handle successful TTS completion."""

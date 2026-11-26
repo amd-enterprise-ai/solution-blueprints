@@ -1,0 +1,26 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+apiVersion: v2
+name: aimsb-fintech-kyc-onboarding
+description: A Helm chart for deploying FinTech KYC Onboarding on Kubernetes
+type: application
+version: 0.1.8
+appVersion: "1.0.0"
+maintainers:
+- name: AMD
+  url: https://www.amd.com/
+dependencies:
+- name: aimchart-llm
+  version: 0.3.0
+  repository: oci://registry-1.docker.io/amdenterpriseai
+  alias: vlm
+annotations:
+  org.opencontainers.image.vendor: AMD
+  com.amd.aim.description.full: "A lightweight KYC (Know Your Customer) prototype for face-based identity verification. This service compares a live face captured via webcam with a face extracted from an uploaded ID document."
+  com.amd.aim.description.short: "KYC onboarding workflow for fintech customer verification."
+  com.amd.aim.hfToken.required: "not-applicable"
+  com.amd.aim.title: "FinTech KYC Onboarding"
+  com.amd.aim.tags: "know-your-customer, face-recognition, computer-vision"
+  com.amd.aim.verticals: "financial-services"

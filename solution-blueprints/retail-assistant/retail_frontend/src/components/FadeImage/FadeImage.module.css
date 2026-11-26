@@ -1,0 +1,14 @@
+/*
+Copyright © Advanced Micro Devices, Inc., or its affiliates.
+
+SPDX-License-Identifier: MIT
+*/
+
+.image {
+  opacity: 0;
+  transition: opacity 0.45s var(--ease);
+}
+
+.loaded {
+  opacity: 1;
+}

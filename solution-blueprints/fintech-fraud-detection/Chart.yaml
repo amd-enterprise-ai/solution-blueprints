@@ -6,7 +6,7 @@ apiVersion: v2
 name: aimsb-fintech-fraud-detection
 description: A Helm chart for deploying FinTech Fraud Detection on Kubernetes
 type: application
-version: 0.1.1
+version: 0.1.3
 maintainers:
   - name: AMD
     url: https://www.amd.com/
@@ -17,3 +17,5 @@ annotations:
   com.amd.aim.description.full: "Real-time financial transaction fraud detection system deployed on AMD GPUs in Kubernetes. Each transaction is scored through a three-stage pipeline: a configurable rules engine applies deterministic fraud rules, a three-layer GraphSAGE Graph Neural Network extracts relational features from a transaction graph built on shared card and identity keys, and an XGBoost classifier combines tabular features with GNN embeddings to produce a final fraud probability. Both ML models are exported as ONNX artifacts and served via BentoML with ROCm GPU acceleration. A FastAPI backend orchestrates scoring and a React streaming frontend replays the IEEE-CIS dataset at configurable speed, displaying live fraud decisions, rule matches, escalations, and financial impact metrics."
   com.amd.aim.hfToken.required: "true"
   com.amd.aim.title: "FinTech Fraud Detection"
+  com.amd.aim.tags: "fraud-detection, graph-neural-network"
+  com.amd.aim.verticals: "financial-services"

@@ -1,0 +1,202 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# This chart bundles two LLMs from the same dependency, aliased twice in
+# Chart.yaml as chatLLM and autocompleteLLM. container.env in _helpers.tpl
+# builds a synthetic context per alias (the right .Values slice plus a Chart
+# named after the alias) and hands each to the subchart's own
+# `aimchart-llm.url` helper -- so AIM_BASE_URL and AIM_AUTOCOMPLETE_BASE_URL
+# each depend on getting their alias's literal right. subchart_contracts_test.yaml
+# pins the other side, one alias at a time.
+suite: llm endpoint and credential wiring
+templates:
+  - deployment.yaml
+release:
+  name: cda
+tests:
+  - it: should dial the bundled chat and autocomplete llms by the names their subcharts publish
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AIM_BASE_URL
+            value: "http://qwen3-32b-cda/v1"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AIM_AUTOCOMPLETE_BASE_URL
+            value: "http://qwen2-5-coder-7b-cda/v1"
+
+  # Deliberately not tested: the `nameOverride: null` fallback. Both aliases
+  # are camelCase (`chatLLM`, `autocompleteLLM`), so falling back to the alias
+  # produces `chatLLM-cda` -- which the API server rejects outright, since a
+  # Service name must be a lowercase DNS-1035 label. Pinning that output would
+  # bless a configuration that cannot be deployed. nameOverride is effectively
+  # required, and values.yaml always supplies one.
+  #
+  # An alias rename is still covered: values.yaml's nameOverride only reaches
+  # the subchart through the alias key, and container.env only builds its URL
+  # from `.Values.chatLLM`, so renaming the alias without updating the literal
+  # breaks the default-configuration test above.
+  - it: should treat a bare host:port external chat endpoint as plain http
+    set:
+      chatLLM.existingService: my-llm.svc:8000
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AIM_BASE_URL
+            value: "http://my-llm.svc:8000/v1"
+
+  - it: should keep the scheme of an external endpoint and append the api suffix
+    set:
+      chatLLM.existingService: https://api.example.com
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AIM_BASE_URL
+            value: "https://api.example.com/v1"
+
+  - it: should not double the api suffix when the endpoint already carries one
+    set:
+      chatLLM.existingService: https://api.example.com/v1
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AIM_BASE_URL
+            value: "https://api.example.com/v1"
+
+  - it: should apply the same external-endpoint rules to the autocomplete llm independently
+    set:
+      autocompleteLLM.existingService: autocomplete.svc:9000
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AIM_AUTOCOMPLETE_BASE_URL
+            value: "http://autocomplete.svc:9000/v1"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AIM_BASE_URL
+            value: "http://qwen3-32b-cda/v1"
+
+  # The secretRef branch must win outright: an env list carrying both would
+  # leave the plaintext key readable in the manifest.
+  - it: should read the chat api key from a secret and keep the literal out of the pod spec
+    set:
+      chatLLM.apiKey: sk-plaintext
+      chatLLM.apiKeySecretRef:
+        name: chat-credentials
+        key: api-key
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AIM_API_KEY
+            valueFrom:
+              secretKeyRef:
+                name: chat-credentials
+                key: api-key
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AIM_API_KEY
+            value: sk-plaintext
+
+  - it: should fall back to a literal chat api key when no secret is referenced
+    set:
+      chatLLM.apiKey: sk-plaintext
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AIM_API_KEY
+            value: sk-plaintext
+
+  - it: should omit the chat api key when the backend needs none
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AIM_API_KEY
+          any: true
+
+  # Same secret-vs-plaintext precedence, but for the autocomplete llm's own
+  # apiKeySecretRef -- a separate `if` branch in _helpers.tpl that could drift
+  # from the chat one independently.
+  - it: should read the autocomplete api key from a secret and keep the literal out of the pod spec
+    set:
+      autocompleteLLM.apiKey: sk-plaintext
+      autocompleteLLM.apiKeySecretRef:
+        name: autocomplete-credentials
+        key: api-key
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AIM_AUTOCOMPLETE_API_KEY
+            valueFrom:
+              secretKeyRef:
+                name: autocomplete-credentials
+                key: api-key
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AIM_AUTOCOMPLETE_API_KEY
+            value: sk-plaintext
+
+  - it: should pass explicitly configured models through to the container independently
+    set:
+      chatLLM.model: Qwen/Qwen3-32B
+      autocompleteLLM.model: Qwen/Qwen2.5-Coder-7B
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AIM_MODEL
+            value: Qwen/Qwen3-32B
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AIM_AUTOCOMPLETE_MODEL
+            value: Qwen/Qwen2.5-Coder-7B
+
+  # The entrypoint branches on each var being empty to decide whether to poll
+  # its own AIM service for /v1/models; shipping either with an empty value
+  # would send it down the "use the provided name" branch with nothing in it.
+  - it: should leave both models unset so the entrypoint discovers them from their services
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AIM_MODEL
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AIM_AUTOCOMPLETE_MODEL
+          any: true
+
+  # The other half of that contract. Asserting only that AIM_MODEL lands in
+  # the env says nothing about whether the entrypoint reads that name -- it
+  # previously branched on LLM_MODEL, which the chart never sets, so an
+  # explicitly configured chat model was silently ignored and discovery ran
+  # anyway. Each branch has to name the variable its own side emits.
+  - it: should branch on the model variables the chart actually sets
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].args[0]
+          pattern: 'if \[ -z "\$\{AIM_MODEL:-\}" \]'
+      - matchRegex:
+          path: spec.template.spec.containers[0].args[0]
+          pattern: 'MODEL_NAME="\$AIM_MODEL"'
+      - matchRegex:
+          path: spec.template.spec.containers[0].args[0]
+          pattern: 'if \[ -z "\$\{AIM_AUTOCOMPLETE_MODEL:-\}" \]'
+      - matchRegex:
+          path: spec.template.spec.containers[0].args[0]
+          pattern: 'AUTOCOMPLETE_MODEL_NAME="\$AIM_AUTOCOMPLETE_MODEL"'

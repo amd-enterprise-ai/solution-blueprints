@@ -1,0 +1,298 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Clinical Diagnostic Assistant · Docker Compose
+#
+# On its own, this file is the standard deployment profile (no MedCAT, no Neo4j). Two
+# sibling files layer on top of it, selected with COMPOSE_FILE in .env (see .env.example):
+#   docker-compose.kg.yml        knowledge-graph profile: medcat-service, neo4j, kg-populate
+#   docker-compose.langfuse.yml  langfuse-* for the evaluation harness, together with the
+#                                "eval" Compose profile (evaluator, eval-nginx) below
+#
+# Services
+# ────────
+#   ui                        nginx static server + reverse proxy          :8080
+#   orchestrator              FastAPI NLP pipeline orchestrator            :8003 (internal + debug)
+#   ner-service               GLiNER biomedical NER (ONNX or HuggingFace)  :8001 (internal + debug)
+#   embedding-service         SapBERT ONNX embedding                       :8002 (internal + debug)
+#   medcat-service            MedCAT NER+L REST API (CogStack)             :8004 (knowledge-graph only)
+#   medgemma                  MedGemma 27B via AMD AIM                     :8000 (internal + direct)
+#   neo4j                     Graph database (knowledge-graph only)        :7474 (HTTP), :7687 (Bolt)
+#   kg-populate               one-shot Neo4j SNOMED CT population job      (knowledge-graph only, run once)
+#   evaluator                 Langfuse-driven eval harness (profile "eval")  :8020
+#   eval-nginx                fronts evaluator for Langfuse's webhook       :8021
+#
+# Published ports bind to 127.0.0.1 by default; set BIND_ADDRESS=0.0.0.0 in .env to
+# expose them on all interfaces deliberately.
+#
+# User-facing entry point:  http://localhost:8080
+# Direct orchestrator API:  http://localhost:8003/Composition/$analyze-note
+# Swagger UI:               http://localhost:8003/docs
+# MedCAT API:               http://localhost:8004/api/info
+# Neo4j browser:            http://localhost:7474
+# ─────────────────────────────────────────────────────────────────────────────
+
+networks:
+  hc-net:
+    driver: bridge
+
+volumes:
+  hf-cache:
+
+# ── Reusable fragments ────────────────────────────────────────────────────────
+x-ml-env: &ml-env
+  OMP_NUM_THREADS:  "${OMP_NUM_THREADS:-4}"
+  MKL_NUM_THREADS:  "${MKL_NUM_THREADS:-4}"
+  LOG_LEVEL:        "${LOG_LEVEL:-info}"
+
+x-restart: &restart
+  restart: unless-stopped
+
+x-logging: &logging
+  logging:
+    driver: "json-file"
+    options:
+      max-size: "20m"
+      max-file: "5"
+
+services:
+
+  # ───────────────────────────────────────────────────────────────────────────
+  # 1. UI — nginx reverse proxy + static HTML
+  # ───────────────────────────────────────────────────────────────────────────
+  ui:
+    <<: [*restart, *logging]
+    build:
+      context: ./services/ui
+      dockerfile: Dockerfile
+    container_name: ui
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${UI_PORT:-8080}:8080"
+    depends_on:
+      orchestrator:
+        condition: service_healthy
+    networks:
+      - hc-net
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/nginx-health"]
+      interval: 15s
+      timeout:  5s
+      retries:  3
+      start_period: 10s
+
+  # ───────────────────────────────────────────────────────────────────────────
+  # 2. Orchestrator
+  # ───────────────────────────────────────────────────────────────────────────
+  orchestrator:
+    <<: [*restart, *logging]
+    build:
+      context: ./services/orchestrator
+      dockerfile: Dockerfile
+    container_name: orchestrator
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${ORCHESTRATOR_PORT:-8003}:8003"   # exposed for direct dev/debug access
+    environment:
+      # Downstream services — use Docker service-name hostnames
+      LLM_BASE_URL:       "http://medgemma:8000"
+      NER_BASE_URL:       "http://ner-service:8001"
+      EMBEDDING_BASE_URL: "http://embedding-service:8002"
+      MEDCAT_BASE_URL:    "http://medcat-service:8004"
+      # MedCAT and the knowledge graph are off here; docker-compose.kg.yml turns them on.
+      MEDCAT_ENABLED:  "${MEDCAT_ENABLED:-false}"
+      GRAPH_ENABLED:   "${GRAPH_ENABLED:-false}"
+      NEO4J_URI:       "bolt://neo4j:7687"
+      NEO4J_USERNAME:  "neo4j"
+      NEO4J_PASSWORD:  "${NEO4J_PASSWORD:-}"
+      # LLM
+      LLM_MODEL:       "${LLM_MODEL:-google/medgemma-27b-it}"
+      LLM_TEMPERATURE: "${LLM_TEMPERATURE:-0.1}"
+      LLM_MAX_TOKENS:  "${LLM_MAX_TOKENS:-2048}"
+      LLM_TIMEOUT:     "${LLM_TIMEOUT:-120}"
+      # Pipeline
+      ENTITY_SIMILARITY_THRESHOLD: "${ENTITY_SIMILARITY_THRESHOLD:-0.85}"
+      DIAGNOSIS_MIN_CONFIDENCE:    "${DIAGNOSIS_MIN_CONFIDENCE:-0.25}"
+      EXPAND_ABBREVIATIONS:        "${EXPAND_ABBREVIATIONS:-true}"
+      SUFFICIENCY_GATE_ENABLED:    "${SUFFICIENCY_GATE_ENABLED:-true}"
+      SUFFICIENCY_GATE_TIMEOUT:    "${SUFFICIENCY_GATE_TIMEOUT:-15}"
+      # Medgemma Langfuse tracing (reuses the same Langfuse project/credentials as the
+      # evaluator -- see docker-compose.langfuse.yml; "environment" tags keep production
+      # and evaluation traces distinct within it, see LANGFUSE_TRACING_ENVIRONMENT below)
+      LANGFUSE_PUBLIC_KEY:  "${LANGFUSE_PUBLIC_KEY:-}"
+      LANGFUSE_SECRET_KEY:  "${LANGFUSE_SECRET_KEY:-}"
+      LANGFUSE_HOST:        "http://langfuse-web:3000"
+      LANGFUSE_TRACING_ENVIRONMENT: "${LANGFUSE_TRACING_ENVIRONMENT:-production}"
+      LANGFUSE_TRACING_ENABLED:     "${LANGFUSE_TRACING_ENABLED:-true}"
+      # CORS — allow all origins (nginx is the real access control)
+      CORS_ORIGINS:  "*"
+      # Observability
+      LOG_LEVEL:      "${LOG_LEVEL:-info}"
+      DEBUG_PIPELINE: "${DEBUG_PIPELINE:-false}"
+    depends_on:
+      ner-service:
+        condition: service_healthy
+      embedding-service:
+        condition: service_healthy
+      medgemma:
+        condition: service_started  # first-run download is 10-70+ min; orchestrator handles unavailability at request time
+    networks:
+      - hc-net
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8003/health"]
+      interval: 15s
+      timeout:  5s
+      retries:  3
+      start_period: 20s
+
+  # ───────────────────────────────────────────────────────────────────────────
+  # 3. NER Service — GLiNER (ONNX or HuggingFace)
+  # ───────────────────────────────────────────────────────────────────────────
+  ner-service:
+    <<: [*restart, *logging]
+    build:
+      context: ./services/ner
+      dockerfile: Dockerfile
+    container_name: ner-service
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${NER_PORT:-8001}:8001"
+    volumes:
+      - hf-cache:/models/hf_cache
+      # ONNX mode — uncomment and set NER_ONNX_PATH to use local artifacts:
+      # - ./artifacts/gliner_biomed_onnx:/models/gliner_onnx:ro
+    environment:
+      <<: *ml-env
+      NER_ONNX_PATH:            "${NER_ONNX_PATH:-}"
+      NER_HF_MODEL_ID:          "${NER_HF_MODEL_ID:-Ihor/gliner-biomed-large-v1.0}"
+      HF_HOME:                  "/models/hf_cache"
+      HF_DEVICE:                "${HF_DEVICE:-cpu}"
+      HUGGING_FACE_HUB_TOKEN:   "${HUGGING_FACE_HUB_TOKEN:-}"
+      APP_PORT:                 "8001"
+    networks:
+      - hc-net
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8001/health"]
+      interval: 15s
+      timeout:  5s
+      retries:  3
+      start_period: 60s
+
+  # ───────────────────────────────────────────────────────────────────────────
+  # 4. Embedding Service — SapBERT (ONNX or HuggingFace)
+  # ───────────────────────────────────────────────────────────────────────────
+  embedding-service:
+    <<: [*restart, *logging]
+    build:
+      context: ./services/embedding
+      dockerfile: Dockerfile
+    container_name: embedding-service
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${EMBEDDING_PORT:-8002}:8002"
+    volumes:
+      - hf-cache:/models/hf_cache
+      # ONNX mode — uncomment and set EMBEDDING_ONNX_PATH to use local artifacts:
+      # - ./artifacts/sapbert_onnx:/models/sapbert_onnx:ro
+    environment:
+      <<: *ml-env
+      EMBEDDING_ONNX_PATH:      "${EMBEDDING_ONNX_PATH:-}"
+      EMBEDDING_HF_MODEL_ID:    "${EMBEDDING_HF_MODEL_ID:-cambridgeltl/SapBERT-from-PubMedBERT-fulltext}"
+      HF_HOME:                  "/models/hf_cache"
+      HF_DEVICE:                "${HF_DEVICE:-cpu}"
+      HUGGING_FACE_HUB_TOKEN:   "${HUGGING_FACE_HUB_TOKEN:-}"
+      APP_PORT:                 "8002"
+    networks:
+      - hc-net
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8002/health"]
+      interval: 15s
+      timeout:  5s
+      retries:  3
+      start_period: 60s
+
+  # ───────────────────────────────────────────────────────────────────────────
+  # 6. MedGemma
+  # ───────────────────────────────────────────────────────────────────────────
+  medgemma:
+    <<: [*restart, *logging]
+    image: docker.io/amdenterpriseai/aim-google-medgemma-27b-it:0.13.0
+    container_name: medgemma-27b
+    ipc: host
+    shm_size: "64gb"
+    devices:
+      - /dev/kfd
+      - /dev/dri
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${LLM_PORT:-8000}:8000"
+    environment:
+      HUGGING_FACE_HUB_TOKEN:    "${HUGGING_FACE_HUB_TOKEN}"
+      AIM_MODEL_ID:              "google/medgemma-27b-it"
+      AIM_GPU_MODEL:             "MI300X"
+      AIM_LOG_LEVEL:             "INFO"
+      AIM_GPU_COUNT:             "1"
+      AIM_PORT:                  "8000"
+      AIM_ENGINE_ARGS:           '{"no-async-scheduling": null}'
+      VLLM_MAX_NUM_BATCHED_TOKENS: "4096"
+      VLLM_MAX_NUM_SEQS:           "1024"
+    networks:
+      - hc-net
+    # start_period covers first-run model download (google/medgemma-27b-it is ~54 GB fp16).
+    # Download time varies from ~7 min (1 Gbps) to 70+ min (100 Mbps); 1800s gives a
+    # comfortable window before failures start counting toward retries.
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout:  10s
+      retries:  10
+      start_period: 1800s
+
+  # ───────────────────────────────────────────────────────────────────────────
+  # Evaluation harness (profile: eval)
+  # ───────────────────────────────────────────────────────────────────────────
+  evaluator:
+    <<: [*restart, *logging]
+    build:
+      context: ./services/evaluator
+      dockerfile: Dockerfile
+    container_name: evaluator
+    profiles: ["eval"]
+    environment:
+      ORCHESTRATOR_BASE_URL: "http://orchestrator:8003"
+      LLM_BASE_URL: "http://medgemma:8000"
+      LLM_MODEL: "${LLM_MODEL:-google/medgemma-27b-it}"
+      EVAL_CONCURRENCY: "${EVAL_CONCURRENCY:-5}"
+      LANGFUSE_PUBLIC_KEY: "${LANGFUSE_PUBLIC_KEY:-}"
+      LANGFUSE_SECRET_KEY: "${LANGFUSE_SECRET_KEY:-}"
+      # Points at langfuse-web directly -- this is the evaluator calling OUT to
+      # Langfuse's own API (get_dataset/trace/score), the opposite direction
+      # from eval-nginx (which fronts the evaluator's *inbound* webhook, since
+      # Langfuse's webhook trigger only permits calling out to ports 80/443).
+      LANGFUSE_HOST: "http://langfuse-web:3000"
+      LANGFUSE_TRACING_ENVIRONMENT: "${EVAL_TRACING_ENVIRONMENT:-evaluation}"
+      # Externally-reachable URL, used only to rewrite dataset_run_url into a
+      # link a human can actually click -- see config.py's langfuse_public_url.
+      LANGFUSE_PUBLIC_URL: "${LANGFUSE_PUBLIC_URL:-}"
+      LANGFUSE_WEBHOOK_SECRET: "${LANGFUSE_WEBHOOK_SECRET:-}"
+      LOG_LEVEL: "${LOG_LEVEL:-INFO}"
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${EVALUATOR_PORT:-8020}:8020"
+    depends_on:
+      orchestrator: { condition: service_healthy }
+    networks: [hc-net]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8020/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  eval-nginx:
+    image: nginx:1.27.5-alpine
+    profiles: ["eval"]
+    container_name: eval-nginx
+    volumes:
+      - ./services/evaluator/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${EVAL_NGINX_PORT:-8021}:80"
+    depends_on:
+      evaluator: { condition: service_healthy }
+    networks: [hc-net]

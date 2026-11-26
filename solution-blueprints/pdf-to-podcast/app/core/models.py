@@ -20,6 +20,7 @@ class TaskStatus(StrEnum):
     PROCESSING = "processing"
     COMPLETED = "completed"
     FAILED = "failed"
+    CANCELLED = "cancelled"
 
 
 class ServiceType(StrEnum):
@@ -98,6 +99,14 @@ class GeneratePodcastRequest(BaseModel):
     task_id: str | None = Field(default=None, description="Optional externally provided task identifier")
     no_tts: bool = Field(default=False, description="Skip TTS audio generation, return transcript only")
     full_audio: bool = Field(default=False, description="Generate full audio; when false, use a short preview")
+    target_markdown: str | None = Field(
+        default=None,
+        description="Raw markdown text for the target document",
+    )
+    context_markdown: str | None = Field(
+        default=None,
+        description="Raw markdown text for the context document",
+    )
 
     @model_validator(mode="after")
     def validate_speakers(self) -> "GeneratePodcastRequest":
@@ -131,6 +140,8 @@ class GeneratePodcastRequest(BaseModel):
         task_id: Annotated[str | None, Form()] = None,
         no_tts: Annotated[bool, Form()] = False,
         full_audio: Annotated[bool, Form()] = False,
+        target_markdown: Annotated[str | None, Form()] = None,
+        context_markdown: Annotated[str | None, Form()] = None,
     ) -> "GeneratePodcastRequest":
         """Create instance from form-data (used by FastAPI Depends).
 
@@ -171,6 +182,8 @@ class GeneratePodcastRequest(BaseModel):
             task_id=task_id,
             no_tts=no_tts,
             full_audio=full_audio,
+            target_markdown=target_markdown or None,
+            context_markdown=context_markdown or None,
         )
 
 

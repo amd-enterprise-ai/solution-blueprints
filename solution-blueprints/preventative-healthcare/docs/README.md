@@ -4,11 +4,11 @@ Copyright © Advanced Micro Devices, Inc., or its affiliates.
 SPDX-License-Identifier: MIT
 -->
 
-# AutoGen Multi-Agent Preventative Healthcare Team
+# Preventative Healthcare
 
 ## Overview
 
-![Preventive Healthcare UI](./preventive-healthcare-blueprint-ui.png)
+![Preventative Healthcare UI](./preventive-healthcare-blueprint-ui.png)
 
 This is a multi-agent system built on top of [AutoGen](https://github.com/microsoft/autogen) agents designed to automate and optimize preventative healthcare outreach. It uses multiple agents, Large Language Models (LLMs), and asynchronous programming to streamline the process of identifying patients who meet specific screening criteria and generating personalized outreach emails.
 
@@ -24,13 +24,13 @@ AMD Solution Blueprints are packaged as [Helm charts](https://helm.sh/) for depl
   <img alt="The Preventative Healthcare application runs inside a single container. It is served by an AIM LLM deployed beside it." src="prev-healthcare-light-scheme.png">
 </picture>
 
-The blueprint integrates a **Streamlit** web application with a multi-agent **AutoGen** workflow and an **AIM** LLM service. By default, the AIM deploys Llama 3.3 70B for agent conversations and outreach email generation. The application pod does not require a GPU.
+The blueprint integrates a web application and Python API with a multi-agent **AutoGen** workflow and an **AMD Inference Microservice (AIM)** LLM.
 
 | Component | Role |
 |-----------|------|
-| Streamlit UI | Web interface for uploading patient data, running analysis, and downloading outreach emails |
+| React/API UI | Web interface and API for uploading patient data, configuring agent prompts, running analysis, explaining match reasons, reviewing draft outreach emails, and downloading selected emails |
 | AutoGen agents | Multi-agent orchestration |
-| AIM LLM | Inference for screening criteria, patient filtering, and email generation |
+| AIM LLM | Inference for screening criteria, patient filtering, and email generation (defaults: Llama 3.3 70B on AMD Instinct; Qwen 3 VL 8B on AMD Radeon) |
 
 The workflow proceeds in three stages:
 
@@ -38,13 +38,13 @@ The workflow proceeds in three stages:
 
 2. **Select and identify patients based on the screening criteria**: The Assistant Agent filters patient data from a CSV file based on the defined criteria, including age range, gender, and medical conditions. The patient data were synthetically generated. You can find the sample data under [data/patients.csv](https://github.com/amd-enterprise-ai/solution-blueprints/tree/main/solution-blueprints/preventative-healthcare/src/data).
 
-3. **Generate outreach emails**: The program generates outreach emails for the filtered patients using LLMs and saves them as text files.
+3. **Generate and review outreach emails**: The program generates draft outreach emails for filtered patients using LLMs. Review each draft alongside its patient details, regenerate an individual draft when needed, and download selected drafts as text files in a ZIP archive.
 
 ### Key Features
 
 - Multi-agent workflow
 - Personalized outreach email generation using on-premises AIM LLMs
-- Streamlit web UI for upload, analysis, and download of draft emails
+- React web UI for upload, analysis, campaign explanations, and download of draft emails
 - Flexible LLM configuration — deploy the bundled AIM or connect to an existing service
 
 ## Getting Started
@@ -70,7 +70,7 @@ To deploy to the Kubernetes cluster, ensure the following prerequisites are met:
 
 ### Deployment
 
-For advanced deployment options, explore the [advanced deployment guide](./DEPLOYMENT.md). Solution Blueprints are packaged as OCI-compliant Helm charts in the Docker Hub registry and can be deployed to a Kubernetes cluster with a single command. Define the `name` (deployment name) and `namespace` (Kubernetes namespace), then pipe the output of `helm template` to `kubectl apply -f -`.
+Solution Blueprints are packaged as OCI-compliant Helm charts in the Docker Hub registry and can be deployed to a Kubernetes cluster with a single command. Define the `name` (deployment name) and `namespace` (Kubernetes namespace), then pipe the output of `helm template` to `kubectl apply -f -`.
 
 Find the deployment command below. Note: You can create a namespace using `kubectl create namespace <my-namespace>`.
 
@@ -117,10 +117,15 @@ kubectl port-forward services/aimsb-preventative-healthcare-${name} 8501:80 -n $
 
 Once connected, use the application as follows:
 
-1. Upload a tabular dataset of patient records. A sample dataset is included by default.
-2. Provide the context of the screening task, e.g., diabetes screening.
-3. Run the analysis.
-4. Click **Generate Outreach Emails** to create draft emails to patients (`.txt` files with email drafts) and download them.
+1. Open **settings** to review or modify the agent instructions. Tooltips describe the required placeholders and `TERMINATE` markers.
+2. Upload a CSV or select **Use default dataset (recommended)**. Uploaded CSVs must contain `patient_id`, `First Name`, `Last Name`, `Email`, `Patient diagnosis summary`, `age`, `gender`, and `condition`.
+3. Provide the screening task and provider contact information.
+4. Click **Generate outreach drafts** to create drafts for matching patients.
+5. Review the structured criteria, campaign totals, and patient-level match reasons.
+6. Use the **Campaign Assistant** for read-only explanations of the current campaign, selected patient, match reason, and draft.
+7. In **Generated Email Review**, select a draft to inspect it alongside the patient details. Edit the draft and save it.
+8. Select individual drafts or choose **Download selected ZIP** to download the generated drafts.
+9. Use **Start a new screening session** before beginning another campaign. This clears the task inputs, prior generated output, and restores the default agent prompts.
 
 ### Clean Up
 
@@ -142,7 +147,16 @@ This Solution Blueprint utilizes multiple components. For third-party license in
 | Component | License |
 |---------|---------|
 | AutoGen | MIT |
-| Streamlit | Apache 2.0 |
+| OpenAI Python SDK | Apache-2.0 |
+| React | MIT |
+| ReactDOM | MIT |
+| FastAPI | MIT |
+| Pydantic | MIT |
+| Pandas | BSD-3-Clause |
+| python-multipart | Apache-2.0 |
+| uvicorn | BSD-3-Clause |
+| TypeScript | Apache-2.0 |
+| Vite | MIT |
 
 ## Terms of Use
 

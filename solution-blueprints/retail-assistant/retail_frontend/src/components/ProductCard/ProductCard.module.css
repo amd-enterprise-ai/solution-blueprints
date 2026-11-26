@@ -1,0 +1,129 @@
+/*
+Copyright © Advanced Micro Devices, Inc., or its affiliates.
+
+SPDX-License-Identifier: MIT
+*/
+
+.card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-page);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.badge {
+  position: absolute;
+  top: 7px;
+  left: 7px;
+  z-index: 2;
+  min-width: 21px;
+  height: 21px;
+  padding: 0 5px;
+  display: grid;
+  place-items: center;
+  border-radius: 5px;
+  border: 1px solid var(--accent);
+  background: var(--bg-page);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+}
+
+.photo {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  background: var(--bg-card);
+  padding: 0;
+  overflow: hidden;
+}
+
+.photo img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.meta {
+  padding: 9px 9px 6px;
+}
+
+.brand {
+  font-size: 10px;
+  font-weight: 400;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+}
+
+.title {
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.3;
+  margin: 4px 0 6px;
+  height: 30px;
+  overflow: hidden;
+  display: -webkit-box;
+  line-clamp: 2;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.price {
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.actions {
+  display: flex;
+  gap: 5px;
+  padding: 0 9px 9px;
+}
+
+.actions button {
+  flex: 1;
+  padding: 6px 0;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  border: 1px solid var(--rule);
+}
+
+.add {
+  background: var(--accent-deep);
+  border-color: var(--accent-deep) !important;
+  color: #fff;
+}
+
+.add:hover {
+  background: var(--accent);
+}
+
+.add:disabled {
+  background: var(--accent-deep);
+  opacity: 0.65;
+  cursor: default;
+}
+
+.added,
+.added:disabled {
+  background: var(--bg-page);
+  border-color: var(--rule) !important;
+  color: var(--ink-2);
+  opacity: 1;
+  cursor: default;
+}
+
+.open {
+  background: var(--bg-page);
+  color: var(--ink-2);
+}
+
+.open:hover {
+  border-color: var(--ink);
+  color: var(--ink);
+}

@@ -1,0 +1,144 @@
+/*
+Copyright © Advanced Micro Devices, Inc., or its affiliates.
+
+SPDX-License-Identifier: MIT
+*/
+
+.wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+}
+
+.frame {
+  position: relative;
+  overflow: hidden;
+  width: 100%;
+  min-height: 240px;
+  border: 1px solid var(--border-b);
+  border-radius: 11px;
+  background: radial-gradient(ellipse at 50% 45%, var(--accent-dim) 0%, #05070a 70%);
+}
+
+.grid {
+  position: absolute;
+  inset: 0;
+  background-image:
+    repeating-linear-gradient(0deg, rgba(0, 194, 222, 0.05) 0 1px, transparent 1px 34px),
+    repeating-linear-gradient(90deg, rgba(0, 194, 222, 0.05) 0 1px, transparent 1px 34px);
+}
+
+.beam {
+  position: absolute;
+  right: 0;
+  left: 0;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--accent-bright), transparent);
+  box-shadow:
+    0 0 14px 2px var(--accent-glow),
+    0 0 40px 8px rgba(0, 120, 142, 0.25);
+  animation: sweep 2.6s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+
+@keyframes sweep {
+  0% {
+    top: 4%;
+    opacity: 0;
+  }
+  12%,
+  88% {
+    opacity: 1;
+  }
+  100% {
+    top: 96%;
+    opacity: 0;
+  }
+}
+
+.corner {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  border: 2px solid var(--accent);
+  opacity: 0.55;
+}
+
+.tl {
+  top: 10px;
+  left: 10px;
+  border-right: none;
+  border-bottom: none;
+  border-radius: 4px 0 0 0;
+}
+
+.tr {
+  top: 10px;
+  right: 10px;
+  border-bottom: none;
+  border-left: none;
+  border-radius: 0 4px 0 0;
+}
+
+.bl {
+  bottom: 10px;
+  left: 10px;
+  border-top: none;
+  border-right: none;
+  border-radius: 0 0 0 4px;
+}
+
+.br {
+  right: 10px;
+  bottom: 10px;
+  border-top: none;
+  border-left: none;
+  border-radius: 0 0 4px 0;
+}
+
+.status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.pulse {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 999px;
+  background: var(--accent-bright);
+  animation: pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: scale(0.8);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+}
+
+.step {
+  color: var(--text-half-dim);
+  font-size: 13px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .beam {
+    top: 50%;
+    animation: none;
+  }
+
+  .pulse {
+    animation: none;
+    opacity: 1;
+  }
+}

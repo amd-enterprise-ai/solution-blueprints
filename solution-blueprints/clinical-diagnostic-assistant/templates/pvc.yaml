@@ -1,0 +1,136 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+{{- if .Values.storage.hfCache.enabled }}
+# One cache per service: NER and Embedding download different models, and a shared
+# ReadWriteOnce volume would force both onto the same node.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "clinical-diagnostic-assistant.fullname" . }}-ner-hf-cache
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "clinical-diagnostic-assistant.labels" . | nindent 4 }}
+spec:
+  accessModes:
+    {{- toYaml (.Values.storage.hfCache.accessModes | default (list "ReadWriteOnce")) | nindent 4 }}
+  {{- if .Values.storage.hfCache.storageClassName }}
+  storageClassName: {{ .Values.storage.hfCache.storageClassName | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.storage.hfCache.size }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "clinical-diagnostic-assistant.fullname" . }}-embedding-hf-cache
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "clinical-diagnostic-assistant.labels" . | nindent 4 }}
+spec:
+  accessModes:
+    {{- toYaml (.Values.storage.hfCache.accessModes | default (list "ReadWriteOnce")) | nindent 4 }}
+  {{- if .Values.storage.hfCache.storageClassName }}
+  storageClassName: {{ .Values.storage.hfCache.storageClassName | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.storage.hfCache.size }}
+{{- end }}
+{{- if eq (include "clinical-diagnostic-assistant.medcatEnabled" .) "true" }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "clinical-diagnostic-assistant.fullname" . }}-model-artifacts
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "clinical-diagnostic-assistant.labels" . | nindent 4 }}
+spec:
+  accessModes:
+    {{- toYaml (.Values.storage.modelArtifacts.accessModes | default (list "ReadWriteOnce")) | nindent 4 }}
+  {{- if .Values.storage.modelArtifacts.storageClassName }}
+  storageClassName: {{ .Values.storage.modelArtifacts.storageClassName | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.storage.modelArtifacts.size }}
+{{- end }}
+{{- if eq (include "clinical-diagnostic-assistant.neo4jEnabled" .) "true" }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "clinical-diagnostic-assistant.fullname" . }}-neo4j-data
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "clinical-diagnostic-assistant.labels" . | nindent 4 }}
+spec:
+  accessModes:
+    - ReadWriteOnce
+  {{- if .Values.neo4j.storage.storageClassName }}
+  storageClassName: {{ .Values.neo4j.storage.storageClassName | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.neo4j.storage.size }}
+{{- end }}
+{{- if eq (include "clinical-diagnostic-assistant.neo4jEnabled" .) "true" }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "clinical-diagnostic-assistant.fullname" . }}-snomed-release
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "clinical-diagnostic-assistant.labels" . | nindent 4 }}
+spec:
+  accessModes:
+    - ReadWriteOnce
+  {{- if .Values.kgPopulate.storage.storageClassName }}
+  storageClassName: {{ .Values.kgPopulate.storage.storageClassName | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.kgPopulate.storage.size }}
+{{- end }}
+{{- if .Values.evaluator.enabled }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "clinical-diagnostic-assistant.fullname" . }}-langfuse-postgres-data
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "clinical-diagnostic-assistant.labels" . | nindent 4 }}
+spec:
+  accessModes:
+    - ReadWriteOnce
+  {{- if .Values.langfuse.postgres.storage.storageClassName }}
+  storageClassName: {{ .Values.langfuse.postgres.storage.storageClassName | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.langfuse.postgres.storage.size }}
+{{- end }}
+{{- if .Values.evaluator.enabled }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "clinical-diagnostic-assistant.fullname" . }}-langfuse-clickhouse-data
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "clinical-diagnostic-assistant.labels" . | nindent 4 }}
+spec:
+  accessModes:
+    - ReadWriteOnce
+  {{- if .Values.langfuse.clickhouse.storage.storageClassName }}
+  storageClassName: {{ .Values.langfuse.clickhouse.storage.storageClassName | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.langfuse.clickhouse.storage.size }}
+{{- end }}

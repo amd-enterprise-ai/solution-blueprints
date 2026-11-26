@@ -1,0 +1,13 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+components:
+  - name: FastAPI
+    spdx: MIT
+  - name: OpenCV
+    spdx: Apache-2.0
+  - name: YuNet (OpenCV Zoo face detection model)
+    spdx: MIT
+  - name: SFace (OpenCV Zoo face recognition model)
+    spdx: Apache-2.0

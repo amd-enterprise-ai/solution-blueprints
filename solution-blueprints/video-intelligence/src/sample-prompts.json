@@ -1,0 +1,13 @@
+{
+  "description": "Video prompts for the clips in samples/. A clip uploaded unchanged is recognised by the SHA-256 of the file and starts with its prompt, which stays editable in the UI. Any other video starts without one.",
+  "samples": {
+    "6810ffe35e216efce84327a8abae56d58ca1c6c69639086080173cac3c898ff3": {
+      "file": "conveyor_cups10.mp4",
+      "prompt": "The camera looks straight down at a conveyor belt on a production line. Mugs ride the belt from left to right, one after another. Each mug takes about three seconds to cross the frame, so it shows up in two or three consecutive frames, and a mug entering or leaving is cut off by the edge of the frame, which is not a defect. A good mug is white and round; a mug of any other colour or shape is defective, and so is a cracked or broken one. Report every defect with timestamps."
+    },
+    "4fea3a6174f8054c616d227155378700d269f229a37bf933c3b812ba4bf64c9f": {
+      "file": "intersection.mp4",
+      "prompt": "A fixed camera on a mast looks down at a small city junction with crosswalks. Cars drive through it from different directions. Note each vehicle, where it goes, and any collision, with timestamps."
+    }
+  }
+}

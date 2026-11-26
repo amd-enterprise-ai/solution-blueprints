@@ -1,0 +1,119 @@
+/*
+Copyright © Advanced Micro Devices, Inc., or its affiliates.
+
+SPDX-License-Identifier: MIT
+*/
+
+.dock {
+  position: absolute;
+  right: var(--gap);
+  bottom: var(--gap);
+  z-index: var(--z-dock);
+  width: var(--w-dock);
+  background: var(--bg-surface);
+  border-radius: 16px;
+  box-shadow:
+    0 2px 8px rgba(26, 26, 26, 0.04),
+    0 24px 64px -12px rgba(26, 26, 26, 0.18);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  transition:
+    height var(--dur) var(--ease),
+    right var(--dur) var(--ease),
+    opacity 0.3s var(--ease),
+    transform 0.3s var(--ease);
+}
+
+.expanded {
+  height: min(632px, calc(100vh - var(--gap) * 2));
+}
+
+.collapsed {
+  height: 60px;
+}
+
+.shiftCart {
+  right: calc(var(--w-cart) + var(--gap));
+}
+
+.stowed {
+  opacity: 0;
+  transform: translateY(18px);
+  pointer-events: none;
+}
+
+.header {
+  height: 69px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 16px 0 20px;
+  border-bottom: 1px solid var(--rule);
+  background: var(--bg-page);
+}
+
+.wordmark {
+  font-family: var(--tight);
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.wordmark b {
+  font-weight: 700;
+  color: var(--accent-deep);
+}
+
+.online {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  height: 22px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--rule);
+  background: var(--bg-page);
+  font-size: 12px;
+  color: var(--ink);
+}
+
+.online i {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--success);
+}
+
+.collapse {
+  margin-left: auto;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: 5px;
+  color: var(--icon-3);
+}
+
+.collapse:hover {
+  background: var(--bg-card);
+  color: var(--ink);
+}
+
+.footer {
+  position: relative;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--rule);
+}
+
+.dragover {
+  border-color: var(--accent);
+  box-shadow:
+    0 0 0 3px rgba(47, 127, 240, 0.14),
+    0 24px 64px -12px rgba(26, 26, 26, 0.18);
+}

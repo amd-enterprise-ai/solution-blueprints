@@ -9,7 +9,7 @@ type: application
 maintainers:
 - name: AMD
   url: https://www.amd.com/
-version: 0.9.0
+version: 0.9.3
 dependencies:
 - name: aimchart-llm
   version: 0.3.0
@@ -21,3 +21,5 @@ annotations:
   com.amd.aim.description.short: "Sandbox chat interface to test prompts, evaluate outputs, and understand LLM behavior before production use."
   com.amd.aim.hfToken.required: "not-applicable"
   com.amd.aim.title: "LLM Chat Sandbox"
+  com.amd.aim.tags: "chat"
+  com.amd.aim.verticals: "knowledge-work"

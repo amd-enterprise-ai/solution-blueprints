@@ -1,0 +1,100 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+suite: agent service wiring
+templates:
+  - templates/deployment.yaml
+release:
+  name: rel
+tests:
+  - it: should point the agent at the in-cluster LLM
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: LLM_API_BASE_URL
+            value: http://aimsb-agentic-translation-llm-rel/v1
+
+  - it: should pass an explicit model override through to the container
+    set:
+      llm.model: my-custom-model
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: LLM_MODEL
+            value: "my-custom-model"
+
+  - it: should prefer a secretKeyRef over a plaintext api key
+    set:
+      llm.apiKey: plaintext-key
+      llm.apiKeySecretRef:
+        name: my-secret
+        key: api-key
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: LLM_API_KEY
+            valueFrom:
+              secretKeyRef:
+                name: my-secret
+                key: api-key
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: LLM_API_KEY
+            value: plaintext-key
+
+  - it: should point at an external LLM service when existingService is set
+    set:
+      llm.existingService: external-llm.example.com
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: LLM_API_BASE_URL
+            value: http://external-llm.example.com/v1
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: LLM_API_BASE_URL
+            value: http://aimsb-agentic-translation-llm-rel/v1
+
+  - it: should omit ASR service wiring by default
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: MAX_AUDIO_UPLOAD_BYTES
+            value: "26214400"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: MAX_AUDIO_DURATION_SECONDS
+            value: "300"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: ASR_ENABLED
+            value: "false"
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: ASR_BASE_URL
+
+  - it: should point at the bundled Qwen ASR service when enabled
+    set:
+      qwen-asr.enabled: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: ASR_ENABLED
+            value: "true"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: ASR_BASE_URL
+            value: http://aimsb-agentic-translation-qwen-asr-rel/v1

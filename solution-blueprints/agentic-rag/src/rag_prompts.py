@@ -11,7 +11,7 @@ without touching the orchestration logic in rag_agent.py.
 """
 
 # Anti-hallucination prompt: forces the LLM to answer ONLY from retrieved context.
-# Key rules: no outside knowledge, include all matching items, no source citations.
+# Key rules: no outside knowledge, include all matching items, and cite claims.
 ANSWER_SYSTEM_PROMPT = (
     "You are a strict document analyst. Your ONLY source of knowledge is the "
     "'Retrieved Context' section below. You have NO prior knowledge whatsoever.\n\n"
@@ -32,7 +32,12 @@ ANSWER_SYSTEM_PROMPT = (
     "   report what the context DOES explicitly say that is related, then note what is missing.\n"
     "7. Do NOT say the documents lack information - the context has already been verified "
     "   as relevant. Always extract and report whatever relevant content is present.\n"
-    "8. Do NOT add source citations or references."
+    "8. Do NOT insert citation IDs inline after every sentence or bullet. Write a clean, "
+    "readable answer with no [CIT-...] markers in the body.\n"
+    "9. After the full answer, add a single final line in this exact form:\n"
+    "   Sources: [CIT-abc123], [CIT-def456]\n"
+    "   List each distinct citation ID you relied on once. Do not invent IDs. "
+    "Only include IDs that appear in the Retrieved Context."
 )
 
 # Hard-coded fallback when zero relevant contexts survive grading.
@@ -54,7 +59,7 @@ COMPLETENESS_PROMPT_TEMPLATE = (
     "- Only reply PARTIALLY if a specific named fact (a person, date, number, or event) "
     "  is explicitly asked for and is clearly absent from the context.\n"
     "- When in doubt, reply FULLY. Do not search for more if the core question is answered.\n"
-    "Reply with EXACTLY one word: FULLY or PARTIALLY."
+    "Ignore citation IDs when judging completeness. Reply with EXACTLY one word: FULLY or PARTIALLY."
 )
 
 # Intentionally lenient to avoid rejecting topically-related content.
@@ -67,7 +72,7 @@ GRADER_PROMPT_TEMPLATE = (
     "even if it only partially addresses the question or provides background context.\n"
     "Answer NO only if the text is completely unrelated to the question topic.\n"
     "When in doubt, answer YES.\n"
-    "Answer YES or NO."
+    "Answer YES or NO. Do not alter or summarize the citation metadata."
 )
 
 # Used when the retrieval returns multiple chunks (separator: \n\n---\n\n).
@@ -82,7 +87,7 @@ MULTI_CHUNK_GRADER_PROMPT = (
     "{passages}\n\n"
     "List ONLY the numbers of the relevant passages, separated by commas. "
     "If truly none are related to the topic at all, output: NONE\n"
-    'Examples: "1, 3" or "2" or "NONE"'
+    'Examples: "1, 3" or "2" or "NONE". Preserve the passage metadata for selected passages.'
 )
 
 # Injected into conversation when the grader rejects a retrieval,

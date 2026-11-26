@@ -1,0 +1,57 @@
+/*
+Copyright © Advanced Micro Devices, Inc., or its affiliates.
+
+SPDX-License-Identifier: MIT
+*/
+
+.menu {
+  position: absolute;
+  left: 14px;
+  bottom: 62px;
+  z-index: 6;
+  min-width: 196px;
+  padding: 6px;
+  background: var(--bg-page);
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  box-shadow:
+    0 2px 8px rgba(26, 26, 26, 0.06),
+    0 18px 40px -10px rgba(26, 26, 26, 0.22);
+  opacity: 0;
+  transform: translateY(5px);
+  pointer-events: none;
+  transition:
+    opacity 0.18s var(--ease),
+    transform 0.18s var(--ease);
+}
+
+.on {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+
+.menu button {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  padding: 9px 11px;
+  border-radius: 4px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink-1);
+  text-align: left;
+}
+
+.menu button:hover {
+  background: var(--bg-card);
+}
+
+.icon {
+  width: 19px;
+  flex: none;
+  color: var(--icon-3);
+  display: grid;
+  place-items: center;
+}

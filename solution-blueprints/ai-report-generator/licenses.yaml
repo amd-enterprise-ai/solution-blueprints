@@ -1,0 +1,11 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+components:
+  - name: FastAPI
+    spdx: MIT
+  - name: LangChain
+    spdx: MIT
+  - name: Streamlit
+    spdx: Apache-2.0

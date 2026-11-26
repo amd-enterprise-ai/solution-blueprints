@@ -115,6 +115,22 @@ helm template $name oci://registry-1.docker.io/amdenterpriseai/aimsb-preventativ
   | kubectl apply -f - -n $namespace
 ```
 
+### Using an image pull secret
+
+To pull an application image from a private registry, provide a pre-existing Kubernetes image pull secret. For example:
+
+```bash
+name="preventative-healthcare"
+namespace="my-namespace"
+secretname="my-registry-secret"   # name of an existing secret in the namespace
+
+helm template $name oci://registry-1.docker.io/amdenterpriseai/aimsb-preventative-healthcare \
+  --set "imagePullSecrets[0].name=$secretname" \
+  | kubectl apply -f - -n $namespace
+```
+
+If the bundled LLM image also requires private-registry credentials, configure its pod separately. For example: `--set "llm.imagePullSecrets[0].name=$secretname"`.
+
 ## Connecting
 
 ### Option 1: Port Forwarding
@@ -150,7 +166,9 @@ helm template $name oci://registry-1.docker.io/amdenterpriseai/aimsb-preventativ
 The URL to access the blueprint via HTTPRoute is formed by the service name and the hostname of the gateway. Use this command to produce the URL by querying the hostname from the cluster:
 
 ```bash
-echo "https://aimsb-preventative-healthcare-$name$(kubectl get gtw -A -o jsonpath='{.items[*].spec.listeners[?(@.name=="https")].hostname}' | tr -d \*)/"
+gateway_hostname=$(kubectl get gtw -A -o jsonpath='{.items[*].spec.listeners[?(@.name=="https")].hostname}')
+gateway_hostname="${gateway_hostname#\*.}"
+echo "https://aimsb-preventative-healthcare-$name.$gateway_hostname/"
 ```
 
 ## Clean Up

@@ -3,26 +3,55 @@
 # SPDX-License-Identifier: MIT
 
 import asyncio
-import html
+import json
+import os
+import shutil
+import tempfile
+from collections.abc import AsyncIterator, Mapping
+from pathlib import Path
+from typing import Any
 
-import gradio as gr
+import rag_config
 import uvicorn
 from backend import ingest_files  # type: ignore[attr-defined]
-from config import GRADIO_PORT, MCP_URL, TITLE  # type: ignore[attr-defined]
-from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi import FastAPI, File, Form, Request, UploadFile
+from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from mcp.client.session import ClientSession
-from mcp.client.sse import sse_client
+from mcp.client.streamable_http import streamable_http_client
 from rag_agent import run_rag_agent
 
-from utils import get_service_health, setup_logging  # type: ignore[attr-defined]
+from utils import SESSION_INIT_TIMEOUT, get_service_health, setup_logging  # type: ignore[attr-defined]
 
-# This file is the Gradio UI + FastAPI server.
-# It bridges user interactions (file upload, question input) to the RAG agent.
+# This file exposes the FastAPI service for the React client.
 
 # Initialize centralized logging
 logger = setup_logging(__name__)
-app = FastAPI(title=TITLE)
+app = FastAPI(title=rag_config.TITLE)
+
+
+def _event_data(event) -> tuple[str, dict]:
+    """Normalize typed events while tolerating legacy string stream items."""
+    if isinstance(event, dict) and event.get("type"):
+        data = event.get("data") or {}
+        return str(event["type"]), data
+    return "trace", {"event": "status", "data": {"message": str(event), "legacy": True}}
+
+
+async def _read_json_body(request: Request) -> dict:
+    """Parse JSON when present; treat empty bodies as {}."""
+    body = await request.body()
+    if not body:
+        return {}
+    try:
+        payload = json.loads(body)
+    except json.JSONDecodeError as exc:
+        raise ValueError("Request body must be valid JSON") from exc
+    return payload if isinstance(payload, dict) else {}
+
+
+def _ndjson_line(payload: Mapping[str, Any]) -> str:
+    return json.dumps(payload, ensure_ascii=False) + "\n"
 
 
 # Health endpoint for K8s liveness/readiness probes
@@ -36,201 +65,302 @@ async def healthz():
 async def api_process(request: Request):
     """Programmatic API access for non-UI requests."""
     try:
-        data = await request.json()
+        data = await _read_json_body(request)
         question = data.get("question", "")
-        final_answer = ""
+        top_k, max_searches, temperature = rag_config.validate_runtime_config(
+            data.get("top_k", rag_config.TOP_K_DOCS),
+            data.get("max_searches", rag_config.MAX_SEARCHES),
+            data.get("temperature", rag_config.LLM_TEMPERATURE),
+        )
+        collection_names = data.get("collections")
+        if collection_names is not None and not isinstance(collection_names, list):
+            raise ValueError("collections must be a list")
+        final_event = None
 
-        async for chunk in run_rag_agent(question):
-            if "**Final Answer:**" in chunk:
-                final_answer = chunk.split("**Final Answer:**")[1].strip()
+        async for event in run_rag_agent(
+            question,
+            top_k=top_k,
+            max_searches=max_searches,
+            temperature=temperature,
+            collection_names=collection_names,
+        ):
+            event_type, data = _event_data(event)
+            if event_type == "final":
+                final_event = data
 
-        return {"result": final_answer}
+        if final_event is None:
+            return JSONResponse(status_code=502, content={"error": "Agent did not emit a final event"})
+
+        # "result" remains for existing API clients; structured fields are additive.
+        return {
+            "result": final_event["answer"],
+            "answer": final_event["answer"],
+            "citations": final_event.get("citations", []),
+            "retrieval_stats": final_event.get("retrieval_stats", {}),
+        }
     except Exception:
         logger.exception("Error processing request")
         return JSONResponse(status_code=500, content={"error": "Internal server error"})
 
 
-async def upload_to_kb(files):
-    """Upload files to the Knowledge Base without asking a question."""
-    if not files:
-        return "<div style='color:red;'>No files selected. Please upload files first.</div>"
+@app.post("/process/stream")
+async def api_process_stream(request: Request):
+    """Stream agent trace + final events as NDJSON for the React UI."""
+    try:
+        data = await _read_json_body(request)
+    except ValueError:
+        logger.warning("Invalid JSON body in /process/stream", exc_info=True)
+        return JSONResponse(status_code=400, content={"error": "Request body must be valid JSON"})
 
-    if not get_service_health(MCP_URL):
-        return "<div style='padding:10px; background:rgba(255,152,0,0.15); border-left:4px solid #ff9800;'>⚠️ <b>MCP Server not reachable.</b> Please wait and try again.</div>"
+    question = data.get("question", "")
+    top_k, max_searches, temperature = rag_config.validate_runtime_config(
+        data.get("top_k", rag_config.TOP_K_DOCS),
+        data.get("max_searches", rag_config.MAX_SEARCHES),
+        data.get("temperature", rag_config.LLM_TEMPERATURE),
+    )
+    collection_names = data.get("collections")
+    if collection_names is not None and not isinstance(collection_names, list):
+        return JSONResponse(status_code=400, content={"error": "collections must be a list"})
 
-    file_paths = [f.name for f in files]
-    status_html = ""
-    mcp_headers = {"Connection": "keep-alive"}
+    async def generate() -> AsyncIterator[str]:
+        try:
+            async for event in run_rag_agent(
+                question,
+                top_k=top_k,
+                max_searches=max_searches,
+                temperature=temperature,
+                collection_names=collection_names,
+            ):
+                yield _ndjson_line(
+                    event if isinstance(event, dict) else {"type": "trace", "data": {"message": str(event)}}
+                )
+        except Exception:
+            logger.exception("Error streaming process request")
+            yield _ndjson_line({"type": "error", "data": {"message": "Internal server error"}})
+
+    return StreamingResponse(generate(), media_type="application/x-ndjson")
+
+
+@app.post("/api/kb/upload")
+async def api_upload(
+    files: list[UploadFile] = File(...),
+    collection: str = Form("default"),
+    chunk_size: int | None = Form(None),
+    chunk_overlap: int | None = Form(None),
+):
+    """Stream upload/index stages as NDJSON for the React client."""
+    temporary_sources: list[tuple[str, str]] = []
+    temporary_dir = tempfile.mkdtemp(prefix="agentic-rag-upload-")
+    try:
+        for index, file in enumerate(files):
+            filename = os.path.basename(file.filename or f"upload-{index}")
+            path = os.path.join(temporary_dir, f"__upload_{index}__{filename}")
+            with open(path, "wb") as temporary:
+                temporary.write(await file.read())
+            temporary_sources.append((path, filename))
+    except Exception:
+        shutil.rmtree(temporary_dir, ignore_errors=True)
+        logger.exception("Failed to receive uploaded files")
+        return JSONResponse(status_code=500, content={"error": "Failed to receive uploaded files"})
+
+    async def generate() -> AsyncIterator[str]:
+        try:
+            yield _ndjson_line(
+                {
+                    "type": "trace",
+                    "data": {
+                        "event": "status",
+                        "data": {"stage": "uploading", "message": f"Received {len(temporary_sources)} file(s)."},
+                    },
+                }
+            )
+            if not get_service_health(rag_config.MCP_URL):
+                yield _ndjson_line(
+                    {
+                        "type": "error",
+                        "data": {"message": "MCP Server not reachable. Please wait and try again."},
+                    }
+                )
+                return
+
+            async with streamable_http_client(rag_config.MCP_URL) as (read_stream, write_stream):
+                async with ClientSession(read_stream, write_stream) as session:
+                    await asyncio.wait_for(session.initialize(), timeout=30.0)
+                    existing_names: set[str] = set()
+                    try:
+                        raw_documents = await _call_mcp_tool("list_documents", {"collection_name": collection})
+                        if not raw_documents.startswith("Error:"):
+                            existing_names = {
+                                str(item.get("name", "")).casefold()
+                                for item in json.loads(raw_documents)
+                                if isinstance(item, dict)
+                            }
+                    except Exception:
+                        logger.warning("Could not list existing documents before upload; using local names")
+
+                    ingest_paths: list[str] = []
+                    used_names: set[str] = set(existing_names)
+                    for source_path, original_name in temporary_sources:
+                        candidate = original_name
+                        stem, suffix = os.path.splitext(original_name)
+                        counter = 1
+                        while candidate.casefold() in used_names:
+                            candidate = f"{stem}_{counter}{suffix}"
+                            counter += 1
+                        used_names.add(candidate.casefold())
+                        renamed_path = os.path.join(temporary_dir, candidate)
+                        os.replace(source_path, renamed_path)
+                        ingest_paths.append(renamed_path)
+                        if candidate != original_name:
+                            yield _ndjson_line(
+                                {
+                                    "type": "trace",
+                                    "data": {
+                                        "event": "status",
+                                        "data": {
+                                            "stage": "uploading",
+                                            "message": f"Renamed duplicate {original_name} to {candidate}",
+                                        },
+                                    },
+                                }
+                            )
+
+                    async for event in ingest_files(
+                        session,
+                        ingest_paths,
+                        collection_name=collection,
+                        chunk_size=chunk_size,
+                        chunk_overlap=chunk_overlap,
+                    ):
+                        yield _ndjson_line(
+                            event if isinstance(event, dict) else {"type": "trace", "data": {"message": str(event)}}
+                        )
+            yield _ndjson_line({"type": "final", "data": {"message": "Upload completed."}})
+        except Exception:
+            logger.exception("Upload error")
+            yield _ndjson_line({"type": "error", "data": {"message": "Upload failed. Please try again."}})
+        finally:
+            shutil.rmtree(temporary_dir, ignore_errors=True)
+
+    return StreamingResponse(generate(), media_type="application/x-ndjson")
+
+
+@app.post("/api/kb/clear")
+async def api_clear(request: Request):
+    """Clear all collections or one named collection."""
+    try:
+        payload = await _read_json_body(request)
+    except ValueError:
+        logger.exception("Invalid request payload for /api/kb/clear")
+        return JSONResponse(status_code=400, content={"error": "Invalid request payload"})
+    collection = payload.get("collection") if isinstance(payload, dict) else None
+    return {"message": await clear_kb(collection)}
+
+
+async def _call_mcp_tool(tool_name: str, arguments: dict[str, Any]) -> str:
+    if not get_service_health(rag_config.MCP_URL):
+        raise RuntimeError("MCP Server not reachable")
+    async with streamable_http_client(rag_config.MCP_URL) as (read_stream, write_stream):
+        async with ClientSession(read_stream, write_stream) as session:
+            await asyncio.wait_for(session.initialize(), timeout=SESSION_INIT_TIMEOUT)
+            result = await session.call_tool(tool_name, arguments)
+            return result.content[0].text if result.content else ""
+
+
+@app.get("/api/kb/collections")
+async def api_collections():
+    """Return available knowledge-base collections."""
+    try:
+        raw = await _call_mcp_tool("list_collections", {})
+        names = [] if raw in ("", "No collections.") else [name.strip() for name in raw.split(",") if name.strip()]
+        if not names:
+            created = await _call_mcp_tool(
+                "create_collection",
+                {"name": "default", "chunk_size": rag_config.CHUNK_SIZE, "chunk_overlap": rag_config.CHUNK_OVERLAP},
+            )
+            raw = await _call_mcp_tool("list_collections", {})
+            names = [] if raw in ("", "No collections.") else [name.strip() for name in raw.split(",") if name.strip()]
+            if not names and not str(created).startswith("Error:"):
+                names = ["default"]
+            elif not names:
+                logger.warning("Could not bootstrap default collection: %s", created)
+        return {"collections": names}
+    except Exception:
+        logger.exception("Failed to list knowledge-base collections")
+        return JSONResponse(status_code=503, content={"error": "Knowledge base temporarily unavailable"})
+
+
+@app.get("/api/kb/collections/{name}/documents")
+async def api_collection_documents(name: str):
+    """Return unique source documents for a collection so the UI can restore state."""
+    try:
+        raw = await _call_mcp_tool("list_documents", {"collection_name": name})
+        if raw.startswith("Error:"):
+            return JSONResponse(status_code=400, content={"error": raw})
+        return {"documents": json.loads(raw)}
+    except Exception:
+        safe_name = str(name).replace("\r", "").replace("\n", "")
+        logger.exception("Failed to list documents for collection %s", safe_name)
+        return JSONResponse(status_code=503, content={"error": "Knowledge base temporarily unavailable"})
+
+
+@app.post("/api/kb/collections")
+async def api_create_collection(request: Request):
+    """Create a named collection with optional chunking settings."""
+    try:
+        payload = await _read_json_body(request)
+        name = str(payload.get("name", "")).strip()
+        result = await _call_mcp_tool(
+            "create_collection",
+            {
+                "name": name,
+                "chunk_size": payload.get("chunk_size"),
+                "chunk_overlap": payload.get("chunk_overlap"),
+            },
+        )
+        if str(result).startswith("Error:"):
+            return JSONResponse(status_code=400, content={"error": result})
+        return {"message": result, "name": name}
+    except Exception:
+        logger.exception("Failed to create knowledge-base collection")
+        return JSONResponse(status_code=400, content={"error": "Unable to create collection"})
+
+
+@app.delete("/api/kb/collections/{name}")
+async def api_delete_collection(name: str):
+    """Delete one knowledge-base collection and its indexed documents."""
+    try:
+        result = await _call_mcp_tool("delete_collection", {"name": name})
+        if str(result).startswith("Error:"):
+            return JSONResponse(status_code=400, content={"error": result})
+        return {"message": result, "name": name}
+    except Exception:
+        safe_name = str(name).replace("\r", "").replace("\n", "")
+        logger.exception("Failed to delete knowledge-base collection %s", safe_name)
+        return JSONResponse(status_code=400, content={"error": "Unable to delete collection"})
+
+
+async def clear_kb(collection_name: str | None = None):
+    """Clear the Knowledge Base or one collection."""
+    if not get_service_health(rag_config.MCP_URL):
+        return "MCP Server not reachable. Please wait and try again."
 
     try:
-        async with sse_client(url=MCP_URL, headers=mcp_headers) as (read_stream, write_stream):
+        async with streamable_http_client(rag_config.MCP_URL) as (read_stream, write_stream):
             async with ClientSession(read_stream, write_stream) as session:
                 await asyncio.wait_for(session.initialize(), timeout=30.0)
-                async for event in ingest_files(session, file_paths):
-                    status_html += event
-    except Exception as e:
-        logger.error(f"Upload error: {e}")
-        status_html += f"<div style='color:red;'>❌ Upload failed: {html.escape(str(e))}</div>"
-
-    return status_html
-
-
-async def clear_kb():
-    """Clear the Knowledge Base."""
-    if not get_service_health(MCP_URL):
-        return "<div style='padding:10px; background:rgba(255,152,0,0.15); border-left:4px solid #ff9800;'>⚠️ <b>MCP Server not reachable.</b> Please wait and try again.</div>"
-
-    mcp_headers = {"Connection": "keep-alive"}
-    try:
-        async with sse_client(url=MCP_URL, headers=mcp_headers) as (read_stream, write_stream):
-            async with ClientSession(read_stream, write_stream) as session:
-                await asyncio.wait_for(session.initialize(), timeout=30.0)
-                await session.call_tool("clear_database", {})
-        return "<div style='padding:8px; background:rgba(76,175,80,0.15); border-left:3px solid #4caf50;'>✅ Knowledge Base cleared.</div>"
-    except Exception as e:
-        logger.error(f"Clear KB error: {e}")
-        return f"<div style='color:red;'>❌ Failed to clear: {html.escape(str(e))}</div>"
+                await session.call_tool("clear_database", {"collection_name": collection_name})
+        target = f"collection '{collection_name}'" if collection_name else "Knowledge Base"
+        return f"{target} cleared."
+    except Exception:
+        logger.exception("Clear KB error")
+        return "Failed to clear the knowledge base. Please try again."
 
 
-async def run_rag_ui(question):
-    """The main UI bridge for the Agentic RAG generator.
-    Files are NOT ingested here - use 'Upload to Knowledge Base' first."""
-    q_text = question if question else ""
-    q_text = q_text.strip()
-    if not q_text:
-        yield q_text, "<div style='color:red;'>Please enter a question.</div>", "", ""
-        return
+static_dir = Path(os.environ.get("STATIC_DIR", "/app/static"))
+if static_dir.is_dir():
+    app.mount("/", StaticFiles(directory=static_dir, html=True), name="ui")
 
-    # Pre-flight: check MCP connectivity before starting the agent.
-    if not get_service_health(MCP_URL):
-        yield q_text, "<div style='padding:10px; background:rgba(255,152,0,0.15); border-left:4px solid #ff9800;'>⚠️ <b>MCP Server not reachable.</b> Please wait a moment and try again.</div>", "", ""
-        return
-
-    trace_html = ""
-    final_answer = ""
-
-    yield q_text, "🚀 <b>Agent Initializing...</b>", "", ""
-
-    try:
-        async for chunk in run_rag_agent(q_text):
-            # Check for final answer in the chunk
-            if "**Final Answer:**" in chunk:
-                parts = chunk.split("**Final Answer:**")
-                # Add any trace content before the marker
-                if parts[0].strip():
-                    trace_html += parts[0].strip()
-                # The rest is the answer
-                final_answer += parts[1].strip()
-            else:
-                trace_html += chunk
-
-            # Yield update to UI
-            yield q_text, trace_html, final_answer, ""
-
-    except GeneratorExit:
-        # User navigated away or pressed Clear during streaming.
-        # This is normal; Gradio cancels the generator. Safe to ignore.
-        logger.info("UI stream cancelled by client (GeneratorExit)")
-    except ConnectionError as e:
-        logger.error(f"Connection lost during streaming: {e}")
-        error_box = "<div style='padding:10px; background:rgba(244,67,54,0.15); border-left:4px solid #f44336;'>❌ <b>Connection lost.</b> Please refresh the page and try again.</div>"
-        yield q_text, trace_html + error_box, final_answer, ""
-    except Exception as e:
-        logger.error(f"UI Stream Error: {type(e).__name__}: {e}")
-        error_box = "<div style='padding:10px; background:rgba(244,67,54,0.15); border-left:4px solid #f44336;'>❌ <b>Error:</b> An unexpected error occurred. Please try again.</div>"
-        yield q_text, trace_html + error_box, final_answer, ""
-
-
-custom_css = """
-.trace-box { height: 550px; overflow-y: auto; border: 1px solid rgba(128,128,128,0.3); padding: 10px; }
-.final-box textarea { font-size: 1.1em !important; border: 2px solid #4caf50 !important; }
-"""
-
-# Clear via client-side JS (runs entirely in the browser)
-# No server round-trip needed, so it never fails even if the backend is busy.
-# Returns null/empty for each output component to reset the UI.
-CLEAR_JS = """
-() => {
-    return [null, '', '', '', '', ''];
-}
-"""
-
-with gr.Blocks(title=TITLE, css=custom_css) as demo:
-    gr.Markdown(f"# {TITLE}")
-    gr.Markdown(
-        "Upload your documents and ask questions - this agent retrieves relevant context from your files and generates grounded answers using RAG."
-    )
-
-    with gr.Row():
-        with gr.Column(scale=1):
-            # --- How to use ---
-            gr.HTML(
-                """
-<div style="padding:12px 16px;background:rgba(33,150,243,0.1);border-left:4px solid #2196f3;border-radius:4px;margin-bottom:8px;">
-  <b>How to use</b>
-  <ol style="margin:6px 0 0 0;padding-left:20px;">
-    <li>Upload one or more documents (PDF or TXT).</li>
-    <li>Click <b>Upload to Knowledge Base</b> to index them.</li>
-    <li>Type a question related to your documents.</li>
-    <li>Click <b>Ask Agent</b> to get an answer grounded in the uploaded content.</li>
-  </ol>
-</div>
-"""
-            )
-            # --- Knowledge Base Management ---
-            gr.Markdown("### Knowledge Base")
-            file_upload = gr.File(label="Upload Documents", file_count="multiple")
-            with gr.Row():
-                btn_upload_kb = gr.Button("Upload to Knowledge Base", variant="primary")
-                btn_clear_kb = gr.Button("Clear Knowledge Base", variant="stop")
-            kb_status = gr.HTML(label="KB Status", value="")
-
-            # --- Question ---
-            gr.Markdown("### Ask a Question")
-            user_input = gr.Textbox(
-                label="Your question", lines=4, placeholder="Ask a question about your uploaded documents..."
-            )
-            with gr.Row():
-                btn_clear = gr.Button("Clear")
-                btn_run = gr.Button("Ask Agent", variant="primary")
-
-        with gr.Column(scale=2):
-            active_question = gr.Textbox(label="Active Question", interactive=False)
-            with gr.Accordion("Agent Reasoning Trace", open=True):
-                trace_output = gr.HTML(label="Reasoning Logs", elem_classes=["trace-box"])
-
-            answer_output = gr.Textbox(label="Final Result", lines=10, interactive=False, elem_classes=["final-box"])
-
-    btn_upload_kb.click(
-        fn=upload_to_kb,
-        inputs=[file_upload],
-        outputs=[kb_status],
-    )
-
-    btn_clear_kb.click(
-        fn=clear_kb,
-        inputs=None,
-        outputs=[kb_status],
-    )
-
-    btn_run.click(
-        fn=run_rag_ui,
-        inputs=[user_input],
-        outputs=[active_question, trace_output, answer_output, user_input],
-    )
-
-    btn_clear.click(
-        fn=None,
-        inputs=None,
-        outputs=[file_upload, user_input, active_question, trace_output, answer_output, kb_status],
-        js=CLEAR_JS,
-    )
-
-# Mount Gradio app inside FastAPI so both share the same port.
-# Gradio serves at "/", FastAPI endpoints at "/healthz", "/process", etc.
-# Path must be "" and not "/": Gradio derives its sub-app root_path from it, and a
-# root_path of "/" makes Starlette redirect "/" to "//".
-app = gr.mount_gradio_app(app, demo, path="")
 
 if __name__ == "__main__":
-    uvicorn.run(app, host="0.0.0.0", port=GRADIO_PORT)
+    uvicorn.run(app, host="0.0.0.0", port=rag_config.API_PORT)

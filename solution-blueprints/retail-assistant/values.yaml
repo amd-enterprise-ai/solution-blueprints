@@ -1,0 +1,351 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+metadata:
+  labels: {}
+
+http_route:
+  enabled: false
+  gateway:
+    name: https
+    namespace: envoy-gateway-system
+
+imagePullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# Name of a Kubernetes Secret with Postgres and Redis credentials, shared by
+# session-store, product-search, infraServices.postgres, and
+# infraServices.redis. Create it before deploying -- see docs/DEPLOYMENT.md
+# for required keys and setup.
+credentials:
+  existingSecret: "retail-assistant-credentials"
+
+storage:
+  ephemeral:
+    quantity: 20Gi
+    storageClassName: mlstorage
+    accessModes:
+      - ReadWriteOnce
+  dshm:
+    sizeLimit: 4Gi
+
+resources:
+  requests:
+    cpu: "250m"
+    memory: "256Mi"
+  limits:
+    cpu: "1"
+    memory: "512Mi"
+
+env_vars: {}
+
+# -----------------------------------------------------------------------------
+# Application services
+# -----------------------------------------------------------------------------
+mainServices:
+  frontend:
+    enabled: true
+    replicas: 1
+    image:
+      repository: "docker.io/amdenterpriseai/image-aimsb-retail-shopping-assistant-frontend"
+      tag: "{{ .Chart.Version }}"
+    port: 3000
+    run: "python main.py"
+    # No /ready endpoint here -- only /health (no dependency checks) --
+    # so this is process-liveness only, same caveat as assistant-server/
+    # safety-gate below.
+    readinessProbe:
+      httpGet:
+        path: /health
+        port: 3000
+      initialDelaySeconds: 5
+      periodSeconds: 5
+    env:
+      NODE_ENV: production
+      # Auto-derived when absent: ASSISTANT_SERVER_URL, PRODUCT_SEARCH_URL, SESSION_STORE_URL
+      ASSISTANT_SERVER_URL: ""
+      PRODUCT_SEARCH_URL: ""
+      SESSION_STORE_URL: ""
+
+  assistant-server:
+    enabled: true
+    replicas: 1
+    image:
+      repository: "docker.io/amdenterpriseai/image-aimsb-retail-shopping-assistant-assistant-server"
+      tag: "{{ .Chart.Version }}"
+    port: 8000
+    run: "uvicorn main:app --host 0.0.0.0 --port 8000"
+    # No /ready endpoint here -- only /health (no dependency checks) -- so
+    # this is process-liveness only, not "LLM/DB/product-search reachable".
+    readinessProbe:
+      httpGet:
+        path: /health
+        port: 8000
+      initialDelaySeconds: 5
+      periodSeconds: 5
+    # Auto-derived when absent: LLM_BASE_URL, VLM_BASE_URL, PRODUCT_SEARCH_URL,
+    # SAFETY_GATE_URL, SESSION_STORE_URL
+    env:
+      LOG_LEVEL: "INFO"
+      LLM_MODEL: "Qwen/Qwen3-32B"
+      LLM_API_KEY: "no-key-required"
+      VLM_API_KEY: "no-key-required"
+      VLM_MODEL_NAME: "mistralai/Mistral-Small-3.2-24B-Instruct-2506"
+      TRACE_TRANSCRIPT: "false"
+      LLM_ENABLE_THINKING: "false"
+      PREFERENCE_CLARIFY_ENABLED: "true"
+
+  product-search:
+    enabled: true
+    replicas: 1
+    image:
+      repository: "docker.io/amdenterpriseai/image-aimsb-retail-shopping-assistant-product-search"
+      tag: "{{ .Chart.Version }}"
+    port: 8001
+    run: "uvicorn main:app --host 0.0.0.0 --port 8001"
+    # /ready checks Chroma + both collections (not Postgres/bundle
+    # precompute -- see product_search/main.py's docstring for why those
+    # are deliberately excluded).
+    readinessProbe:
+      httpGet:
+        path: /ready
+        port: 8001
+      initialDelaySeconds: 5
+      periodSeconds: 5
+    # Above the chart-wide default: catalog data held in memory (bundle
+    # precompute, attribute families) plus Pillow-decoded image uploads need
+    # more headroom than the baseline services.
+    resources:
+      requests:
+        cpu: "250m"
+        memory: "512Mi"
+      limits:
+        cpu: "1"
+        memory: "1Gi"
+    # Auto-derived when absent: CHROMA_URL, EMBEDDINGS_URL, CLIP_URL, POSTGRES_HOST
+    # NOTE: product-search owns a `catalog` schema in the same physical
+    # Postgres instance as session-store (infraServices.postgres), via its
+    # own least-privileged role -- NOT the session-store user. Bootstrap
+    # (creating the role + schema) runs once via this pod's `bootstrap-db`
+    # initContainer (ps_bootstrap.py), using the admin creds below -- the
+    # main product-search container never gets them (see
+    # templates/main-deployment.yaml, product_search/ps_db.py). Every
+    # actual query at runtime runs as POSTGRES_USER.
+    env:
+      LOG_LEVEL: "INFO"
+      COLLECTION_NAME: "product_catalog"
+      EMBEDDINGS_API_KEY: "no-key-required"
+      EMBEDDINGS_MODEL: "intfloat/multilingual-e5-large-instruct"
+      CLIP_API_KEY: "no-key-required"
+      CLIP_MODEL: "openai/clip-vit-large-patch14"
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: "retail_assistant"
+      POSTGRES_USER: "product_search"
+      POSTGRES_ADMIN_USER: "session_store"
+      # POSTGRES_PASSWORD and POSTGRES_ADMIN_PASSWORD are injected from the
+      # Secret named by credentials.existingSecret above (see
+      # templates/main-deployment.yaml), not set here.
+
+  safety-gate:
+    enabled: true
+    replicas: 1
+    image:
+      repository: "docker.io/amdenterpriseai/image-aimsb-retail-shopping-assistant-safety-gate"
+      tag: "{{ .Chart.Version }}"
+    port: 8002
+    run: "uvicorn main:app --host 0.0.0.0 --port 8002"
+    # No /ready endpoint here -- only /health (no dependency checks) -- so
+    # this is process-liveness only, not "LLM reachable".
+    readinessProbe:
+      httpGet:
+        path: /health
+        port: 8002
+      initialDelaySeconds: 5
+      periodSeconds: 5
+    # Auto-derived when absent: LLM_BASE_URL
+    env:
+      LOG_LEVEL: "INFO"
+      LLM_MODEL: "Qwen/Qwen3-32B"
+      LLM_API_KEY: "no-key-required"
+
+  session-store:
+    enabled: true
+    replicas: 1
+    image:
+      repository: "docker.io/amdenterpriseai/image-aimsb-retail-shopping-assistant-session-store"
+      tag: "{{ .Chart.Version }}"
+    port: 8003
+    run: "python main.py"
+    # /ready gates on Postgres only (the hard dependency) -- Redis is
+    # best-effort and doesn't affect readiness, see session_store/main.py.
+    readinessProbe:
+      httpGet:
+        path: /ready
+        port: 8003
+      initialDelaySeconds: 5
+      periodSeconds: 5
+    # Auto-derived when absent: REDIS_HOST, POSTGRES_HOST
+    # NOTE: source of truth is Postgres (infraServices.postgres). Redis is a
+    # best-effort cache of the last CACHE_WINDOW messages per session (falls
+    # back to Postgres-only if Redis is unreachable).
+    env:
+      LOG_LEVEL: "INFO"
+      PORT: "8003"
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: "retail_assistant"
+      POSTGRES_USER: "session_store"
+      # POSTGRES_PASSWORD and REDIS_PASSWORD are injected from the Secret
+      # named by credentials.existingSecret above (see
+      # templates/main-deployment.yaml), not set here.
+      REDIS_PORT: "6379"
+      REDIS_DB: "0"
+      CACHE_WINDOW: "50"
+      REDIS_TTL_SECONDS: "3600"
+
+# -----------------------------------------------------------------------------
+# Non-GPU infrastructure. Redis is a best-effort cache for session-store;
+# Postgres is the durable store for chat history, per-session context, and
+# cart state, and also hosts product-search's `catalog` schema -- one
+# physical instance/database (`retail_assistant`), schema-per-service
+# isolation, separate DB roles per service.
+# -----------------------------------------------------------------------------
+infraServices:
+  redis:
+    enabled: true
+    image: "redis:7.2-alpine"
+    ports:
+      - name: redis
+        port: 6379
+    # REDIS_PASSWORD and REDISCLI_AUTH are injected from the Secret named by
+    # credentials.existingSecret (see templates/infrastructure-deployment.yaml).
+    # redis-cli reads REDISCLI_AUTH, so the probe does not put the password
+    # on the command line.
+    command: ["sh", "-c", "exec redis-server --appendonly no --requirepass \"$REDIS_PASSWORD\""]
+    readinessProbe:
+      exec:
+        command: ["redis-cli", "ping"]
+      initialDelaySeconds: 5
+      periodSeconds: 5
+    # Small, bounded cache (last CACHE_WINDOW messages per session) -- the
+    # chart-wide default above is plenty; kept explicit so it's obvious this
+    # was sized on purpose, not left uncapped.
+    resources:
+      requests:
+        cpu: "100m"
+        memory: "128Mi"
+      limits:
+        cpu: "500m"
+        memory: "256Mi"
+
+  postgres:
+    enabled: true
+    image: "postgres:16-alpine"
+    ports:
+      - name: postgres
+        port: 5432
+    env:
+      POSTGRES_DB: "retail_assistant"
+      POSTGRES_USER: "session_store"
+      # POSTGRES_PASSWORD is injected from the Secret named by
+      # credentials.existingSecret above (see
+      # templates/infrastructure-deployment.yaml), not set here.
+    # Above the chart-wide default: this instance hosts BOTH session-store's
+    # `sessions` schema (chat history, cart) and product-search's `catalog`
+    # schema (full-text/trigram GIN indexes over the whole product catalog)
+    # -- the single-datastore tradeoff from the architecture doc means this
+    # one pod absorbs load that would otherwise be split across services.
+    # Illustrative starting point -- size to actual catalog size/traffic.
+    resources:
+      requests:
+        cpu: "500m"
+        memory: "1Gi"
+      limits:
+        cpu: "2"
+        memory: "2Gi"
+    readinessProbe:
+      exec:
+        command: ["sh", "-c", "pg_isready -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\""]
+      initialDelaySeconds: 5
+      periodSeconds: 5
+    volumeMounts:
+      - name: postgres-data
+        mountPath: /var/lib/postgresql/data
+        subPath: pgdata
+    volumes:
+      - name: postgres-data
+        persistentVolumeClaim:
+          claimName: >-
+            {{ include "release.componentName" (dict "root" $ "name" "postgres") }}-data
+    persistence:
+      enabled: true
+      size: 5Gi
+      storageClassName: mlstorage
+      accessMode: ReadWriteOnce
+
+# Vector storage — product catalog embeddings
+chromadb:
+  existingService: null
+  resources:
+    requests: { cpu: "1", memory: "4Gi" }
+    limits: { cpu: "2", memory: "8Gi" }
+  deployment:
+    ports:
+      http: 8000
+  persistence:
+    enabled: true
+    size: 25Gi
+    storageClassName: mlstorage
+
+# Text embedding — CPU, multilingual-e5-large.
+# platform selects the aimchart-embedding serving profile (epyc = CPU,
+# instinct/radeon = GPU); model must match
+# mainServices.product-search.env.EMBEDDINGS_MODEL above, since each
+# platform profile carries its own default model.
+# Resource values below are illustrative — size to actual node/cluster
+# capacity.
+embedding:
+  nameOverride: "aimchart-embedding"
+  platform: epyc
+  model: "intfloat/multilingual-e5-large-instruct"
+  resources:
+    requests:
+      cpu: "2"
+      memory: "32Gi"
+    limits:
+      cpu: "4"
+      memory: "192Gi"
+
+# Image embedding — CPU, CLIP vit-large-patch14.
+# platform: see embedding above.
+clip:
+  model: "openai/clip-vit-large-patch14"
+  nameOverride: "aimchart-embedding-clip"
+  platform: epyc
+  resources:
+    requests:
+      cpu: "2"
+      memory: "32Gi"
+    limits:
+      cpu: "4"
+      memory: "192Gi"
+
+# -----------------------------------------------------------------------------
+# GPU inference subcharts — 2 GPUs occupied:
+#   GPU 1: llm  (Qwen3-32B  — router / responder / summary / safety-gate guard)
+#   GPU 2: vlm  (Mistral-Small-3.2-24B — image understanding)
+# -----------------------------------------------------------------------------
+
+llm:
+  nameOverride: "aimsb-retail-shopping-assistant-llm"
+  image: "docker.io/amdenterpriseai/aim-qwen-qwen3-32b:0.11.1"
+  storage:
+    ephemeral:
+      quantity: 256Gi
+      storageClassName: mlstorage
+  env_vars:
+    AIM_ENGINE_ARGS: '{"enable-prefix-caching": null}'
+
+vlm:
+  nameOverride: "aimsb-retail-shopping-assistant-vlm"
+  image: "amdenterpriseai/aim-mistralai-mistral-small-3-2-24b-instruct-2506:0.11.1"

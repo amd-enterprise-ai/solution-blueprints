@@ -6,7 +6,7 @@ apiVersion: v2
 name: aimsb-continuedev-assistant
 description: A local LLM assistant for your IDE
 type: application
-version: 0.8.4
+version: 0.8.7
 maintainers:
 - name: AMD
   url: https://www.amd.com/
@@ -26,3 +26,5 @@ annotations:
   com.amd.aim.description.short: "Browser-based AI pair programmer with a local LLM for code completion, fixes, and interactive coding support."
   com.amd.aim.hfToken.required: "not-applicable"
   com.amd.aim.title: "Continue.dev Coding Assistant"
+  com.amd.aim.tags: "code, assistant, code-completion"
+  com.amd.aim.verticals: "software-development-tools"

@@ -42,7 +42,7 @@ helm template $name oci://registry-1.docker.io/amdenterpriseai/aimsb-llm-router 
 
 ### AMD Radeon (GPU)
 
-When deployed with demonstration LLMs (`deployDemonstrationLLMs=true`), the chart deploys two AIM backends by default: **primary** (Llama 3.1 8B) and **secondary** (Qwen3 VL 8B). The primary Radeon AIM is a **gated** model, so provide a Hugging Face token through a Kubernetes secret.
+The primary Radeon AIM (Llama 3.1 8B Instruct) is a **gated** model, so provide a Hugging Face token through a Kubernetes secret.
 
 To create a secret, run the command below (replace `<YOUR_HF_TOKEN_HERE>` with your token):
 
@@ -123,6 +123,30 @@ The classifier supports two classification approaches, selected via `embedding.e
 (values: `embedding.enabled: true`, default)
 
 Uses the `intfloat/multilingual-e5-large-instruct` model via a vLLM-based embedding server (aim-base). Each class has a `description` field — the classifier computes semantic similarity between the incoming prompt and class descriptions, routing to the closest match. This approach is **faster, deterministic, and recommended for production use**.
+
+###### Running the Embedding Service on CPU
+
+By default the embedding service runs on a GPU. To run it on CPU instead, add `--set embedding.platform=epyc` to the deploy command:
+
+```bash
+helm template $name oci://registry-1.docker.io/amdenterpriseai/aimsb-llm-router \
+  --set deployDemonstrationLLMs=true \
+  --set embedding.platform=epyc \
+  | kubectl apply -f - -n $namespace
+```
+
+The deployment allocates 2–4 CPUs and 32 Gi RAM for the embedding service. To adjust the resources, override them on the command line:
+
+```bash
+helm template $name oci://registry-1.docker.io/amdenterpriseai/aimsb-llm-router \
+  --set deployDemonstrationLLMs=true \
+  --set embedding.platform=epyc \
+  --set embedding.resources.requests.cpu=4 \
+  --set embedding.resources.requests.memory=16Gi \
+  --set embedding.resources.limits.cpu=8 \
+  --set embedding.resources.limits.memory=32Gi \
+  | kubectl apply -f - -n $namespace
+```
 
 ##### LLM-based Classification
 

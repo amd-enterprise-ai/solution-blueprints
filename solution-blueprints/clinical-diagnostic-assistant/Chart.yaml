@@ -1,0 +1,29 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+apiVersion: v2
+name: aimsb-clinical-diagnostic-assistant
+description: A Helm chart for deploying the Clinical Diagnostic Assistant on Kubernetes
+type: application
+version: 0.2.1
+
+dependencies:
+  - name: aimchart-llm
+    version: 0.3.0
+    repository: oci://registry-1.docker.io/amdenterpriseai
+    alias: medgemma
+    condition: medgemma.enabled
+
+maintainers:
+  - name: AMD
+    url: https://www.amd.com/
+
+annotations:
+  org.opencontainers.image.vendor: AMD
+  com.amd.aim.description.full: "End-to-end clinical NLP pipeline that processes SOAP notes through a 14-step pipeline to produce structured differential diagnoses. Combines GLiNER NER, SapBERT embeddings, and MedGemma 27B LLM reasoning, with optional MedCAT UMLS/SNOMED concept linking and a curated SNOMED CT knowledge graph in Neo4j."
+  com.amd.aim.description.short: "Clinical NLP pipeline for SOAP note analysis and differential diagnosis generation using AMD MedGemma."
+  com.amd.aim.hfToken.required: "true"
+  com.amd.aim.title: "Clinical Diagnostic Assistant"
+  com.amd.aim.tags: "diagnosis, decision-support, entity-extraction"
+  com.amd.aim.verticals: "healthcare-and-life-sciences"

@@ -1,0 +1,95 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+suite: optional components and image tagging
+release:
+  name: rel
+tests:
+  - it: should tag the image with the chart version
+    templates:
+      - templates/deployment.yaml
+    chart:
+      version: 9.9.9
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: "docker.io/amdenterpriseai/image-aimsb-agentic-translation-application:9.9.9"
+
+  - it: should run only the API process when the UI is disabled
+    templates:
+      - templates/deployment.yaml
+    set:
+      enableUI: false
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].args[0]
+          value: |
+            python /app/src/api.py
+      - lengthEqual:
+          path: spec.template.spec.containers[0].ports
+          count: 1
+      - equal:
+          path: spec.template.spec.containers[0].ports[0].name
+          value: api
+
+  - it: should drop the ui port from the service when the UI is disabled
+    templates:
+      - templates/service.yaml
+    set:
+      enableUI: false
+    asserts:
+      - lengthEqual:
+          path: spec.ports
+          count: 1
+      - equal:
+          path: spec.ports[0].name
+          value: api
+
+  - it: should not render an HTTPRoute unless routing is enabled
+    templates:
+      - templates/httproute.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: should render an HTTPRoute against the configured gateway when enabled
+    templates:
+      - templates/httproute.yaml
+    set:
+      http_route.enabled: true
+    asserts:
+      - isKind:
+          of: HTTPRoute
+      - equal:
+          path: spec.parentRefs[0].name
+          value: https
+      - equal:
+          path: spec.parentRefs[0].namespace
+          value: envoy-gateway-system
+
+  - it: should wrap the deployment in a KaiwoService when kaiwo is enabled
+    templates:
+      - templates/deployment.yaml
+    set:
+      kaiwo.enabled: true
+    asserts:
+      - isKind:
+          of: KaiwoService
+      - equal:
+          path: spec.deployment.metadata.name
+          value: aimsb-agentic-translation-rel
+
+  - it: should leave the application deployment when ASR is enabled
+    templates:
+      - templates/deployment.yaml
+    set:
+      qwen-asr.enabled: true
+    asserts:
+      - isKind:
+          of: Deployment
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: ASR_ENABLED
+            value: "true"

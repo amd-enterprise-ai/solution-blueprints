@@ -1,0 +1,78 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+{{- if eq (include "clinical-diagnostic-assistant.neo4jEnabled" .) "true" }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "clinical-diagnostic-assistant.fullname" . }}-neo4j
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "clinical-diagnostic-assistant.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: {{ include "clinical-diagnostic-assistant.fullname" . }}-neo4j
+  template:
+    metadata:
+      labels:
+        app: {{ include "clinical-diagnostic-assistant.fullname" . }}-neo4j
+    spec:
+      {{- include "clinical-diagnostic-assistant.imagePullSecrets" . | nindent 6 }}
+      containers:
+        - name: neo4j
+          image: {{ .Values.images.neo4j.repository }}:{{ .Values.images.neo4j.tag }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          ports:
+            - containerPort: {{ .Values.ports.neo4jHttp }}
+            - containerPort: {{ .Values.ports.neo4jBolt }}
+          env:
+            # NEO4J_AUTH is built from the secret's single `password` key (the same key the
+            # orchestrator and kg-populate read), so the password is stored once. The helper
+            # var deliberately has no NEO4J_ prefix: the Neo4j image turns every NEO4J_* env
+            # var into a config setting. Neo4j applies NEO4J_AUTH only when the data volume
+            # is first initialised -- changing the secret later does not change the password.
+            # Neo4j requires at least 8 characters.
+            - name: CDA_NEO4J_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.neo4jAuthSecret }}
+                  key: password
+            - name: NEO4J_AUTH
+              value: "neo4j/$(CDA_NEO4J_PASSWORD)"
+            - name: NEO4J_server_memory_heap_initial__size
+              value: {{ .Values.neo4j.heapInitial | quote }}
+            - name: NEO4J_server_memory_heap_max__size
+              value: {{ .Values.neo4j.heapMax | quote }}
+            - name: NEO4J_server_memory_pagecache_size
+              value: {{ .Values.neo4j.pagecache | quote }}
+          resources:
+            {{- toYaml .Values.neo4j.resources | nindent 12 }}
+          livenessProbe:
+            httpGet:
+              path: /
+              port: {{ .Values.ports.neo4jHttp }}
+            initialDelaySeconds: 30
+            periodSeconds: 15
+            timeoutSeconds: 10
+            failureThreshold: 5
+          readinessProbe:
+            httpGet:
+              path: /
+              port: {{ .Values.ports.neo4jHttp }}
+            initialDelaySeconds: 30
+            periodSeconds: 15
+            timeoutSeconds: 10
+            failureThreshold: 5
+          volumeMounts:
+            - name: neo4j-data
+              mountPath: /data
+      volumes:
+        - name: neo4j-data
+          persistentVolumeClaim:
+            claimName: {{ include "clinical-diagnostic-assistant.fullname" . }}-neo4j-data
+{{- end }}

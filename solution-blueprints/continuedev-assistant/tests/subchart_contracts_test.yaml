@@ -1,0 +1,90 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# llm_wiring_test.yaml asserts the addresses the main container dials. Those
+# assertions only prove the parent is self-consistent -- chatLLM and
+# autocompleteLLM are the SAME dependency archive (aimchart-llm) vendored
+# twice under different aliases, so a bump could rename the Service under
+# both aliases at once and this suite would still pass. These tests render
+# each aliased subchart's own template and pin the name and port the derived
+# URLs are made of, so a dependency bump that breaks either contract fails
+# here instead of at deploy time.
+suite: llm subchart contracts
+release:
+  name: cda
+tests:
+  # Contract: AIM_BASE_URL is http://qwen3-32b-cda/v1.
+  - it: should expose the chat llm under the name the container dials
+    templates:
+      - charts/chatLLM/templates/service.yml
+    asserts:
+      - isKind:
+          of: Service
+      - equal:
+          path: metadata.name
+          value: qwen3-32b-cda
+      - equal:
+          path: spec.ports[0].port
+          value: 80
+
+  # Contract: AIM_AUTOCOMPLETE_BASE_URL is http://qwen2-5-coder-7b-cda/v1. Same
+  # archive, second alias -- proves the two aliases don't collide.
+  - it: should expose the autocomplete llm under its own aliased name
+    templates:
+      - charts/autocompleteLLM/templates/service.yml
+    asserts:
+      - equal:
+          path: metadata.name
+          value: qwen2-5-coder-7b-cda
+      - equal:
+          path: spec.ports[0].port
+          value: 80
+
+  # The alias fallback is not pinned here. Both aliases are camelCase, so
+  # dropping nameOverride yields `chatLLM-cda`, which the API server rejects as
+  # an invalid DNS-1035 label -- asserting it would pin output that cannot be
+  # applied. What matters instead is that the names actually shipped stay
+  # deployable, which is what these assert.
+  - it: should name both llm services as valid dns labels
+    templates:
+      - charts/chatLLM/templates/service.yml
+      - charts/autocompleteLLM/templates/service.yml
+    asserts:
+      - matchRegex:
+          path: metadata.name
+          pattern: '^[a-z]([-a-z0-9]*[a-z0-9])?$'
+
+  - it: should route the chat llm to the port its container listens on
+    templates:
+      - charts/chatLLM/templates/service.yml
+    set:
+      chatLLM.env_vars.AIM_PORT: 9000
+    asserts:
+      - equal:
+          path: spec.ports[0].targetPort
+          value: 9000
+
+  - it: should route the autocomplete llm to the port its container listens on
+    templates:
+      - charts/autocompleteLLM/templates/service.yml
+    set:
+      autocompleteLLM.env_vars.AIM_PORT: 9001
+    asserts:
+      - equal:
+          path: spec.ports[0].targetPort
+          value: 9001
+
+  # autocompleteLLM pins a specific model via env_vars.AIM_MODEL_ID in
+  # values.yaml, independently of the chat llm's own image/model. Losing this
+  # override would silently fall back to whatever the chat llm's platform
+  # default image serves.
+  - it: should pin the autocomplete llm to its configured model id
+    templates:
+      - charts/autocompleteLLM/templates/deployment.yml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AIM_MODEL_ID
+            value: "Qwen/Qwen2.5-Coder-7B"

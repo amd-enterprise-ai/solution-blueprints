@@ -1,0 +1,80 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "clinical-diagnostic-assistant.fullname" . }}-embedding
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "clinical-diagnostic-assistant.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  {{- if and .Values.storage.hfCache.enabled (ne (include "clinical-diagnostic-assistant.multiNodeAccess" .Values.storage.hfCache.accessModes) "true") }}
+  # A ReadWriteOnce cache attaches to one node: a rolling update could place the new pod on
+  # another node, where it waits on the volume while the old pod is never removed.
+  strategy:
+    type: Recreate
+  {{- end }}
+  selector:
+    matchLabels:
+      app: {{ include "clinical-diagnostic-assistant.fullname" . }}-embedding
+  template:
+    metadata:
+      labels:
+        app: {{ include "clinical-diagnostic-assistant.fullname" . }}-embedding
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+    spec:
+      securityContext:
+        fsGroup: 1000
+      {{- include "clinical-diagnostic-assistant.imagePullSecrets" . | nindent 6 }}
+      containers:
+        - name: embedding
+          image: {{ include "clinical-diagnostic-assistant.image" (dict "root" . "svc" .Values.images.embedding) }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          ports:
+            - containerPort: {{ .Values.ports.embedding }}
+          env:
+            - name: APP_PORT
+              value: {{ .Values.ports.embedding | quote }}
+            - name: HF_HOME
+              value: "/models/hf_cache"
+            - name: HUGGING_FACE_HUB_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.hfTokenSecret }}
+                  key: hf-token
+          envFrom:
+            - configMapRef:
+                name: {{ include "clinical-diagnostic-assistant.fullname" . }}-config
+          resources:
+            {{- toYaml .Values.embedding.resources | nindent 12 }}
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: {{ .Values.ports.embedding }}
+            initialDelaySeconds: 60
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: {{ .Values.ports.embedding }}
+            initialDelaySeconds: 60
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 3
+          {{- if .Values.storage.hfCache.enabled }}
+          volumeMounts:
+            - name: hf-cache
+              mountPath: /models/hf_cache
+          {{- end }}
+      {{- if .Values.storage.hfCache.enabled }}
+      volumes:
+        - name: hf-cache
+          persistentVolumeClaim:
+            claimName: {{ include "clinical-diagnostic-assistant.fullname" . }}-embedding-hf-cache
+      {{- end }}

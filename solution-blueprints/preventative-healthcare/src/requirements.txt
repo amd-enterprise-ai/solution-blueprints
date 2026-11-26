@@ -7,9 +7,12 @@ anyio==4.13.0
 autogen==0.11.4
 autogen-ext[openai]==0.7.5
 distro==1.9.0
+fastapi==0.115.6
 markitdown==0.1.5
 nest_asyncio==1.6.0
 openai==2.29.0
 pandas==2.3.3
+pydantic==2.12.5
+python-multipart==0.0.20
 requests==2.32.5
-streamlit==1.55.0
+uvicorn[standard]==0.34.0

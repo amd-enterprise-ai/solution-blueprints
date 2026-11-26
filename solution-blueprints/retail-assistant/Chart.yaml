@@ -1,0 +1,43 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+apiVersion: v2
+name: aimsb-retail-shopping-assistant
+description: A Helm chart for deploying the Retail Shopping Assistant on Kubernetes
+type: application
+version: 0.1.1
+appVersion: "1.0.0"
+maintainers:
+- name: AMD
+  url: https://www.amd.com
+dependencies:
+- name: aimchart-chromadb
+  version: 0.1.4
+  repository: oci://registry-1.docker.io/amdenterpriseai
+  alias: chromadb
+- name: aimchart-embedding
+  version: 0.3.0
+  repository: oci://registry-1.docker.io/amdenterpriseai
+  alias: embedding
+- name: aimchart-embedding
+  version: 0.3.0
+  repository: oci://registry-1.docker.io/amdenterpriseai
+  alias: clip
+- name: aimchart-llm
+  version: 0.3.0
+  repository: oci://registry-1.docker.io/amdenterpriseai
+  alias: llm
+- name: aimchart-llm
+  version: 0.3.0
+  repository: oci://registry-1.docker.io/amdenterpriseai
+  alias: vlm
+annotations:
+  org.opencontainers.image.vendor: AMD
+  com.amd.aim.release.notes: "Retail Shopping Assistant v0.1.0"
+  com.amd.aim.description.full: "Multimodal retail shopping assistant with text and image-based product search, cart management, and guardrails"
+  com.amd.aim.description.short: "Text and image retail shopping assistant with product search, cart, and safety guardrails."
+  com.amd.aim.hfToken.required: "not-applicable"
+  com.amd.aim.title: "Retail Shopping Assistant"
+  com.amd.aim.tags: "chat, computer-vision, assistant, search, multimodal"
+  com.amd.aim.verticals: "retail"

@@ -1,0 +1,68 @@
+/*
+Copyright © Advanced Micro Devices, Inc., or its affiliates.
+
+SPDX-License-Identifier: MIT
+*/
+
+.wrapper {
+  position: relative;
+  display: inline-flex;
+}
+
+.iconBtn {
+  background: transparent;
+  border: none;
+  color: var(--text-dim);
+  cursor: pointer;
+  padding: 2px;
+  border-radius: 4px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+}
+.iconBtn:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  /* Opens leftward from the icon's right edge -- this icon sits at the graph
+     panel's top-right corner, so a left-anchored popover would run off the edge. */
+  right: 0;
+  width: 260px;
+  z-index: 10;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-lg);
+  padding: 10px 28px 10px 12px;
+  text-transform: none;
+  letter-spacing: normal;
+  font-weight: 400;
+}
+
+.popoverBody {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text);
+}
+
+.closeBtn {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  background: transparent;
+  border: none;
+  color: var(--text-dim);
+  font-size: 13px;
+  cursor: pointer;
+  padding: 4px 6px;
+  border-radius: 4px;
+  line-height: 1;
+}
+.closeBtn:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}

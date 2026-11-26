@@ -1,0 +1,13 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# Local development environments and generated Python files
+.venv/
+__pycache__/
+*.pyc
+
+# Source-control and editor metadata
+.git/
+.gitignore
+.DS_Store

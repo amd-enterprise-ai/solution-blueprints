@@ -4,21 +4,38 @@
 
 """Orchestrates PDF -> scenario -> TTS pipeline."""
 
+import asyncio
 import json
 import logging
 import uuid
+from dataclasses import dataclass
 from typing import Sequence
 
-from core.models import Conversation, ConversionStatus, DialogueEntry, GeneratePodcastRequest, ServiceType, TaskStatus
+from core.models import (
+    Conversation,
+    ConversionStatus,
+    DialogueEntry,
+    GeneratePodcastRequest,
+    PdfMetadata,
+    ServiceType,
+    TaskStatus,
+)
 from core.task_store import TaskStore
 from domain.scenario_runner import ScenarioRunner
 from domain.tts_runner import TtsRunner
-from fastapi import BackgroundTasks, HTTPException, UploadFile
+from fastapi import HTTPException, UploadFile
 from infrastructure.pdf_converter import PdfConverter
 from infrastructure.storage import LocalStorage
 from settings import settings
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class _UploadedPdf:
+    filename: str
+    content_type: str
+    content: bytes
 
 
 class PodcastService:
@@ -40,36 +57,67 @@ class PodcastService:
         self._pdf_converter = pdf_converter
         self._scenario_runner = scenario_runner
         self._tts_runner = tts_runner
+        self._running: dict[str, asyncio.Task] = {}
 
     async def start_task(
         self,
         *,
         request: GeneratePodcastRequest,
         files: Sequence[UploadFile],
-        background_tasks: BackgroundTasks,
     ) -> str:
-        """Create task, persist inputs, and enqueue background pipeline.
+        """Create task, persist inputs, and start the pipeline in the background.
 
         Args:
             request (GeneratePodcastRequest): Podcast parameters.
             files (Sequence[UploadFile]): Uploaded PDF files (first is target, rest are context).
-            background_tasks (BackgroundTasks): FastAPI background task manager.
 
         Returns:
             str: Task identifier.
         """
         task_id = request.task_id or str(uuid.uuid4())
+        # Uploads are closed once the request finishes, but the pipeline outlives it.
+        uploads = [
+            _UploadedPdf(
+                filename=upload.filename or "document.pdf",
+                content_type=upload.content_type or "application/pdf",
+                content=await upload.read(),
+            )
+            for upload in files
+        ]
         await self._task_store.create_task(task_id)
-        background_tasks.add_task(self._run_pipeline, task_id, request, files)
+        task = asyncio.create_task(self._run_pipeline(task_id, request, uploads))
+        self._running[task_id] = task
+
+        def remove_completed(completed: asyncio.Task) -> None:
+            if self._running.get(task_id) is completed:
+                self._running.pop(task_id, None)
+
+        task.add_done_callback(remove_completed)
         return task_id
 
-    async def _run_pipeline(self, task_id: str, request: GeneratePodcastRequest, files: Sequence[UploadFile]) -> None:
+    async def cancel_task(self, task_id: str) -> bool:
+        """Cancel a running pipeline.
+
+        Args:
+            task_id (str): Task identifier.
+
+        Returns:
+            bool: True if a running pipeline was cancelled, False if it had already finished.
+        """
+        await self.get_status(task_id)
+        task = self._running.get(task_id)
+        if task is None or task.done():
+            return False
+        task.cancel()
+        return True
+
+    async def _run_pipeline(self, task_id: str, request: GeneratePodcastRequest, files: Sequence[_UploadedPdf]) -> None:
         """Run the end-to-end pipeline for a task.
 
         Args:
             task_id (str): Task identifier.
             request (GeneratePodcastRequest): Request payload.
-            files (Sequence[UploadFile]): Uploaded PDF files (first is target, rest are context).
+            files (Sequence[_UploadedPdf]): Uploaded PDF files (first is target, rest are context).
 
         Returns:
             None
@@ -77,49 +125,89 @@ class PodcastService:
         logger.info("Starting pipeline for task %s with %d file(s)", task_id, len(files))
         current_service: ServiceType | None = None
         try:
-            if not files:
-                raise HTTPException(status_code=400, detail="At least one file (target) is required")
+            has_target_markdown = bool(request.target_markdown)
+            has_context_markdown = bool(request.context_markdown)
 
-            # Automatically assign types: first file is target, rest are context
-            types = ["target"] + ["context"] * (len(files) - 1)
-            logger.info("Task %s: File types assigned: %s", task_id, types)
+            if not files and not has_target_markdown:
+                raise HTTPException(status_code=400, detail="At least one file (target) or target_markdown is required")
 
             current_service = ServiceType.PDF
-            logger.info("Task %s: Starting PDF conversion phase", task_id)
-            await self._task_store.update_status(task_id, ServiceType.PDF, TaskStatus.PROCESSING, "Saving PDF files")
-            pdf_bytes: list[bytes] = []
-            filenames: list[str] = []
-            for upload in files:
-                content = await upload.read()
-                pdf_bytes.append(content)
-                filenames.append(upload.filename or "document.pdf")
-                self._storage.store_file(
-                    user_id=request.user_id,
+
+            # ── Build PDF metadata ────────────────────────────────────────────────
+            pdf_metadata: list[PdfMetadata] = []
+
+            if has_target_markdown:
+                logger.info("Task %s: Using inline target markdown, skipping PDF conversion for target", task_id)
+                pdf_metadata.append(
+                    PdfMetadata(
+                        filename="inline-target.md",
+                        markdown=request.target_markdown,  # type: ignore[arg-type]
+                        status=ConversionStatus.SUCCESS,
+                        type="target",
+                    )
+                )
+                await self._task_store.update_status(
+                    task_id, ServiceType.PDF, TaskStatus.PROCESSING, "Using inline target text"
+                )
+
+            if has_context_markdown:
+                logger.info("Task %s: Using inline context markdown, skipping PDF conversion for context", task_id)
+                pdf_metadata.append(
+                    PdfMetadata(
+                        filename="inline-context.md",
+                        markdown=request.context_markdown,  # type: ignore[arg-type]
+                        status=ConversionStatus.SUCCESS,
+                        type="context",
+                    )
+                )
+
+            files_for_conversion = list(files)
+
+            if files_for_conversion:
+                if has_target_markdown:
+                    types = ["context"] * len(files_for_conversion)
+                else:
+                    types = ["target"] + ["context"] * (len(files_for_conversion) - 1)
+                logger.info("Task %s: File types assigned: %s", task_id, types)
+
+                logger.info("Task %s: Starting PDF conversion phase for %d file(s)", task_id, len(files_for_conversion))
+                await self._task_store.update_status(
+                    task_id, ServiceType.PDF, TaskStatus.PROCESSING, "Saving PDF files"
+                )
+                for upload in files_for_conversion:
+                    self._storage.store_file(
+                        user_id=request.user_id,
+                        task_id=task_id,
+                        content=upload.content,
+                        filename=upload.filename,
+                        content_type=upload.content_type,
+                        metadata=request.model_dump(),
+                    )
+
+                filenames = [upload.filename for upload in files_for_conversion]
+                converted = await self._pdf_converter.convert(
                     task_id=task_id,
-                    content=content,
-                    filename=upload.filename or "document.pdf",
-                    content_type=upload.content_type or "application/pdf",
-                    metadata=request.model_dump(),
+                    user_id=request.user_id,
+                    filenames=filenames,
+                    types=types,
+                )
+                pdf_metadata.extend(converted)
+                logger.info("Task %s: PDF conversion completed, %d file(s) converted", task_id, len(converted))
+            else:
+                # No files to convert — mark PDF stage complete
+                await self._task_store.update_status(
+                    task_id, ServiceType.PDF, TaskStatus.COMPLETED, "No PDF files to convert", progress=1.0
                 )
 
-            pdf_metadata = await self._pdf_converter.convert(
-                task_id=task_id,
-                user_id=request.user_id,
-                filenames=filenames,
-                types=types,
-            )
-            logger.info("Task %s: PDF conversion completed, %d file(s) converted", task_id, len(pdf_metadata))
-
-            # Check if target file conversion failed
-            target_metadata = next((m for m in pdf_metadata if m.type == "target"), None)
-
-            if target_metadata and target_metadata.status == ConversionStatus.FAILED:
-                error_msg = (
-                    f"Target file conversion failed: {target_metadata.error or 'Unknown error'}. "
-                    f"File: {target_metadata.filename}"
-                )
-                logger.error("Task %s: %s", task_id, error_msg)
-                raise Exception("Target file conversion failed")
+            if not has_target_markdown:
+                target_metadata = next((m for m in pdf_metadata if m.type == "target"), None)
+                if target_metadata and target_metadata.status == ConversionStatus.FAILED:
+                    error_msg = (
+                        f"Target file conversion failed: {target_metadata.error or 'Unknown error'}. "
+                        f"File: {target_metadata.filename}"
+                    )
+                    logger.error("Task %s: %s", task_id, error_msg)
+                    raise Exception("Target file conversion failed")
 
             voice_mapping = request.voice_mapping or settings.default_voice_mapping
 
@@ -176,6 +264,13 @@ class PodcastService:
                 completed_message = f"Podcast generation completed. Full podcast tokens: {full_token_count}"
                 await self._task_store.update_status(task_id, ServiceType.TTS, TaskStatus.COMPLETED, completed_message)
                 logger.info("Task %s: Pipeline completed successfully", task_id)
+
+        except asyncio.CancelledError:
+            logger.info("Task %s: Pipeline cancelled at service %s", task_id, current_service)
+            await self._task_store.update_status(
+                task_id, current_service or ServiceType.PDF, TaskStatus.CANCELLED, "Cancelled by user"
+            )
+            raise
 
         except Exception as exc:
             error_msg = str(exc)

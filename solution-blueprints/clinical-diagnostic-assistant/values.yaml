@@ -1,0 +1,448 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# Deployment profile -- which optional pipeline capabilities this release deploys:
+#   standard         (default) MedGemma, NER and embeddings only. Needs just the hf-token Secret:
+#                    no UMLS key, no MedCAT or Neo4j secrets, no terminology downloads.
+#   knowledge-graph  adds MedCAT concept coding (UMLS/SNOMED codes on entities and diagnoses) and
+#                    the Neo4j SNOMED CT knowledge graph built on those codes. Needs a UMLS API key
+#                    and the medcat-credentials + neo4j-auth Secrets.
+# This is a deployment-time preset, not something application code checks directly -- it only
+# supplies the *default* for medcat.enabled / neo4j.enabled / orchestrator.graphEnabled below when
+# those aren't set explicitly. Override them individually for targeted testing without touching
+# this value. The knowledge graph needs MedCAT (its lookups are keyed on MedCAT concept codes).
+deploymentProfile: "standard"
+
+http_route:
+  enabled: false
+  hostname: ""   # optional — set to claim a specific hostname instead of the subdomain-scoped Host-header fallback
+  gateway:
+    name: https
+    namespace: envoy-gateway-system
+
+replicaCount: 1
+
+# ── Image configuration ────────────────────────────────────────────────────────
+# registry: registry and organisation for the custom images built from this repo (orchestrator,
+# ner, embedding, ui, kgPopulate, evaluator), prepended to their repository.
+# Must include a trailing slash. medcat and neo4j use upstream public images; medgemma's
+# image is configured under the medgemma: block below (consumed by the aimchart-llm subchart).
+imagePullSecrets: []
+images:
+  registry: "registry-1.docker.io/amdenterpriseai/"
+  pullPolicy: IfNotPresent
+  # Shared throwaway shell image for init containers and one-shot job steps
+  # (wait-for-dependency loops, the MedCAT model download, the KG bootstrap).
+  # Declared here rather than hardcoded in each template so an air-gapped or
+  # mirrored install can redirect it alongside every other image.
+  alpine:
+    repository: alpine
+    tag: "3.20.10"
+  orchestrator:
+    repository: image-aimsb-clinical-diagnostic-assistant-orchestrator
+    tag: "{{ .Chart.Version }}"
+  ner:
+    repository: image-aimsb-clinical-diagnostic-assistant-ner
+    tag: "{{ .Chart.Version }}"
+  embedding:
+    repository: image-aimsb-clinical-diagnostic-assistant-embedding
+    tag: "{{ .Chart.Version }}"
+  ui:
+    repository: image-aimsb-clinical-diagnostic-assistant-ui
+    tag: "{{ .Chart.Version }}"
+  medcat:
+    repository: cogstacksystems/medcat-service
+    tag: sha-27f10e0
+  neo4j:
+    repository: neo4j
+    # The -community suffix is load-bearing: dropping it selects the Enterprise
+    # image, which carries a different licence. Keep it across every version bump.
+    tag: "5.26.30-community"
+  kgPopulate:
+    repository: image-aimsb-clinical-diagnostic-assistant-kg-populate
+    tag: "{{ .Chart.Version }}"
+  langfuseWeb:
+    repository: langfuse/langfuse
+    tag: "4.36.1"
+  langfuseWorker:
+    repository: langfuse/langfuse-worker
+    # Keep in lockstep with langfuseWeb above -- the two run against one shared
+    # Postgres/ClickHouse schema, so they must be bumped together, never individually.
+    tag: "4.36.1"
+  evaluator:
+    repository: image-aimsb-clinical-diagnostic-assistant-evaluator
+    tag: "{{ .Chart.Version }}"
+  langfusePostgres:
+    repository: postgres
+    tag: "16.15-alpine"
+  langfuseClickhouse:
+    repository: clickhouse/clickhouse-server
+    tag: "26.4.5-alpine"
+  # Langfuse's Redis-protocol cache/queue: Valkey (BSD-3-Clause).
+  langfuseRedis:
+    repository: valkey/valkey
+    tag: "8.1.11-alpine"
+  evalNginx:
+    repository: nginx
+    tag: "1.27.5-alpine"
+
+# ── Port configuration ─────────────────────────────────────────────────────────
+ports:
+  orchestrator: 8003
+  ner: 8001
+  embedding: 8002
+  ui: 8080
+  medcat: 8004
+  neo4jHttp: 7474
+  neo4jBolt: 7687
+  langfuseWeb: 3000
+  evaluator: 8020
+  evalNginx: 80
+
+# ── Credentials ────────────────────────────────────────────────────────────────
+# Credentials are never stored in values.yaml. Create the required Kubernetes Secrets
+# before deploying (see docs/DEPLOYMENT.md § Credentials), then set the secret names below.
+secrets:
+  # Name of a pre-existing K8s Secret that contains the HuggingFace token.
+  # The secret must have a key named 'hf-token'.
+  # kubectl create secret generic hf-token --from-literal=hf-token=<TOKEN>
+  hfTokenSecret: hf-token
+
+  # Name of a pre-existing K8s Secret that contains MedCAT registration details.
+  # Required keys: UMLS_API_KEY, MEDCAT_FIRST_NAME, MEDCAT_LAST_NAME,
+  #                MEDCAT_EMAIL, MEDCAT_AFFILIATION, MEDCAT_USE_CASE
+  # Optional key:  MEDCAT_FUNDER
+  # kubectl create secret generic medcat-credentials \
+  #   --from-literal=UMLS_API_KEY=<key> --from-literal=MEDCAT_FIRST_NAME=<name> \
+  #   --from-literal=MEDCAT_LAST_NAME=<name> --from-literal=MEDCAT_EMAIL=<email> \
+  #   --from-literal=MEDCAT_AFFILIATION=<org> --from-literal=MEDCAT_USE_CASE=<use-case>
+  medcatCredentialsSecret: medcat-credentials
+
+  # Name of a pre-existing K8s Secret with Neo4j's password.
+  # Required key: password (at least 8 characters -- Neo4j's minimum). The Neo4j container
+  # builds its NEO4J_AUTH from it; the orchestrator and kg-populate read it directly.
+  # Neo4j only applies it when its data volume is first initialised.
+  # kubectl create secret generic neo4j-auth --from-literal=password=<password>
+  neo4jAuthSecret: neo4j-auth
+
+  # Name of a pre-existing K8s Secret with Langfuse's own credentials + this
+  # deployment's bootstrapped project API keys. Required keys: LANGFUSE_PUBLIC_KEY,
+  # LANGFUSE_SECRET_KEY -- explicitly mapped by langfuse-web/-worker's own env: entries
+  # onto LANGFUSE_INIT_PROJECT_PUBLIC_KEY/SECRET_KEY (Kubernetes env vars are matched
+  # by exact name, so this mapping must be explicit -- it is not automatic the way
+  # docker-compose's single shared env var reference is), LANGFUSE_INIT_USER_PASSWORD,
+  # SALT, ENCRYPTION_KEY, NEXTAUTH_SECRET, POSTGRES_PASSWORD, CLICKHOUSE_PASSWORD,
+  # REDIS_PASSWORD, LANGFUSE_WEBHOOK_SECRET, and -- unless langfuse.s3.secretName points
+  # elsewhere -- S3_ACCESS_KEY, S3_SECRET_KEY for the external S3 store (langfuse.s3 below).
+  langfuseSecret: langfuse-secret
+
+# ── Pipeline configuration ─────────────────────────────────────────────────────
+pipeline:
+  entitySimilarityThreshold: "0.85"
+  diagnosisMinConfidence: "0.25"
+  expandAbbreviations: "true"
+  sufficiencyGateEnabled: "true"
+  sufficiencyGateTimeout: "15"
+  llmModel: "google/medgemma-27b-it"
+  llmTemperature: "0.1"
+  llmMaxTokens: "2048"
+  llmTimeout: "120"
+  debugPipeline: "false"
+  logLevel: "info"
+  ompNumThreads: "4"
+  mklNumThreads: "4"
+
+# ── NER service ────────────────────────────────────────────────────────────────
+ner:
+  onnxPath: ""
+  hfModelId: "Ihor/gliner-biomed-large-v1.0"
+  hfDevice: "cpu"
+  resources:
+    requests:
+      cpu: "1"
+      memory: "2Gi"
+    limits:
+      cpu: "4"
+      memory: "8Gi"
+
+# ── Embedding service ──────────────────────────────────────────────────────────
+embedding:
+  onnxPath: ""
+  hfModelId: "cambridgeltl/SapBERT-from-PubMedBERT-fulltext"
+  hfDevice: "cpu"
+  resources:
+    requests:
+      cpu: "1"
+      memory: "2Gi"
+    limits:
+      cpu: "4"
+      memory: "8Gi"
+
+# ── Orchestrator ───────────────────────────────────────────────────────────────
+orchestrator:
+  graphEnabled: null  # unset — derived from deploymentProfile via clinical-diagnostic-assistant.graphEnabled; set true/false to override
+  resources:
+    requests:
+      cpu: "500m"
+      memory: "512Mi"
+    limits:
+      cpu: "2"
+      memory: "2Gi"
+
+# ── UI ─────────────────────────────────────────────────────────────────────────
+ui:
+  serviceType: ClusterIP    # ClusterIP | NodePort | LoadBalancer
+  resources:
+    requests:
+      cpu: "100m"
+      memory: "128Mi"
+    limits:
+      cpu: "500m"
+      memory: "256Mi"
+
+# ── MedCAT service ─────────────────────────────────────────────────────────────
+medcat:
+  enabled: null  # unset — derived from deploymentProfile via clinical-diagnostic-assistant.medcatEnabled; set true/false to override
+  model: "snomed_mimic"    # model to download: umls_small | umls_full | snomed_int | snomed_uk | snomed_mimic
+  modelPackPath: "/cat/models/medcat_model.zip"    # fixed output path written by the init container
+  cdbPath: ""
+  vocabPath: ""
+  metaPathList: ""
+  modelName: "MedCAT"
+  serverWorkers: "1"
+  workerTimeout: "300"
+  bulkNproc: "8"
+  shmSize: "8Gi"
+  resources:
+    requests:
+      cpu: "2"
+      memory: "8Gi"
+    limits:
+      cpu: "8"
+      memory: "32Gi"
+
+# ── MedGemma (AMD AIM LLM, deployed via the aimchart-llm subchart) ───────────
+# See aimcharts/aimchart-llm/values.yaml for the full set of supported keys.
+medgemma:
+  enabled: true
+  nameOverride: "medgemma"
+  platform: instinct
+  platformDefaults:
+    instinct:
+      image: "docker.io/amdenterpriseai/aim-google-medgemma-27b-it:0.13.0"
+
+  # Set medgemma.enabled to false and point this at an external OpenAI-compatible
+  # endpoint to skip deploying the bundled subchart entirely.
+  existingService: ""
+  # If that external endpoint requires auth, set one of the two below — the
+  # orchestrator sends it as an `Authorization: Bearer <token>` header.
+  apiKey: ""
+  apiKeySecretRef: {}
+  # apiKeySecretRef:
+  #   name: my-llm-api-key
+  #   key: api-key
+
+  # `resources` below is set explicitly, so aimchart-llm's gpus/memory_per_gpu/cpu_per_gpu
+  # formula is never consulted — GPU count comes only from resources.limits."amd.com/gpu".
+  resources:
+    requests:
+      cpu: "4"
+      memory: "64Gi"
+    limits:
+      cpu: "16"
+      memory: "192Gi"
+      amd.com/gpu: 1
+  storage:
+    ephemeral:
+      quantity: 80Gi
+      storageClassName: mlstorage
+      accessModes:
+        - ReadWriteOnce
+    dshm:
+      sizeLimit: 64Gi
+  env_vars:
+    # Matches the default in secrets.hfTokenSecret above. If you override
+    # secrets.hfTokenSecret, override this to the same secret name too.
+    HF_TOKEN:
+      name: hf-token
+      key: hf-token
+    AIM_ENGINE_ARGS: '{"no-async-scheduling": null}'
+    VLLM_MAX_NUM_BATCHED_TOKENS: "4096"
+    VLLM_MAX_NUM_SEQS: "1024"
+
+# ── Neo4j (knowledge-graph foundation) ──────────────────────────────────────────
+# Populated automatically by the kgPopulate Job below. Queried by the orchestrator's
+# step6_graph_context / step13_diagnosis_subgraph stages when orchestrator.graphEnabled
+# (below) resolves true.
+neo4j:
+  enabled: null  # unset — derived from deploymentProfile via clinical-diagnostic-assistant.neo4jEnabled; set true/false to override
+  serviceType: ClusterIP    # ClusterIP | NodePort | LoadBalancer -- set to expose the Neo4j browser directly
+  heapInitial: "512m"
+  heapMax: "1G"
+  pagecache: "512m"
+  storage:
+    storageClassName: ""
+    size: 20Gi
+  resources:
+    requests:
+      cpu: "500m"
+      memory: "1Gi"
+    limits:
+      cpu: "2"
+      memory: "3Gi"
+
+# ── KG Populate ──────────────────────────────────────────────────────────────────
+# One-shot Job: fills Neo4j with a curated SNOMED CT concept + relationship graph
+# automatically on first deploy (no manually-staged data — the blueprint doesn't ship
+# licensed data). Idempotent — re-running after a successful population
+# is a fast no-op (checked via a sentinel node in the graph itself), so this Job is
+# safe to leave in place across redeploys, not something to disable afterward.
+kgPopulate:
+  minTrainingCount: "2"     # scaling knob -- lower/remove to grow toward the full SNOMED vocabulary later
+  maxConcepts: "75000"      # hard ceiling for predictable resource usage -- set to "0" to disable
+  backoffLimit: 3
+  storage:
+    storageClassName: ""
+    size: 10Gi
+  resources:
+    requests:
+      cpu: "500m"
+      memory: "2Gi"
+    limits:
+      cpu: "2"
+      memory: "8Gi"
+
+# ── Evaluation harness (Langfuse + evaluator) ─────────────────────────────────
+# Opt-in, independent of deploymentProfile (unlike neo4j/orchestrator.graphEnabled) --
+# matches docker-compose's own independent "eval" vs "kg" profiles.
+evaluator:
+  enabled: false
+  # Off by default even when evaluator.enabled: true. Langfuse's SSRF guard rejects LLM Connections
+  # whose baseURL is a private-range address, such as medgemma's in-cluster ClusterIP, and its
+  # documented bypass (LANGFUSE_UNSAFE_TRUSTED_PRIVATE_IPS) has no effect on Langfuse v4
+  # (github.com/langfuse/langfuse#13097), so this Job cannot currently succeed in-cluster. Enable it
+  # if a Langfuse release resolves that upstream issue.
+  llmConnection:
+    enabled: false
+  concurrency: "5"
+  resources:
+    requests:
+      cpu: "250m"
+      memory: "512Mi"
+    limits:
+      cpu: "1"
+      memory: "1Gi"
+
+langfuse:
+  initOrgId: "aimsb-clinical-diagnostic-assistant"
+  initOrgName: "AIMSB Clinical Diagnostic Assistant"
+  initProjectId: "ddx-eval"
+  initProjectName: "DDx Evaluation"
+  initUserEmail: "admin@example.com"
+  initUserName: "Admin"
+  # Set AFTER first deploy, once eval-nginx's ClusterIP is known (see
+  # docs/LANGFUSE_EVAL_HARNESS.md, step 3) -- Langfuse's webhook
+  # SSRF guard rejects calls to any private-range target not explicitly allow-listed
+  # here, and a K8s ClusterIP is only assigned at deploy time, not predictable in
+  # advance. Left empty by default -- fails CLOSED (rejects all webhook calls) until
+  # set, matching this repo's own stated principle that an unconfigured secret must
+  # never be treated as "no check required".
+  webhookWhitelistedIps: ""
+  # Langfuse's documented escape hatch for its SSRF guard blocking LLM Connections whose
+  # baseURL is a private-range address (e.g. medgemma's in-cluster ClusterIP); see
+  # github.com/langfuse/langfuse#13097 and evaluator.llmConnection above. Off by default --
+  # named "unsafe" by Langfuse itself.
+  unsafeTrustedPrivateIps: false
+  # Externally-reachable URL for the Langfuse UI (e.g. via port-forward or an
+  # ingress/HTTPRoute you set up separately). Falls back to the in-cluster URL
+  # when unset, which only works for someone already inside the cluster network.
+  publicUrl: ""
+  # Langfuse's anonymous usage telemetry to its vendor. Off by default -- this blueprint
+  # processes clinical text, so nothing leaves the cluster unless explicitly opted in.
+  telemetryEnabled: false
+  # Self-service sign-up on the Langfuse UI. Disabled by default: only the admin user
+  # bootstrapped from initUserEmail / LANGFUSE_INIT_USER_PASSWORD can log in.
+  disableSignup: true
+  postgres:
+    storage:
+      storageClassName: ""
+      size: 10Gi
+    resources:
+      requests: { cpu: "250m", memory: "512Mi" }
+      limits: { cpu: "1", memory: "1Gi" }
+  clickhouse:
+    storage:
+      storageClassName: ""
+      size: 20Gi
+    resources:
+      requests: { cpu: "500m", memory: "1Gi" }
+      limits: { cpu: "2", memory: "2Gi" }
+  redis:
+    resources:
+      requests: { cpu: "100m", memory: "256Mi" }
+      limits: { cpu: "500m", memory: "512Mi" }
+  # S3-compatible object store for Langfuse event uploads. Required when evaluator.enabled is
+  # true. Not bundled -- point it at an existing store (e.g. the platform's object storage or a
+  # cloud bucket). The bucket must already exist: Langfuse does not create it. See
+  # docs/DEPLOYMENT.md, "Langfuse object storage".
+  s3:
+    endpoint: ""             # e.g. "http://s3.object-store.svc:9000" or "https://s3.eu-west-1.amazonaws.com"
+    bucket: "langfuse"
+    region: "auto"
+    forcePathStyle: true     # true for most self-hosted S3 stores; false for AWS virtual-hosted style
+    # Secret holding the S3 credentials. Empty = secrets.langfuseSecret.
+    secretName: ""
+    accessKeyIdKey: S3_ACCESS_KEY
+    secretAccessKeyKey: S3_SECRET_KEY
+  worker:
+    resources:
+      requests: { cpu: "250m", memory: "512Mi" }
+      limits: { cpu: "1", memory: "1Gi" }
+  web:
+    serviceType: ClusterIP    # ClusterIP | NodePort | LoadBalancer -- set to expose the Langfuse UI directly
+    resources:
+      requests: { cpu: "250m", memory: "1Gi" }
+      limits: { cpu: "1", memory: "3Gi" }
+
+evalNginx:
+  resources:
+    requests: { cpu: "50m", memory: "64Mi" }
+    limits: { cpu: "200m", memory: "128Mi" }
+
+# ── CORS ───────────────────────────────────────────────────────────────────────
+# Allowed origins for cross-origin requests. Defaults to "*" (open) for local development.
+# Set to a specific origin (e.g. "https://app.example.com") for production deployments.
+corsOrigins: "*"
+
+# ── Storage ────────────────────────────────────────────────────────────────────
+storage:
+  # Hugging Face model cache. NER and Embedding each get their own PVC of this size
+  # ({name}-ner-hf-cache, {name}-embedding-hf-cache). Disabled = the cache lives in the
+  # container and models are re-downloaded on every pod start.
+  hfCache:
+    enabled: true
+    storageClassName: ""
+    size: 20Gi
+    # ReadWriteOnce attaches the volume to one node, so it is mounted by a single pod at a
+    # time. Set [ReadWriteMany] (with an RWX-capable storageClassName) to run replicaCount > 1
+    # on a multi-node cluster.
+    accessModes:
+      - ReadWriteOnce
+  modelArtifacts:
+    # PVC is created automatically when medcat.enabled is true. Holds the MedCAT model pack,
+    # written by the medcat pod and read by the kg-populate Job.
+    # Leave storageClassName empty to use the cluster default StorageClass.
+    storageClassName: ""
+    size: 20Gi
+    # With ReadWriteOnce, the kg-populate Job is scheduled onto the medcat pod's node so both
+    # can mount the volume. [ReadWriteMany] (with an RWX-capable storageClassName) lifts that
+    # constraint.
+    accessModes:
+      - ReadWriteOnce
+
+# Resources for init containers. Required where a ResourceQuota is enforced
+# (every container must declare cpu and memory).
+initContainerResources:
+  requests: { cpu: "100m", memory: "128Mi" }
+  limits: { cpu: "500m", memory: "512Mi" }

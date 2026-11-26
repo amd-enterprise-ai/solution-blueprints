@@ -1,0 +1,21 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+components:
+  - name: BentoML
+    spdx: Apache-2.0
+  - name: XGBoost
+    spdx: Apache-2.0
+  - name: PyTorch Geometric
+    spdx: MIT
+  - name: PyTorch
+    spdx: BSD-3-Clause
+  - name: FastAPI
+    spdx: MIT
+  - name: React
+    spdx: MIT
+  - name: HuggingFace Hub
+    spdx: Apache-2.0
+  - name: IEEE-CIS Fraud Detection dataset
+    spdx: LicenseRef-Kaggle-Competition-Rules

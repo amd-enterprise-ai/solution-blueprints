@@ -41,6 +41,13 @@ spec:
                 mkdir -p "/workload/mount/$dirpath"
                 echo "$content" > "/workload/mount/$dirpath/$filename"
               done
+          resources:
+            requests:
+              cpu: 50m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
           volumeMounts:
             - name: workload
               mountPath: /workload/configmap
@@ -56,10 +63,11 @@ spec:
             - name: CONTROLLER_URL
               value: {{ include "controller.url" . }}
             {{- if .Values.embedding.enabled }}
+            {{- $embeddingValues := include "aimchart-embedding.platformValues" (dict "Values" .Values.embedding) | fromYaml }}
             - name: EMBEDDING_URL
               value: {{ printf "%s/v1/embeddings" (include "embedding.url" .) | quote }}
             - name: CLASSIFIER_EMBEDDING_MODEL_NAME
-              value: {{ default "intfloat/multilingual-e5-large-instruct" .Values.embedding.model | quote }}
+              value: {{ $embeddingValues.model | quote }}
             {{- else }}
             - name: CLASSIFIER_BASE_URL
               value: {{ include "llm.backendBaseUrl" (dict "backend" .Values.classifier.llmBackend "Values" .Values "Release" .Release) | quote }}
@@ -88,6 +96,8 @@ spec:
               python3 -m classifierApp.main
           ports:
             - containerPort: {{ .Values.ports.routerClassifier }}
+          resources:
+            {{- toYaml .Values.classifier.resources | nindent 12 }}
           volumeMounts:
             - name: workload-mount
               mountPath: /workload/mount

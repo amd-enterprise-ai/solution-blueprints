@@ -4,35 +4,22 @@ Copyright © Advanced Micro Devices, Inc., or its affiliates.
 SPDX-License-Identifier: MIT
 -->
 
-# AI Blueprint: PDF to Podcast
+# PDF to Podcast
 
-Helm chart for converting PDFs into podcast-style audio. It deploys API, agent, PDF ingest, TTS, and LLM-backed services.
+An end-to-end solution for converting PDF documents into podcast-style audio content. It leverages an agentic orchestration architecture with microservices for PDF processing, LLM-powered content generation, and text-to-speech synthesis.
 
-## Quick start (Helm)
+## Documentation
 
-Both the LLM and TTS services are deployed automatically via subchart dependencies (`aimchart-llm` and `aimchart-qwen-tts`). The environment variables `APP_LLM_URL` and `APP_TTS_BASE_URL` are auto-configured from the subchart service URLs.
+- [Overview and quick start](docs/README.md)
+- [Deployment and configuration](docs/DEPLOYMENT.md)
 
-```bash
-cd solution-blueprints/pdf-to-podcast
-helm dependency build
+## Chart Structure
 
-name="my-deployment"
-namespace="my-namespace"
-helm template $name . \
-  | kubectl apply -f - -n $namespace
-```
+- `Chart.yaml`: chart metadata, dependencies, and annotations
+- `values.yaml`: default configuration
+- `templates/`: rendered Kubernetes resources
+- `docs/`: canonical user documentation
 
-- LLM is provided by the `aimchart-llm` dependency; override with `llm.existingService` if you already have an LLM endpoint.
-- TTS is provided by the `aimchart-qwen-tts` dependency; override with `qwen-tts.existingService` if you already have an OpenAI-compatible TTS endpoint.
-- Services: `app` (API service on port 8000), `celery-worker` (background tasks), `frontend` (UI on port 7860), `redis` (task queue), LLM service, and TTS service. Ports/env are in `values.yaml`.
-- Set secrets via `--set`/override file or Kubernetes Secret refs.
+## Development
 
-## Docs and architecture
-
-- Full docs: `docs/README.md`
-- Deployment guide: `docs/DEPLOYMENT.md`
-- Architecture diagram: `docs/architecture-diagram.png`
-
-## Terms of Use
-
-AMD Solution Blueprints are released under the MIT License. Third-party software and materials are governed by their respective licenses.
+For blueprint development guidance, see the [Solution Blueprints development guide](../README.md).

@@ -1,0 +1,47 @@
+{
+  "scale": {"min": 1, "max": 5, "direction": "higher_is_better"},
+  "ddx_axes": {
+    "completeness": {
+      "question": "Are all important diagnoses included, especially the most likely diagnoses and all can't-miss diagnoses?",
+      "anchors": {
+        "5": "All major diagnoses present; all can't-miss diagnoses present",
+        "4": "One minor diagnosis missing; no important omissions",
+        "3": "One important diagnosis missing",
+        "2": "Multiple important diagnoses missing",
+        "1": "Major diagnostic failure; key or can't-miss diagnosis absent"
+      }
+    },
+    "cleanliness": {
+      "question": "Are there irrelevant diagnoses, duplicates, diagnoses already ruled out, or diagnoses with no supporting evidence?",
+      "anchors": {
+        "5": "No irrelevant diagnoses, duplicates, or ruled-out diagnoses",
+        "4": "One mildly unnecessary diagnosis",
+        "3": "Several weakly supported diagnoses",
+        "2": "Many irrelevant diagnoses or diagnostic noise",
+        "1": "DDx largely unfocused or inappropriate"
+      }
+    },
+    "prioritization": {
+      "question": "Are the most likely and/or highest-risk diagnoses ranked near the top?",
+      "anchors": {
+        "5": "Most likely and can't-miss diagnoses near the top",
+        "4": "Minor ordering issues",
+        "3": "Important diagnoses present but ranked too low",
+        "2": "Major prioritization errors",
+        "1": "Dangerous or clinically inappropriate ordering"
+      }
+    }
+  },
+  "sufficiency": {
+    "sufficient": {
+      "type": "binary",
+      "question": "Is the input SOAP note sufficient to produce a reliable differential diagnosis?",
+      "labels": {"true": "sufficient input", "false": "insufficient input"}
+    },
+    "soap_quality": {
+      "type": "ordinal_1_5",
+      "question": "How good is the input case overall (completeness + reliability of the SOAP note)?",
+      "note": "Graded input-quality signal, higher is better. Distinct from the binary sufficient flag."
+    }
+  }
+}

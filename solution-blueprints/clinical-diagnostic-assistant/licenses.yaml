@@ -1,0 +1,39 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+components:
+  - name: MedGemma
+    spdx: LicenseRef-HealthAI-DevFoundations
+  - name: MedCAT
+    spdx: Elastic-2.0
+  - name: GLiNER-BioMed
+    spdx: Apache-2.0
+  - name: SapBERT
+    spdx: Apache-2.0
+  - name: FastAPI
+    spdx: MIT
+  - name: React
+    spdx: MIT
+  - name: nginx (UI and eval-nginx)
+    spdx: BSD-2-Clause
+  - name: Neo4j Community Edition
+    spdx: GPL-3.0-only
+  - name: Langfuse
+    spdx: MIT
+  - name: fhir.resources / fhir-core
+    spdx: BSD-3-Clause
+  - name: d3-force
+    spdx: ISC
+  - name: react-force-graph-2d
+    spdx: MIT
+  - name: react-rnd
+    spdx: MIT
+  - name: scispaCy en_core_sci_sm
+    spdx: CC-BY-SA-3.0
+  - name: PostgreSQL (Langfuse database)
+    spdx: PostgreSQL
+  - name: ClickHouse (Langfuse analytics store)
+    spdx: Apache-2.0
+  - name: Valkey (Langfuse cache/queue)
+    spdx: BSD-3-Clause

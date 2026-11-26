@@ -9,6 +9,9 @@ SPDX-License-Identifier: MIT
 ## Overview
 
 ![AutoGen Studio UI](./autogen-studio-blueprint-ui.png)
+
+> **Caution:** This Solution Blueprint is no longer maintained. It uses AutoGen Studio, and the [AutoGen Project](https://github.com/microsoft/autogen/tree/main) is archived and no longer actively maintained.
+
 *This screenshot shows a portion of the blueprint’s user interface as rendered by AutoGen Studio.*
 
 This Solution Blueprint provides a web-based interface for creating, configuring, and managing multi-agent AI conversations through [AutoGen Studio](https://microsoft.github.io/autogen/stable/user-guide/autogenstudio-user-guide/index.html). It demonstrates how to deploy Microsoft's AutoGen Studio framework on AMD Enterprise AI infrastructure, enabling users to design and orchestrate complex AI agent workflows through an intuitive graphical interface.
@@ -25,25 +28,25 @@ AMD Solution Blueprints are packaged as [Helm charts](https://helm.sh/) for depl
   <img alt="The Web Surfer team comprises two LLM agents: a Web Surfer agent that can browse the web and a Verification Assistant that verifies and summarizes information. Additionally, a User Proxy provides human feedback when needed." src="architecture-diagram-light-scheme.png">
 </picture>
 
-The blueprint deploys AutoGen Studio as a containerized web application with pre-configured agent galleries and integrated LLM connectivity through AIMs for seamless AI agent orchestration.
+The blueprint deploys AutoGen Studio as a containerized web application with pre-configured agent galleries and integrated LLM connectivity through AMD Inference Microservices (AIMs) for seamless AI agent orchestration.
 
 | Component | Role |
 |-----------|------|
 | AutoGen Studio | Web-based interface for creating, configuring, and managing multi-agent AI conversations |
 | Python/FastAPI | Backend service for the web interface |
 | Pre-configured galleries | Default agent templates for common use cases, including the Web Surfer team for the product comparison demonstration |
-| AIM LLM | Powers agent conversations (default: Llama-3.3-70B) |
+| AIM LLM | Powers agent conversations (default: Llama-3.3-70B on Instinct, Qwen3-VL 8B Instruct on Radeon) |
 
 ### Key Features
 
-- Visual agent designer: Create and configure AI agents with specific roles, personalities, and capabilities through a web interface
-- Multi-agent workflows: Design complex conversation flows between multiple agents working collaboratively
-- Pre-configured gallery: Includes default agent templates for common use cases including human-in-the-loop scenarios
-- LLM integration: AIMs deployed for powering agent conversations
-- Real-time monitoring: View and debug agent conversations as they happen
-- Import/export capabilities: Share and manage agent configurations across deployments
-- Web agents support: Built-in support for agents that can interact with web services and APIs
-- Tools for agents: Equip agents with tools such as calculator, web search and Python code execution to extend the functionality
+- **Visual agent designer:** Create and configure AI agents with specific roles, personalities, and capabilities through a web interface
+- **Multi-agent workflows:** Design complex conversation flows between multiple agents working collaboratively
+- **Pre-configured gallery:** Includes default agent templates for common use cases including human-in-the-loop scenarios
+- **LLM integration:** AIMs deployed for powering agent conversations
+- **Real-time monitoring:** View and debug agent conversations as they happen
+- **Import/export capabilities:** Share and manage agent configurations across deployments
+- **Web agents support:** Built-in support for agents that can interact with web services and APIs
+- **Tools for agents:** Equip agents with tools such as calculator, web search and Python code execution to extend the functionality
 
 ## Getting Started
 
@@ -68,7 +71,7 @@ To deploy to the Kubernetes cluster, ensure the following prerequisites are met:
 
 ### Deployment
 
-For advanced deployment options, explore the [advanced deployment guide](./DEPLOYMENT.md). Solution Blueprints are packaged as OCI-compliant Helm charts in the Docker Hub registry and can be deployed to a Kubernetes cluster with a single command. Define the `name` (deployment name) and the `namespace` (Kubernetes namespace), then pipe the output of `helm template` to `kubectl apply -f -`.
+Solution Blueprints are packaged as OCI-compliant Helm charts in the Docker Hub registry and can be deployed to a Kubernetes cluster with a single command. Define the `name` (deployment name) and the `namespace` (Kubernetes namespace), then pipe the output of `helm template` to `kubectl apply -f -`.
 
 Find the deployment command below. Note: You can create a namespace using `kubectl create namespace <my-namespace>`.
 

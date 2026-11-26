@@ -5,8 +5,13 @@
 metadata:
   labels: {}
 
-image: "python:3.12"
+image:
+  repository: "docker.io/amdenterpriseai/image-aimsb-preventative-healthcare-application"
+  tag: "{{ .Chart.Version }}"
 imagePullPolicy: Always
+imagePullSecrets: []
+# Example:
+# - name: my-registry-secret
 
 enableUI: True
 
@@ -28,25 +33,27 @@ deployment:
   ports:
     http: 8501
 
-# Probes target Streamlit's health endpoint. Startup allows time for pip install (autogen/litellm/streamlit pull many deps).
+# The application waits for the LLM init container before starting, so users cannot
+# reach a partially usable UI while the model service is still starting.
+# Probes target the React/API health endpoint after the LLM is ready.
 # ref: https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/
 startupProbe:
   httpGet:
-    path: /_stcore/health
+    path: /api/health
     port: http
   initialDelaySeconds: 60
   periodSeconds: 15
   failureThreshold: 80
-  # 60 + 80*15 = 1260s (~21 min) before startup fails; adjust down if using a pre-built image
+  # 60 + 80*15 = 1260s (~21 min) before startup fails.
 livenessProbe:
   httpGet:
-    path: /_stcore/health
+    path: /api/health
     port: http
   failureThreshold: 3
   periodSeconds: 10
 readinessProbe:
   httpGet:
-    path: /_stcore/health
+    path: /api/health
     port: http
   initialDelaySeconds: 5
   periodSeconds: 10

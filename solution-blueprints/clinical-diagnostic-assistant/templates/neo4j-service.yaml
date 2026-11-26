@@ -1,0 +1,24 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+{{- if eq (include "clinical-diagnostic-assistant.neo4jEnabled" .) "true" }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "clinical-diagnostic-assistant.fullname" . }}-neo4j
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "clinical-diagnostic-assistant.labels" . | nindent 4 }}
+spec:
+  type: {{ .Values.neo4j.serviceType | default "ClusterIP" }}
+  ports:
+    - name: http
+      port: {{ .Values.ports.neo4jHttp }}
+      targetPort: {{ .Values.ports.neo4jHttp }}
+    - name: bolt
+      port: {{ .Values.ports.neo4jBolt }}
+      targetPort: {{ .Values.ports.neo4jBolt }}
+  selector:
+    app: {{ include "clinical-diagnostic-assistant.fullname" . }}-neo4j
+{{- end }}

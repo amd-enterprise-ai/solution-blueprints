@@ -18,6 +18,11 @@ imagePullSecrets: []
 
 enableUI: true
 
+# Audio input limits for the optional voice-transcription flow.
+audio:
+  maxUploadBytes: 26214400
+  maxDurationSeconds: 300
+
 storage:
   ephemeral:
     quantity: 20Gi
@@ -86,3 +91,11 @@ llm:
       image: "docker.io/amdenterpriseai/aim-meta-llama-llama-3-3-70b-instruct:0.11.1"
     radeon:
       image: "docker.io/amdenterpriseai/aim-radeon-qwen-qwen3-vl-8b-instruct:0.12.0-preview"
+
+# Speech-to-text service. Disabled by default (text-only, one GPU). Enable with
+# --set qwen-asr.enabled=true for voice transcription (requires a second GPU on Instinct).
+qwen-asr:
+  enabled: false
+  existingService: null
+  model: "Qwen/Qwen3-ASR-1.7B"
+  nameOverride: aimsb-agentic-translation-qwen-asr

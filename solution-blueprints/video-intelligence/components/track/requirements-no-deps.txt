@@ -1,0 +1,9 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# Installed with --no-deps. Both declare dependencies the tracker never imports, among them
+# the GUI build of OpenCV, which installs over opencv-python-headless. What they do import
+# is in requirements.txt or the base image.
+supervision==0.31.3
+trackers==2.6.1

@@ -1,0 +1,59 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# Resource names are "aimsb-cda-<release>-<component>". docs/README.md and docs/DEPLOYMENT.md
+# port-forward to these names, and the components reach each other through them, so the
+# Service names and the URLs that dial them are pinned together here.
+suite: resource names and service wiring
+release:
+  name: my-deployment
+tests:
+  - it: should name the UI Service as the docs port-forward to it
+    templates:
+      - ui-service.yaml
+    asserts:
+      - equal:
+          path: metadata.name
+          value: aimsb-cda-my-deployment-ui
+
+  - it: should name the orchestrator Service that the UI nginx dials
+    templates:
+      - orchestrator-service.yaml
+    asserts:
+      - equal:
+          path: metadata.name
+          value: aimsb-cda-my-deployment-orchestrator
+
+  - it: should point the UI nginx at the orchestrator Service
+    templates:
+      - ui-nginx-configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data["ui.conf"]
+          pattern: "server aimsb-cda-my-deployment-orchestrator:8003;"
+
+  - it: should name the NER and embedding Services that the orchestrator dials
+    templates:
+      - ner-service.yaml
+      - embedding-service.yaml
+    asserts:
+      - equal:
+          path: metadata.name
+          value: aimsb-cda-my-deployment-ner
+        template: ner-service.yaml
+      - equal:
+          path: metadata.name
+          value: aimsb-cda-my-deployment-embedding
+        template: embedding-service.yaml
+
+  - it: should point the orchestrator at the NER and embedding Services
+    templates:
+      - configmap.yaml
+    asserts:
+      - equal:
+          path: data.NER_BASE_URL
+          value: "http://aimsb-cda-my-deployment-ner:8001"
+      - equal:
+          path: data.EMBEDDING_BASE_URL
+          value: "http://aimsb-cda-my-deployment-embedding:8002"

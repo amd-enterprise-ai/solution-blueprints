@@ -15,7 +15,6 @@ tests:
     templates:
       - agent-app-deployment.yaml
       - agent-app-service.yaml
-      - configmap.yaml
     set:
       agentApp.enabled: false
     asserts:

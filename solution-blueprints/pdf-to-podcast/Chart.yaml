@@ -6,7 +6,7 @@ apiVersion: v2
 name: aimsb-pdf-to-podcast
 description: PDF to Podcast blueprint
 type: application
-version: 0.2.4
+version: 0.3.0
 maintainers:
 - name: AMD
   url: https://www.amd.com/
@@ -25,3 +25,5 @@ annotations:
   com.amd.aim.description.short: "End-to-end pipeline that turns PDF documents into podcast-style audio using agentic orchestration, LLMs, and TTS."
   com.amd.aim.hfToken.required: "not-applicable"
   com.amd.aim.title: "PDF to Podcast"
+  com.amd.aim.tags: "podcast, audio, text-to-speech, document-processing"
+  com.amd.aim.verticals: "knowledge-work"

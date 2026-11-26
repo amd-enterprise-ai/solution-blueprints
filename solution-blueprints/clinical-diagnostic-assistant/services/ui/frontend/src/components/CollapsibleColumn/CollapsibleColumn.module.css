@@ -1,0 +1,73 @@
+/*
+Copyright © Advanced Micro Devices, Inc., or its affiliates.
+
+SPDX-License-Identifier: MIT
+*/
+
+.column {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--col-radius);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  min-height: 0;
+}
+
+/* The collapsed column's width (40px) comes from utils/collapsedColumns.ts's
+   COLLAPSED_WIDTH constant, applied via the CSS grid track -- not from anything in
+   this file. At 40px with global border-box sizing (1px border each side) and this
+   rule's 10px horizontal padding, the chevron icon (14px, see CollapsibleColumn.tsx)
+   has ~18px of usable width to sit in. Increasing this padding or the icon size
+   without also raising COLLAPSED_WIDTH will silently clip it (.column has
+   overflow: hidden). */
+.toggleStrip {
+  height: 28px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
+  color: var(--text-dim);
+  cursor: pointer;
+  user-select: none;
+}
+.toggleStrip:hover {
+  color: var(--text);
+}
+
+/* Collapsed: the strip is the column's ONLY content, so it fills the full height. */
+.column.collapsed .toggleStrip {
+  flex: 1;
+  border-bottom: none;
+  justify-content: center;
+}
+
+.chevron {
+  flex-shrink: 0;
+  transition: transform 0.15s;
+}
+.chevronCollapsed {
+  transform: rotate(180deg);
+}
+
+.label {
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+/* Gives the column's content the flex-column layout its children rely on --
+   NotesSidebar/NoteViewer/PipelineOutput's own
+   CSS (e.g. NotesSidebar's `.list { overflow-y: auto; }`) depends on its immediate
+   parent being a min-height:0 flex column for correct nested-scroll behavior. */
+.content {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}

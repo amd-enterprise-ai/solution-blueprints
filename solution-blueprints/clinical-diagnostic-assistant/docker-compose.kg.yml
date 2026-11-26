@@ -1,0 +1,173 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# Knowledge-graph profile: MedCAT concept coding plus the Neo4j SNOMED CT knowledge graph.
+# Layered on top of docker-compose.yml, which on its own is the standard profile. Select it
+# with COMPOSE_FILE in .env (see .env.example), or explicitly:
+#   docker compose -f docker-compose.yml -f docker-compose.kg.yml up -d
+# Then populate the graph once with `docker compose run --rm kg-populate`.
+
+volumes:
+  neo4j-data:
+
+x-restart: &restart
+  restart: unless-stopped
+
+x-logging: &logging
+  logging:
+    driver: "json-file"
+    options:
+      max-size: "20m"
+      max-file: "5"
+
+services:
+
+  # Turns on the orchestrator's MedCAT and graph stages, which the base file leaves off.
+  orchestrator:
+    environment:
+      MEDCAT_ENABLED: "${MEDCAT_ENABLED:-true}"
+      GRAPH_ENABLED:  "${GRAPH_ENABLED:-true}"
+    depends_on:
+      medcat-service:
+        condition: service_started  # model loading takes 2-5+ min; orchestrator handles unavailability at request time
+
+  # ───────────────────────────────────────────────────────────────────────────
+  # MedCAT Service — CogStack NER+L REST API (Flask/Gunicorn)
+  #
+  # Models are mounted read-only from ./artifacts/medcat_models into /cat/models
+  # inside the container. Two loading modes are supported:
+  #
+  #   a) Model pack (recommended, takes precedence):
+  #        Set MEDCAT_MODEL_PACK_PATH=<path inside /cat/models> in .env
+  #        e.g. MEDCAT_MODEL_PACK_PATH=/cat/models/umls_sm_pt2ch_533bab5115c6240489cdc.zip
+  #
+  #   b) Individual files (fallback when model pack is not set):
+  #        Set MEDCAT_CDB_PATH, MEDCAT_VOCAB_PATH, and optionally
+  #        MEDCAT_META_PATH_LIST (colon-separated) in .env
+  #
+  # Shared memory: APP_BULK_NPROC > 1 requires ≥8 g (default).
+  # Set MEDCAT_SHM_SIZE=1g in .env only if running single-worker inference.
+  # ───────────────────────────────────────────────────────────────────────────
+  medcat-service:
+    <<: [*restart, *logging]
+    image: cogstacksystems/medcat-service:sha-27f10e0
+    container_name: medcat-service
+    shm_size: "${MEDCAT_SHM_SIZE:-8g}"
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${MEDCAT_PORT:-8004}:8004"
+    volumes:
+      - ./artifacts/medcat_models:/cat/models
+    environment:
+      # ── Gunicorn server ───────────────────────────────────────────────────
+      SERVER_HOST:           "0.0.0.0"
+      SERVER_PORT:           "8004"
+      SERVER_WORKERS:        "${MEDCAT_SERVER_WORKERS:-1}"
+      SERVER_WORKER_TIMEOUT: "${MEDCAT_WORKER_TIMEOUT:-300}"
+      SERVER_GUNICORN_MAX_REQUESTS:        "${MEDCAT_MAX_REQUESTS:-1000}"
+      SERVER_GUNICORN_MAX_REQUESTS_JITTER: "${MEDCAT_MAX_REQUESTS_JITTER:-50}"
+      # ── Model loading ─────────────────────────────────────────────────────
+      # APP_MEDCAT_MODEL_PACK overrides all individual paths below when set.
+      APP_MODEL_NAME:           "${MEDCAT_MODEL_NAME:-MedCAT}"
+      APP_MEDCAT_MODEL_PACK:    "${MEDCAT_MODEL_PACK_PATH:-}"
+      APP_MODEL_CDB_PATH:       "${MEDCAT_CDB_PATH:-}"
+      APP_MODEL_VOCAB_PATH:     "${MEDCAT_VOCAB_PATH:-}"
+      APP_MODEL_META_PATH_LIST: "${MEDCAT_META_PATH_LIST:-}"
+      # ── Processing ────────────────────────────────────────────────────────
+      # Bulk threads — keep in sync with shm_size (≥8 g needed for nproc > 1)
+      APP_BULK_NPROC: "${MEDCAT_BULK_NPROC:-8}"
+      # ── Optional features ─────────────────────────────────────────────────
+      APP_ENABLE_METRICS:  "${MEDCAT_ENABLE_METRICS:-false}"
+      APP_ENABLE_DEMO_UI:  "${MEDCAT_ENABLE_DEMO_UI:-false}"
+      DEID_MODE:           "${MEDCAT_DEID_MODE:-false}"
+      # ── Observability ─────────────────────────────────────────────────────
+      LOG_LEVEL: "${LOG_LEVEL:-info}"
+    networks:
+      - hc-net
+    # /api/health/live is the guaranteed liveness endpoint documented by CogStack.
+    # Model loading from disk can take 2-5+ min for large packs; start_period gives
+    # a safe buffer before failures count toward retries.
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8004/api/health/live"]
+      interval: 20s
+      timeout:  10s
+      retries:  5
+      start_period: 300s
+
+  # ───────────────────────────────────────────────────────────────────────────
+  # Neo4j — graph database for the knowledge-graph foundation
+  # ───────────────────────────────────────────────────────────────────────────
+  neo4j:
+    <<: [*restart, *logging]
+    image: "neo4j:${NEO4J_IMAGE_TAG:-5.26.30-community}"
+    container_name: neo4j
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${NEO4J_PORT_HTTP:-7474}:7474"
+      - "${BIND_ADDRESS:-127.0.0.1}:${NEO4J_PORT_BOLT:-7687}:7687"
+    volumes:
+      - neo4j-data:/data
+    environment:
+      # Built from the single NEO4J_PASSWORD the orchestrator/kg-populate also use. There is
+      # no default: Neo4j refuses to start with an unset password or one shorter than 8
+      # characters. Applied only when the neo4j-data volume is first initialised.
+      NEO4J_AUTH: "neo4j/${NEO4J_PASSWORD:-}"
+      NEO4J_server_memory_heap_initial__size: "${NEO4J_HEAP_INITIAL:-512m}"
+      NEO4J_server_memory_heap_max__size: "${NEO4J_HEAP_MAX:-1G}"
+      NEO4J_server_memory_pagecache_size: "${NEO4J_PAGECACHE:-512m}"
+    networks:
+      - hc-net
+    healthcheck:
+      # wget (not curl) deliberately -- in the official image's build source
+      # (docker-image-src/5/coredb/Dockerfile-debian), curl is installed only to fetch
+      # the Neo4j tarball, then explicitly purged; wget is the one left in the final
+      # image. The HTTP root responds unauthenticated by design (Neo4j's discovery
+      # API, per the HTTP API docs) -- no credentials needed here.
+      test: ["CMD-SHELL", "wget -qO- http://localhost:7474 || exit 1"]
+      interval: 15s
+      timeout:  5s
+      retries:  5
+      start_period: 60s
+
+  # ───────────────────────────────────────────────────────────────────────────
+  # KG Populate — one-shot job, fills Neo4j with a curated SNOMED CT concept +
+  #     relationship graph automatically (no manually-staged data, since the
+  #     blueprint doesn't ship licensed data). Unlike the always-on services
+  #     above, it is not meant to stay running: the "kg" Compose profile keeps
+  #     it out of `up`, so invoke it via `docker compose run --rm kg-populate`.
+  #
+  #     Idempotent at the graph level: skips everything, including the downloads,
+  #     if Neo4j already has the :Meta sentinel node from a prior successful run.
+  # ───────────────────────────────────────────────────────────────────────────
+  kg-populate:
+    <<: [*logging]
+    profiles: ["kg"]
+    build:
+      context: ./services/kg-populate
+      dockerfile: Dockerfile
+    container_name: kg-populate
+    # Runs as the host user (via KG_POPULATE_UID/KG_POPULATE_GID, set at invocation time
+    # or defaulting to 1000:1000 below), not the image's baked-in
+    # appuser UID -- the bind-mounted ./artifacts/snomed_release directory is created
+    # by mkdir on the host, so it's host-user-owned, not container-UID-owned. Falls
+    # back to 1000:1000 (appuser's own UID, see Dockerfile) if invoked without make.
+    user: "${KG_POPULATE_UID:-1000}:${KG_POPULATE_GID:-1000}"
+    volumes:
+      # Mounted at the same path as medcat-service's own mount (/cat/models) so
+      # MEDCAT_MODEL_PACK_PATH -- written by scripts/download_medcat_model.sh as a
+      # /cat/models/... path -- resolves correctly here without any translation.
+      - ./artifacts/medcat_models:/cat/models:ro
+      - ./artifacts/snomed_release:/artifacts/snomed_release
+    environment:
+      NEO4J_URI:      "bolt://neo4j:7687"
+      NEO4J_USERNAME: "neo4j"
+      NEO4J_PASSWORD: "${NEO4J_PASSWORD:-}"
+      UMLS_API_KEY:   "${UMLS_API_KEY:-}"
+      MEDCAT_MODEL_PACK_PATH: "${MEDCAT_MODEL_PACK_PATH:-}"
+      SNOMED_RELEASE_DIR: "/artifacts/snomed_release"
+      KG_MIN_TRAINING_COUNT: "${KG_MIN_TRAINING_COUNT:-2}"
+      KG_MAX_CONCEPTS: "${KG_MAX_CONCEPTS:-75000}"
+    depends_on:
+      neo4j:
+        condition: service_healthy
+    networks:
+      - hc-net

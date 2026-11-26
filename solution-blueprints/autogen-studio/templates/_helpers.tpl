@@ -115,7 +115,7 @@ headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
 for retry in range(120):
     if retry != 0:
         wait_time = 10
-        print(f"Couldn't retrieve model name - AIM probably not up yet. Waiting {wait_time} seconds...", file=sys.stderr)
+        print(f"Couldn't retrieve model name - Confirm whether AIM pod status is ready. Waiting {wait_time} seconds...", file=sys.stderr)
         time.sleep(wait_time)
     print(f"Trying to retrieve model name (attempt {retry+1})", file=sys.stderr)
     try:

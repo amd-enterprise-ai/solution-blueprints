@@ -1,0 +1,43 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+{{- if .Values.http_route.enabled }}
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ include "clinical-diagnostic-assistant.fullname" . }}-ui
+  labels:
+    {{- include "clinical-diagnostic-assistant.labels" . | nindent 4 }}
+spec:
+  parentRefs:
+    - name: {{ .Values.http_route.gateway.name }}
+      namespace: {{ .Values.http_route.gateway.namespace }}
+  {{- if .Values.http_route.hostname }}
+  hostnames:
+    - {{ .Values.http_route.hostname }}
+  {{- end }}
+  rules:
+    - matches:
+        {{- if .Values.http_route.hostname }}
+        - path:
+            type: PathPrefix
+            value: /
+        {{- else }}
+        - headers:
+            - name: Host
+              type: RegularExpression
+              # Matches "aimsb-cda-<release>-ui." followed by any characters, so this
+              # route only claims its own subdomain instead of every Host on the gateway.
+              value: {{ include "clinical-diagnostic-assistant.fullname" . }}-ui\..*
+          path:
+            type: PathPrefix
+            value: /
+        {{- end }}
+      backendRefs:
+        - name: {{ include "clinical-diagnostic-assistant.fullname" . }}-ui
+          port: {{ .Values.ports.ui }}
+      timeouts:
+        backendRequest: 3600s
+        request: 3605s
+{{- end }}

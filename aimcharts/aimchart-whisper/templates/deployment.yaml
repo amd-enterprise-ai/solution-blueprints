@@ -62,6 +62,10 @@ spec:
       initContainers:
         - name: "downloader"
           image: "docker.io/huggingface/downloader:0.17.3"
+          {{- with $vals.initResources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
 
           volumeMounts:
             {{- toYaml $mounts | nindent 12 }}

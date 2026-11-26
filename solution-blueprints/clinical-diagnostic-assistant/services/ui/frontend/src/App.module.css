@@ -1,0 +1,36 @@
+/*
+Copyright © Advanced Micro Devices, Inc., or its affiliates.
+
+SPDX-License-Identifier: MIT
+*/
+
+.app {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.layout {
+  /* grid-template-columns is set via inline style in App.tsx (computeGridTemplate)
+     -- it must change dynamically per collapsed-column state, which a static CSS
+     rule can't express. */
+  flex: 1;
+  display: grid;
+  gap: 12px;
+  padding: 24px;
+  background: var(--bg);
+  min-height: 0;
+}
+
+/* centered placeholder text for an empty panel */
+.placeholder {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-xs);
+  font-size: 12px;
+  padding: 24px;
+  text-align: center;
+}

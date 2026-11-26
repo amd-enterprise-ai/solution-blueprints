@@ -38,6 +38,7 @@ __all__ = [
     "discover_model",
     "target_patients_outreach",
     "find_patients",
+    "get_patients_from_criteria",
     "write_outreach_emails",
     "USER_PROXY_PROMPT",
     "EPIDEMIOLOGIST_PROMPT",
@@ -226,6 +227,42 @@ def get_patients_from_criteria(
         combined_filter = combined_filter & gender_filter
 
     return patients_df[combined_filter]
+
+
+def explain_patient_matches(patients_df: pd.DataFrame, arguments_criteria: Dict[str, Any]) -> pd.DataFrame:
+    """Annotate patients with the existing filter's match reasons.
+
+    The selection semantics intentionally mirror ``get_patients_from_criteria``:
+    age or condition qualifies a patient, and a specific gender further narrows
+    the result.
+    """
+    result = patients_df.copy()
+    min_age = int(arguments_criteria["min_age"])
+    max_age = int(arguments_criteria["max_age"])
+    gender = str(arguments_criteria.get("gender", "None"))
+    condition = str(arguments_criteria.get("criteria", "")).strip().lower()
+
+    age_match = result["age"].between(min_age, max_age, inclusive="both")
+    condition_match = result["condition"].fillna("").astype(str).str.lower().str.contains(condition, na=False)
+    if gender in {"M", "F"}:
+        gender_match = result["gender"].fillna("").astype(str).str.upper().eq(gender)
+    else:
+        gender_match = pd.Series(True, index=result.index)
+
+    eligible = (age_match | condition_match) & gender_match
+
+    def reason(row_index: Any) -> str:
+        reasons = []
+        if bool(age_match.loc[row_index]):
+            reasons.append("age is within range")
+        if bool(condition_match.loc[row_index]):
+            reasons.append(f"condition contains “{condition}”")
+        if gender in {"M", "F"}:
+            reasons.append(f"gender matches {gender}")
+        return " and ".join(reasons) if reasons else "does not match the screening criteria"
+
+    result["match_reason"] = [reason(index) for index in result.index]
+    return result.loc[eligible].copy()
 
 
 def register_function(
@@ -448,6 +485,7 @@ async def write_outreach_emails(
     name: str = "AMD Preventative Healthcare",
     log_fn=None,
     outreach_email_prompt_template=OUTREACH_EMAIL_PROMPT_TEMPLATE,
+    output_dir: str | None = None,
 ) -> None:
     """
     Asynchronously generates and writes outreach emails for patients.
@@ -471,7 +509,17 @@ async def write_outreach_emails(
     Returns:
         None
     """
-    os.makedirs("data", exist_ok=True)
+    if output_dir is None:
+        destination_dir = "data"
+    else:
+        runs_root = os.path.realpath("/tmp/preventative-healthcare-runs")
+        destination_dir = os.path.realpath(output_dir)
+        try:
+            if os.path.commonpath([runs_root, destination_dir]) != runs_root:
+                raise ValueError("output_dir must be within the runs directory")
+        except ValueError as exc:
+            raise ValueError("Invalid output_dir path") from exc
+    os.makedirs(destination_dir, exist_ok=True)
     if patient_details.empty:
         msg = "No patients found"
         print(msg)
@@ -516,7 +564,7 @@ async def write_outreach_emails(
             log_fn(msg)
         email_content = await generate_email(openai_client, patient, email_prompt, model)
 
-        file_path = f"data/{patient['First Name']}_{patient['Last Name']}_email.txt"
+        file_path = os.path.join(destination_dir, f"{patient['First Name']}_{patient['Last Name']}_email.txt")
         await write_email_to_file(file_path, patient, email_content)
         if log_fn:
             log_fn(f"Wrote email to {file_path}")

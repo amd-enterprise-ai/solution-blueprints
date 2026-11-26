@@ -22,23 +22,45 @@ spec:
       labels:
         app: {{ include "release.fullname" . }}
     spec:
+      {{- if .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- range .Values.imagePullSecrets }}
+        - name: {{ .name | quote }}
+        {{- end }}
+      {{- end }}
+      {{- $baseUrl := .Values.openaiBaseUrl }}
+      {{- if not $baseUrl }}
+        {{- if and (hasKey .Values.llm "enabled") (not .Values.llm.enabled) (not .Values.llm.existingService) }}
+        {{- fail "If llm.enabled is false, set llm.existingService or openaiBaseUrl." }}
+        {{- end }}
+        {{- $sub := dict "Values" (omit .Values.llm "enabled") "Release" .Release "Chart" (dict "Name" "llm") }}
+        {{- $baseUrl = include "aimchart-llm.url" $sub }}
+      {{- end }}
+      initContainers:
+        - name: wait-for-llm
+          image: curlimages/curl:8.18.0
+          command: ["sh", "-c"]
+          args:
+            - |
+              LLM_URL="{{ $baseUrl }}/models"
+              echo "Waiting for LLM service ($$LLM_URL)..."
+              until curl --silent --show-error --fail --max-time 5 -o /dev/null "$$LLM_URL"; do
+                sleep 5
+              done
+              echo "LLM service is ready"
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 50m
+              memory: 32Mi
       containers:
         - name: {{ .Chart.Name }}
-          command: ["bash", "-e", "-u", "-o", "pipefail", "-c"]
-          args:
-          - |
-            set -e
-            cp -r /workload/config-src/. /workload/mount/
-            mkdir -p /workload/mount/data
-            # Map chart file src/data/patients.csv (ConfigMap key data_patients.csv at /workload/config-src) → /workload/mount/data/patients.csv for app
-            cp /workload/config-src/data_patients.csv /workload/mount/data/patients.csv
-            pip install -r /workload/mount/requirements.txt
-            mkdir -p /workload/mount/.streamlit
-            printf 'OPENAI_API_KEY = "%s"\nOPENAI_BASE_URL = "%s"\n' "${OPENAI_API_KEY:-}" "${OPENAI_BASE_URL:-}" > /workload/mount/.streamlit/secrets.toml
-            cd /workload/mount && exec streamlit run preventative_app.py --server.port=8501 --server.address=0.0.0.0
+          command: ["python", "-m", "uvicorn", "api_app:app", "--host", "0.0.0.0", "--port", "8501"]
           env:
             {{- include "container.env" . | nindent 12 }}
-          image: {{ .Values.image | quote}}
+          image: "{{ .Values.image.repository }}:{{ tpl .Values.image.tag $ }}"
           imagePullPolicy: {{ default "Always" .Values.imagePullPolicy | quote }}
           {{- if .Values.livenessProbe }}
           livenessProbe:

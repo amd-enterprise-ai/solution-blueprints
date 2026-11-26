@@ -1,0 +1,15 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+components:
+  - name: Celery
+    spdx: BSD-3-Clause
+  - name: FastAPI
+    spdx: MIT
+  - name: Gradio
+    spdx: Apache-2.0
+  - name: LangChain
+    spdx: MIT
+  - name: soundfile
+    spdx: BSD-3-Clause

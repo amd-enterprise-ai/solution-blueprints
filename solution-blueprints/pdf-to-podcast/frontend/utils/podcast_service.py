@@ -7,14 +7,14 @@ import logging
 import time
 import uuid
 from datetime import datetime
+from threading import Event
 
 import requests
 
 from ..settings import (
+    CANCEL_POLL_INTERVAL,
     DEFAULT_DURATION,
     DEFAULT_PODCAST_NAME,
-    DEFAULT_SPEAKER_1_NAME,
-    DEFAULT_SPEAKER_2_NAME,
     DEFAULT_VOICE_SPEAKER_1,
     DEFAULT_VOICE_SPEAKER_2,
     MAX_RETRIES,
@@ -27,6 +27,21 @@ from .file_utils import create_empty_transcript, read_pdf_file, save_audio_file,
 from .status_monitor import StatusMonitor
 
 log = logging.getLogger(__name__)
+
+
+class GenerationCancelled(Exception):
+    """Raised when the user cancels a running generation."""
+
+
+def speaker_names(voice_1: str, voice_2: str | None) -> tuple[str, str | None]:
+    """Derive script speaker names from the selected voices so the script and audio agree."""
+    name_1 = voice_1.replace("_", " ").strip()
+    if voice_2 is None:
+        return name_1, None
+    name_2 = voice_2.replace("_", " ").strip()
+    if name_2 == name_1:
+        name_2 = f"{name_2} 2"
+    return name_1, name_2
 
 
 class PodcastService:
@@ -121,6 +136,39 @@ class PodcastService:
         # Create empty file if endpoint not available
         return create_empty_transcript(filename)
 
+    def _cancel_backend_task(self, task_id: str) -> None:
+        """Ask the backend to stop the pipeline for a task.
+
+        Raises:
+            requests.RequestException: If the cancellation request fails so that
+                callers can decide whether to surface the error or retry.
+        """
+        log.info("[%s] Cancelling task %s...", datetime.now().strftime("%H:%M:%S"), task_id)
+        response = requests.post(f"{self.base_url}/podcasts/{task_id}/cancel", timeout=10)
+        response.raise_for_status()
+
+    def _wait_for_completion(self, task_id: str, monitor: StatusMonitor, cancel_event: Event | None) -> None:
+        """Block until TTS completes, the job fails, or the user cancels."""
+        deadline = time.monotonic() + MAX_WAIT_TIMEOUT
+        while True:
+            if cancel_event is not None and cancel_event.is_set():
+                try:
+                    self._cancel_backend_task(task_id)
+                except requests.RequestException as exc:
+                    log.error(
+                        "Cancellation request for task %s failed: %s — backend job may still be running", task_id, exc
+                    )
+                    raise RuntimeError(f"Cancellation failed for task {task_id}: {exc}") from exc
+                raise GenerationCancelled(task_id)
+            if monitor.tts_completed.wait(timeout=CANCEL_POLL_INTERVAL):
+                break
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"Test timed out after {MAX_WAIT_TIMEOUT} seconds")
+        if monitor.cancelled:
+            raise GenerationCancelled(task_id)
+        if monitor.failed:
+            raise RuntimeError("Generation failed in one of the services (see logs).")
+
     def _fetch_token_count(self, task_id: str) -> int | None:
         """Fetch full podcast token count from backend API."""
         try:
@@ -140,6 +188,11 @@ class PodcastService:
         monologue: bool,
         no_tts: bool,
         full_audio: bool,
+        voice_1: str = DEFAULT_VOICE_SPEAKER_1,
+        voice_2: str = DEFAULT_VOICE_SPEAKER_2,
+        target_markdown: str | None = None,
+        context_markdown: str | None = None,
+        cancel_event: Event | None = None,
     ) -> str:
         """
         Submit a podcast generation job and wait for completion.
@@ -151,17 +204,20 @@ class PodcastService:
             monologue: Whether to generate a monologue (single speaker)
             no_tts: Skip TTS audio generation, return transcript only
             full_audio: Generate full audio, otherwise use a short preview
+            voice_1: Voice identifier for speaker 1
+            voice_2: Voice identifier for speaker 2
+            target_markdown: Raw markdown text for the target document
+            context_markdown: Raw markdown text for the context document
+            cancel_event: When set, the backend job is cancelled and GenerationCancelled is raised
 
         Returns:
             Task ID of the submitted job
 
         """
-        voice_mapping = {
-            "speaker-1": DEFAULT_VOICE_SPEAKER_1,
-        }
-
+        voice_mapping = {"speaker-1": voice_1}
         if not monologue:
-            voice_mapping["speaker-2"] = DEFAULT_VOICE_SPEAKER_2
+            voice_mapping["speaker-2"] = voice_2
+        speaker_1_name, speaker_2_name = speaker_names(voice_1, None if monologue else voice_2)
 
         process_url = f"{self.base_url}/podcasts/generate"
 
@@ -170,7 +226,7 @@ class PodcastService:
             "user_id": self.user_id,
             "name": DEFAULT_PODCAST_NAME,
             "duration": DEFAULT_DURATION,
-            "speaker_1_name": DEFAULT_SPEAKER_1_NAME,
+            "speaker_1_name": speaker_1_name,
             "monologue": monologue,
             "voice_mapping": json.dumps(voice_mapping),
             "guide": None,
@@ -178,22 +234,27 @@ class PodcastService:
             "full_audio": full_audio,
         }
 
-        if not monologue:
-            form_data["speaker_2_name"] = DEFAULT_SPEAKER_2_NAME
+        if speaker_2_name:
+            form_data["speaker_2_name"] = speaker_2_name
 
-        log.info("[%s] Submitting PDFs for processing...", datetime.now().strftime("%H:%M:%S"))
+        if target_markdown:
+            form_data["target_markdown"] = target_markdown
+        if context_markdown:
+            form_data["context_markdown"] = context_markdown
+
+        log.info("[%s] Submitting job for processing...", datetime.now().strftime("%H:%M:%S"))
         log.info("Using voices: %s", voice_mapping)
+        if target_markdown:
+            log.info("Using inline target markdown (%d chars)", len(target_markdown))
 
-        # Prepare multipart form data with files
-        files_data = []
+        files_data: list[tuple] = []
 
-        # Process target file (only first one is used as target)
-        target_file = target_files[0]
-        basename, content = read_pdf_file(target_file)
-        files_data.append(("target_file", (basename, content, "application/pdf")))
+        if not target_markdown and target_files:
+            target_file = target_files[0]
+            basename, content = read_pdf_file(target_file)
+            files_data.append(("target_file", (basename, content, "application/pdf")))
 
-        # Process context files
-        if context_files:
+        if not context_markdown and context_files:
             for pdf_file in context_files:
                 basename, content = read_pdf_file(pdf_file)
                 files_data.append(("context_files", (basename, content, "application/pdf")))
@@ -212,11 +273,7 @@ class PodcastService:
 
             # Step 2: Start monitoring status via WebSocket
             with StatusMonitor(self.base_url, task_id) as monitor:
-                # Wait for TTS completion or timeout
-                if not monitor.tts_completed.wait(timeout=MAX_WAIT_TIMEOUT):
-                    raise TimeoutError(f"Test timed out after {MAX_WAIT_TIMEOUT} seconds")
-                if monitor.failed:
-                    raise RuntimeError("Generation failed in one of the services (see logs).")
+                self._wait_for_completion(task_id, monitor, cancel_event)
 
                 # If we get here, TTS completed successfully (or was skipped)
                 if no_tts:
@@ -242,6 +299,8 @@ class PodcastService:
 
             return task_id
 
+        except GenerationCancelled:
+            raise
         except Exception as e:
             log.error("Error during PDF submission: %s", e)
             raise e
@@ -251,6 +310,11 @@ class PodcastService:
         target_files: list[str],
         context_files: list[str],
         settings: list[str],
+        voice_1: str = DEFAULT_VOICE_SPEAKER_1,
+        voice_2: str = DEFAULT_VOICE_SPEAKER_2,
+        target_markdown: str | None = None,
+        context_markdown: str | None = None,
+        cancel_event: Event | None = None,
     ) -> tuple[str | None, str, int | None]:
         """
         Generate podcast and return paths to audio and transcript.
@@ -259,6 +323,11 @@ class PodcastService:
             target_files: List of target PDF file paths
             context_files: List of context PDF file paths
             settings: List of settings (e.g., ["Monologue Only", "No TTS"])
+            voice_1: Voice identifier for speaker 1
+            voice_2: Voice identifier for speaker 2
+            target_markdown: Raw markdown text for the target document
+            context_markdown: Raw markdown text for the context document
+            cancel_event: When set, the backend job is cancelled and GenerationCancelled is raised
 
         Returns:
             Tuple of (audio_file_path or None, transcript_path, token_count)
@@ -276,6 +345,11 @@ class PodcastService:
             monologue=monologue,
             no_tts=no_tts,
             full_audio=full_audio,
+            voice_1=voice_1,
+            voice_2=voice_2,
+            target_markdown=target_markdown,
+            context_markdown=context_markdown,
+            cancel_event=cancel_event,
         )
 
         # Only try to get audio file if no_tts is False

@@ -1,0 +1,106 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Clinical DDx eval case",
+  "type": "object",
+  "required": ["id", "input", "sufficiency", "ddx", "review", "eval_targets", "provenance"],
+  "additionalProperties": false,
+  "properties": {
+    "id": {"type": "string", "pattern": "^[0-9]{4}$"},
+    "input": {
+      "type": "object",
+      "required": ["text", "specialty", "case_tag"],
+      "additionalProperties": false,
+      "properties": {
+        "text": {"type": ["string", "null"]},
+        "specialty": {"type": ["string", "null"]},
+        "case_tag": {"type": ["string", "null"]}
+      }
+    },
+    "sufficiency": {
+      "type": "object",
+      "required": ["sufficient", "soap_quality", "rationale"],
+      "additionalProperties": false,
+      "properties": {
+        "sufficient": {"type": "boolean"},
+        "soap_quality": {"type": ["integer", "null"], "minimum": 1, "maximum": 5},
+        "rationale": {"type": ["string", "null"]}
+      }
+    },
+    "ddx": {
+      "oneOf": [
+        {"type": "null"},
+        {
+          "type": "object",
+          "required": ["golden_ddx", "golden_ddx_raw", "rubric"],
+          "additionalProperties": false,
+          "properties": {
+            "golden_ddx": {
+              "type": ["array", "null"],
+              "items": {
+                "type": "object",
+                "required": ["rank", "icd10", "label", "snomed"],
+                "additionalProperties": false,
+                "properties": {
+                  "rank": {"type": "integer", "minimum": 1},
+                  "icd10": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+                  "label": {"type": "string"},
+                  "snomed": {"type": "array", "items": {"type": "string"}}
+                }
+              }
+            },
+            "golden_ddx_raw": {"type": ["string", "null"]},
+            "rubric": {
+              "oneOf": [
+                {"type": "null"},
+                {
+                  "type": "object",
+                  "required": ["completeness", "cleanliness", "prioritization"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "completeness": {"type": "integer", "minimum": 1, "maximum": 5},
+                    "cleanliness": {"type": "integer", "minimum": 1, "maximum": 5},
+                    "prioritization": {"type": "integer", "minimum": 1, "maximum": 5}
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "review": {
+      "oneOf": [
+        {"type": "null"},
+        {
+          "type": "object",
+          "required": ["test_result", "comment", "reference_answer"],
+          "additionalProperties": false,
+          "properties": {
+            "test_result": {"type": ["string", "null"]},
+            "comment": {"type": ["string", "null"]},
+            "reference_answer": {"type": ["string", "null"]}
+          }
+        }
+      ]
+    },
+    "eval_targets": {
+      "type": "object",
+      "required": ["sufficiency_classification", "ddx_precision", "insufficient_degradation"],
+      "additionalProperties": false,
+      "properties": {
+        "sufficiency_classification": {"type": "boolean"},
+        "ddx_precision": {"type": "boolean"},
+        "insufficient_degradation": {"type": "boolean"}
+      }
+    },
+    "provenance": {
+      "type": "object",
+      "required": ["source_sheet", "source_row"],
+      "additionalProperties": false,
+      "properties": {
+        "source_sheet": {"type": "string"},
+        "source_row": {"type": "integer"}
+      }
+    }
+  }
+}

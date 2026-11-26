@@ -1,0 +1,33 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+components:
+  - name: OpenFold3
+    spdx: Apache-2.0
+  - name: OpenFold3 AIM image
+    spdx: Apache-2.0
+  - name: ColabFold
+    spdx: MIT
+  - name: BentoML
+    spdx: Apache-2.0
+  - name: FastAPI
+    spdx: MIT
+  - name: httpx
+    spdx: BSD-3-Clause
+  - name: python-multipart
+    spdx: Apache-2.0
+  - name: uvicorn
+    spdx: BSD-3-Clause
+  - name: Mol*
+    spdx: MIT
+  - name: React
+    spdx: MIT
+  - name: ReactDOM
+    spdx: MIT
+  - name: TypeScript
+    spdx: Apache-2.0
+  - name: Vite
+    spdx: MIT
+  - name: Sass
+    spdx: MIT

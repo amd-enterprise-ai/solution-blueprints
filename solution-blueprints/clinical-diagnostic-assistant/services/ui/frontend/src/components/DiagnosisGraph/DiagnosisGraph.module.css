@@ -1,0 +1,30 @@
+/*
+Copyright © Advanced Micro Devices, Inc., or its affiliates.
+
+SPDX-License-Identifier: MIT
+*/
+
+.container {
+  /* Fills .body directly via its positioning context (GraphPanelContent.module.css's
+     .body is `position: relative`) instead of relying on flex-grow math. Flex-based
+     sizing here (flex:1; width:100%) resolves to 0x0, because .body has a sibling
+     flex child in .window (.toolbar) plus its own second potential child (the
+     conditional metadata popup) -- absolute positioning ties this element's size
+     directly to its parent's box regardless of siblings or their layout. */
+  position: absolute;
+  inset: 0;
+}
+
+.selectionOverlay {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+}
+
+.selectionRect {
+  position: absolute;
+  border: 1px dashed var(--blue-action);
+  background: var(--blue-action);
+  opacity: 0.15;
+  pointer-events: none;
+}

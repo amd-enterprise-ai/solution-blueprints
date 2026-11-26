@@ -1,0 +1,202 @@
+/*
+Copyright © Advanced Micro Devices, Inc., or its affiliates.
+
+SPDX-License-Identifier: MIT
+*/
+
+.shop {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-shop);
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.header {
+  height: 88px;
+  display: flex;
+  align-items: center;
+  gap: 56px;
+  padding: 0 72px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.logo {
+  font-family: var(--tight);
+  font-size: 25px;
+  font-weight: 400;
+  letter-spacing: -0.015em;
+  color: var(--ink);
+}
+
+.logo b {
+  font-weight: 600;
+}
+
+.nav {
+  display: flex;
+  gap: 34px;
+}
+
+.nav a {
+  font-size: 12px;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+  text-decoration: none;
+  font-weight: 500;
+}
+
+.nav a:hover {
+  color: var(--ink);
+}
+
+.cartButton {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+
+.cartButton:hover {
+  color: var(--accent-deep);
+}
+
+.count {
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 10px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 500;
+  display: grid;
+  place-items: center;
+  line-height: 1;
+  opacity: 0;
+  transform: scale(0.5);
+  transition: all 0.3s var(--ease);
+}
+
+.countOn {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.hero {
+  padding: 60px 72px 40px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 40px;
+}
+
+.hero h1 {
+  font-family: var(--tight);
+  font-weight: 200;
+  font-size: clamp(40px, 4.4vw, 76px);
+  line-height: 0.98;
+  letter-spacing: -0.03em;
+}
+
+.hero h1 em {
+  font-style: normal;
+  color: var(--ink-3);
+}
+
+.eyebrow {
+  font-size: 11px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+  margin-bottom: 18px;
+}
+
+.heroNote {
+  font-size: 13px;
+  color: var(--ink-2);
+  max-width: 250px;
+  line-height: 1.6;
+  padding-top: 16px;
+  border-top: 1px solid var(--rule);
+  flex: none;
+}
+
+.grid {
+  padding: 0 72px 120px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 22px;
+}
+
+.tile {
+  display: block;
+  padding: 0;
+  text-align: left;
+  background: var(--bg-card);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.photo {
+  display: block;
+  aspect-ratio: 1;
+  background: var(--bg-card);
+  overflow: hidden;
+}
+
+.photo img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition:
+    transform 0.6s var(--ease),
+    opacity 0.45s var(--ease);
+}
+
+.tile:hover img {
+  transform: scale(1.04);
+}
+
+.meta {
+  display: block;
+  padding: 12px 12px 16px;
+  background: var(--bg-page);
+}
+
+.brand {
+  display: block;
+  font-size: 9px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+
+.title {
+  display: -webkit-box;
+  line-clamp: 1;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 12.5px;
+  margin: 4px 0 5px;
+  line-height: 1.3;
+}
+
+.price {
+  display: block;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.empty {
+  grid-column: 1 / -1;
+  color: var(--ink-3);
+  font-size: 12.5px;
+  padding: 24px 0;
+}

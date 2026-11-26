@@ -1,0 +1,72 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+{{- if not .Values.inference.existingService }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "release.fullname" . }}-inference
+  labels:
+    app: {{ include "release.fullname" . }}-inference
+    app.kubernetes.io/component: inference
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: {{ include "release.fullname" . }}-inference
+  template:
+    metadata:
+      labels:
+        app: {{ include "release.fullname" . }}-inference
+        app.kubernetes.io/component: inference
+    spec:
+      securityContext:
+        fsGroup: 1000
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: inference
+          image: {{ .Values.inference.image | quote }}
+          imagePullPolicy: {{ .Values.imagePullPolicy | quote }}
+          env:
+            - name: AIM_PROFILE_ID
+              value: {{ .Values.inference.profileId | quote }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.inference.port }}
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /livez
+              port: http
+            periodSeconds: 20
+          startupProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 10
+            failureThreshold: 180
+          resources:
+            requests:
+              cpu: {{ .Values.inference.cpu | quote }}
+              memory: {{ .Values.inference.memory | quote }}
+              amd.com/gpu: {{ .Values.inference.gpus | quote }}
+            limits:
+              cpu: {{ .Values.inference.cpu | quote }}
+              memory: {{ .Values.inference.memory | quote }}
+              amd.com/gpu: {{ .Values.inference.gpus | quote }}
+          volumeMounts:
+            - name: msa
+              mountPath: {{ .Values.msa.mountPath }}
+      volumes:
+        - name: msa
+          persistentVolumeClaim:
+            claimName: {{ include "release.fullname" . }}-msa
+{{- end }}

@@ -1,0 +1,23 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# Build configuration consumed by the CI image pipeline
+# (utils/build-and-push-chart-custom-images.sh). REGISTRY, ORG, and TAG are injected by CI;
+# TAG is the chart version, matching the {{ .Chart.Version }} tag referenced in values.yaml.
+# The embedding, VLM, and LLM services run stock upstream images; the app (backend + React UI),
+# the tracker, and the sample clips preloaded at startup need custom images.
+services:
+  app:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: "${REGISTRY:?Must set REGISTRY}/${ORG:?Must set ORG}/image-aimsb-video-intelligence-app:${TAG:?Must set TAG}"
+  track:
+    build:
+      context: ../components/track
+    image: "${REGISTRY:?Must set REGISTRY}/${ORG:?Must set ORG}/image-aimsb-video-intelligence-track:${TAG:?Must set TAG}"
+  samples:
+    build:
+      context: ../samples
+    image: "${REGISTRY:?Must set REGISTRY}/${ORG:?Must set ORG}/image-aimsb-video-intelligence-samples:${TAG:?Must set TAG}"

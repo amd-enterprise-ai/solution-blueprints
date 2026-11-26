@@ -1,0 +1,20 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+apiVersion: v2
+name: aimsb-protein-prediction
+description: Web UI for protein, nucleic-acid, and ligand structure prediction on AMD GPUs.
+type: application
+maintainers:
+- name: AMD
+  url: https://www.amd.com/
+version: 0.1.1
+annotations:
+  org.opencontainers.image.vendor: AMD
+  com.amd.aim.description.full: "A self-hosted web interface for OpenFold3 biomolecular structure prediction. Users submit protein, RNA, DNA, and ligand chains, choose an MSA option, and view the predicted structure in a 3D viewer. Inference runs on the OpenFold3 AIM image. OpenFold3-preview is developed by the AlQuraishi Lab at Columbia University and the OpenFold consortium. For research and educational use only; not intended for clinical diagnosis or treatment."
+  com.amd.aim.description.short: "Web UI for protein, nucleic-acid, and ligand structure prediction on AMD GPUs."
+  com.amd.aim.hfToken.required: "not-applicable"
+  com.amd.aim.title: "Protein Structure Prediction"
+  com.amd.aim.tags: "protein-folding, visualization"
+  com.amd.aim.verticals: "healthcare-and-life-sciences"

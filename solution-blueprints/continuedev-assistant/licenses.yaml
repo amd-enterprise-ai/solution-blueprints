@@ -1,0 +1,9 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+components:
+  - name: code-server
+    spdx: MIT
+  - name: Continue.dev
+    spdx: Apache-2.0

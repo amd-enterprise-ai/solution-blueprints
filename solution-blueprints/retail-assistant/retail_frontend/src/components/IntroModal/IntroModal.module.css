@@ -1,0 +1,191 @@
+/*
+Copyright © Advanced Micro Devices, Inc., or its affiliates.
+
+SPDX-License-Identifier: MIT
+*/
+
+.overlay {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-intro);
+  background: rgba(26, 26, 26, 0.58);
+  display: grid;
+  place-items: center;
+  animation: fade 0.32s var(--ease);
+}
+
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.box {
+  width: 640px;
+  max-width: calc(100vw - 40px);
+  max-height: min(800px, calc(100vh - 40px));
+  background: var(--bg-page);
+  border-radius: 10px;
+  box-shadow: 0 40px 100px -20px rgba(26, 26, 26, 0.45);
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  overflow: hidden;
+  animation: lift 0.32s var(--ease);
+}
+
+@keyframes lift {
+  from {
+    transform: translateY(12px);
+  }
+  to {
+    transform: none;
+  }
+}
+
+.head {
+  padding: 46px 56px 0;
+  flex: none;
+}
+
+.eyebrow {
+  font-size: 10.5px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+  margin-bottom: 16px;
+}
+
+.head h2 {
+  font-weight: 200;
+  font-size: 40px;
+  letter-spacing: -0.03em;
+  line-height: 1.08;
+}
+
+.head h2 b {
+  font-weight: 500;
+  color: var(--accent-deep);
+}
+
+.lede {
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--ink-2);
+  margin-top: 15px;
+}
+
+.body {
+  padding: 30px 56px 10px;
+  overflow-y: auto;
+  flex: 1;
+  min-height: 0;
+}
+
+.body h4 {
+  font-size: 10.5px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+  margin-bottom: 16px;
+}
+
+.list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.list li {
+  display: flex;
+  gap: 13px;
+  font-size: 13.5px;
+  line-height: 1.55;
+}
+
+.list li::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex: none;
+  margin-top: 7px;
+}
+
+.list b {
+  font-weight: 600;
+}
+
+.list span {
+  color: var(--ink-2);
+}
+
+.foot {
+  flex: none;
+  padding: 22px 56px 28px;
+  border-top: 1px solid var(--rule);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  background: var(--bg-page);
+}
+
+.note {
+  margin-right: auto;
+  font-size: 11.5px;
+  color: var(--ink-3);
+  max-width: 210px;
+  line-height: 1.45;
+}
+
+.primary {
+  height: 44px;
+  padding: 0 30px;
+  border-radius: 6px;
+  background: var(--accent-deep);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+
+.primary:hover {
+  background: var(--accent);
+}
+
+.secondary {
+  height: 44px;
+  padding: 0 24px;
+  border-radius: 6px;
+  border: 1px solid var(--rule);
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+.secondary:hover {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+.close {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border-radius: 4px;
+  color: var(--ink-3);
+  font-size: 14px;
+}
+
+.close:hover {
+  background: var(--bg-card);
+  color: var(--ink);
+}

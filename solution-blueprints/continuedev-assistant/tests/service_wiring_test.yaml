@@ -1,0 +1,97 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# The literal "http" is load-bearing in three independent places: it is the
+# key in deployment.ports, it is what service.yaml special-cases to publish
+# on port 80 instead of the container port, and it is what all three probes
+# dial by name. Rename the key and the Service silently starts publishing on
+# 8080 while every probe points at a port that no longer exists -- all of it
+# valid YAML that applies cleanly.
+#
+# toggles_test.yaml pins the HTTPRoute's backendRefs port on the route side
+# only. These render the Service itself so both ends of that contract are
+# nailed down; pinning one side alone would stay green if the Service were
+# renamed or moved off port 80, because the route would go on naming the
+# same stale target.
+suite: service and route wiring
+release:
+  name: cda
+tests:
+  - it: should publish the app on port 80 and target the container port
+    templates:
+      - service.yaml
+      - deployment.yaml
+    asserts:
+      - equal:
+          path: metadata.name
+          value: aimsb-continuedev-assistant-cda
+        template: service.yaml
+      - contains:
+          path: spec.ports
+          content:
+            name: http
+            port: 80
+            targetPort: 8080
+        template: service.yaml
+      - contains:
+          path: spec.template.spec.containers[0].ports
+          content:
+            name: http
+            containerPort: 8080
+        template: deployment.yaml
+
+  - it: should select the pods the deployment creates
+    templates:
+      - service.yaml
+      - deployment.yaml
+    asserts:
+      - equal:
+          path: spec.selector.app
+          value: aimsb-continuedev-assistant-cda
+        template: service.yaml
+      - equal:
+          path: spec.template.metadata.labels.app
+          value: aimsb-continuedev-assistant-cda
+        template: deployment.yaml
+
+  - it: should dial the api port by the name the container publishes it under
+    templates:
+      - deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.httpGet.port
+          value: http
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.httpGet.port
+          value: http
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.httpGet.port
+          value: http
+
+  - it: should back the http route with the app's own service
+    templates:
+      - httproute.yaml
+      - service.yaml
+    set:
+      http_route.enabled: true
+    asserts:
+      - equal:
+          path: spec.rules[0].backendRefs[0].name
+          value: aimsb-continuedev-assistant-cda
+        template: httproute.yaml
+      - equal:
+          path: spec.rules[0].backendRefs[0].port
+          value: 80
+        template: httproute.yaml
+      - equal:
+          path: metadata.name
+          value: aimsb-continuedev-assistant-cda
+        template: service.yaml
+      - contains:
+          path: spec.ports
+          content:
+            name: http
+            port: 80
+            targetPort: 8080
+        template: service.yaml

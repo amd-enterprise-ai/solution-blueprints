@@ -29,7 +29,7 @@ AMD Solution Blueprints are packaged as [helm charts](https://helm.sh/) for depl
   <img alt="The continue.dev coding assistant is comprised of three components: the code-server IDE, its extension continue.dev and AIM LLMs." src="architecture-diagram-light-scheme.png">
 </picture>
 
-The blueprint integrates three components: a **code-server** browser IDE, the **Continue.dev** extension inside it, and **AIM** LLM services. By default, one AIM serves the main assistant (Qwen3-32B), while a second AIM handles autocompletion (Qwen2.5-Coder-7B). The IDE runs in a ROCm/PyTorch container with a dedicated GPU, so you can develop GPU-accelerated workloads in the same environment.
+The blueprint integrates three components: a **code-server** browser IDE, the **Continue.dev** extension inside it, and an **AMD Inference Microservice (AIM)** LLM services. By default, one AIM serves the main assistant (Qwen3-32B), while a second AIM handles autocompletion (Qwen2.5-Coder-7B). The IDE runs in a ROCm/PyTorch container with a dedicated GPU, so you can develop GPU-accelerated workloads in the same environment.
 
 | Component | Role |
 |-----------|------|
@@ -70,7 +70,7 @@ To deploy to the Kubernetes cluster, ensure the following prerequisites are met:
 
 ### Deployment
 
-For advanced deployment options, explore the [advanced deployment guide](./DEPLOYMENT.md). Solution Blueprints are packaged as OCI-compliant Helm charts in the Docker Hub registry and can be deployed to a Kubernetes cluster with a single command. Define the `name` (deployment name) and the `namespace` (Kubernetes namespace), then pipe the output of `helm template` to `kubectl apply -f -`:
+Solution Blueprints are packaged as OCI-compliant Helm charts in the Docker Hub registry and can be deployed to a Kubernetes cluster with a single command. Define the `name` (deployment name) and the `namespace` (Kubernetes namespace), then pipe the output of `helm template` to `kubectl apply -f -`:
 
 ```bash
 name="my-deployment"
@@ -116,6 +116,37 @@ This Solution Blueprint utilizes multiple components. For third-party license in
 |---------|---------|
 | code-server | MIT |
 | Continue.dev  | Apache 2.0 |
+
+## Unit tests
+
+The suites in `tests/` render this chart's templates and assert on the resulting manifests.
+Nothing is deployed and no cluster is needed. They run with the
+[helm-unittest](https://github.com/helm-unittest/helm-unittest) plugin:
+
+```bash
+helm plugin install https://github.com/helm-unittest/helm-unittest   # once
+```
+
+Running the suites against the blueprint source requires vendoring the subcharts first,
+since the suites assert on subchart templates:
+
+```bash
+helm dependency build
+helm unittest .
+```
+
+The suites also ship inside the published chart, so you can run them against a release you
+have pulled. The subcharts are already vendored in the package, so there is no dependency
+build step here:
+
+```bash
+helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-continuedev-assistant --untar
+helm unittest ./aimsb-continuedev-assistant
+```
+
+That is worth doing if you change `values.yaml` or a template for your own deployment: the
+suites pin the service names and derived URLs the components use to reach each other, so
+they will tell you if an override has broken one of those contracts.
 
 ## Terms of Use
 

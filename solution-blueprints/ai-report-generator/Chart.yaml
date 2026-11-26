@@ -1,0 +1,25 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+apiVersion: v2
+name: aimsb-ai-report-generator
+description: AI-powered report generator blueprint
+type: application
+version: 0.3.0
+maintainers:
+- name: AMD
+  url: https://www.amd.com/
+dependencies:
+- name: aimchart-llm
+  version: 0.3.0
+  repository: oci://registry-1.docker.io/amdenterpriseai
+  alias: llm
+annotations:
+  org.opencontainers.image.vendor: AMD
+  com.amd.aim.description.full: "Automated technical report generation using a multi-stage LLM workflow with integrated research. Produces comprehensive, evidence-based documents on any topic with structured outlines, citations, and professional formatting. Ships with a bundled sample corpus so it can be demoed with no third-party account, and supports live web search via Tavily."
+  com.amd.aim.description.short: "Multi-stage LLM engine that researches a topic and produces structured, citation-backed technical reports."
+  com.amd.aim.hfToken.required: "not-applicable"
+  com.amd.aim.title: "AI Report Generator"
+  com.amd.aim.tags: "report-generation, research, web-search"
+  com.amd.aim.verticals: "knowledge-work"

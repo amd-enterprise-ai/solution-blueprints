@@ -12,7 +12,7 @@ metadata:
     app: {{ include "release.fullname" . }}
 spec:
   accessModes:
-    - {{ .Values.storage.appStorage.accessModes | first }}
+    {{- toYaml .Values.storage.appStorage.accessModes | nindent 4 }}
   resources:
     requests:
       storage: {{ .Values.storage.appStorage.quantity }}

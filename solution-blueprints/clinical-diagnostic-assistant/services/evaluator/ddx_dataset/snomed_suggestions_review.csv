@@ -1,0 +1,212 @@
+case_id,rank,icd10,label,suggested_snomed_cui,suggested_concept_name,approved_snomed_cui
+0001,1,D63.1,Anemia in chronic kidney disease,707323002,Anemia co-occurrent and due to chronic kidney disease,707323002
+0001,2,B20|Z21,HIV infection,86406008,Human immunodeficiency virus infection,86406008
+0001,3,D63.8,Anemia in other chronic diseases classified elsewhere,271737000,Anemia,
+0001,4,E46,Protein-calorie malnutrition,238107002,Deficiency of macronutrients,238107002
+0001,5,D50.8|D50.9,Functional iron deficiency,35240004,Iron deficiency,
+0001,6,C85.9,"Non-Hodgkin lymphoma, unspecified",70600005,"Hodgkin lymphoma, nodular lymphocyte predominance",
+0001,7,C95.9,"Leukemia, unspecified",93143009,"Leukemia, disease",93143009
+0002,1,I50.23,Acute on chronic systolic heart failure (acute decompensated HFrEF),443253003,Acute on chronic systolic heart failure,443253003
+0002,2,R57.0,Cardiogenic shock,89138009,Cardiogenic shock,89138009
+0002,3,J81.0,Acute pulmonary edema,40541001,Acute pulmonary edema,40541001
+0002,4,J96.01,Acute hypoxemic respiratory failure,709111008,Acute hypoxemic respiratory failure,709111008
+0002,5,I48.20,Chronic atrial fibrillation,426749004,Chronic atrial fibrillation,426749004
+0002,6,N17.9,Acute kidney injury,14669001,Acute kidney injury,14669001
+0002,7,E11.65,Type 2 diabetes mellitus with hyperglycemia,44054006,Diabetes mellitus type 2,44054006
+0002,8,I34.0,Nonrheumatic mitral valve regurgitation,48724000,Mitral valve regurgitation,48724000
+0002,9,I27.22,Pulmonary hypertension due to left heart disease,472790001,Pulmonary venous hypertension due to disorder of left heart,472790001
+0002,10,E87.1,Hyponatremia,89627008,Hyponatremia,89627008
+0002,11,E87.5,Hyperkalemia,14140009,Hyperkalemia,14140009
+0003,1,T54.2X1A,"Toxic effect of corrosive acid (acetic acid poisoning), accidental exposure",75478009,Poisoning,
+0003,2,T28.6XXA,Corrosion (caustic burn) of esophagus with severe caustic esophagitis,45982008,Burn of esophagus,45982008
+0003,3,K92.0,Hematemesis (upper gastrointestinal bleeding secondary to corrosive injury),8765009,Hematemesis,8765009
+0003,4,N17.9,Acute kidney injury,14669001,Acute kidney injury,14669001
+0003,5,J69.0,Aspiration pneumonitis (aspiration-related lung injury),155597006,Aspiration pneumonitis,
+0005,1,B20,HIV-1 Infection,40780007,Human immunodeficiency virus I infection,40780007
+0005,2,N18.6,End-Stage Renal Disease (ESRD),46177005,End-stage renal disease,46177005
+0005,3,I12.0,Hypertensive Chronic Kidney Disease with Stage 5 CKD or ESRD,104931000119100,Chronic kidney disease due to hypertension,
+0005,4,D63.1,Anemia in Chronic Kidney Disease,707323002,Anemia co-occurrent and due to chronic kidney disease,707323002
+0005,5,E46,Protein-Energy Malnutrition / Undernutrition,238107002,Deficiency of macronutrients,238107002
+0005,6,Z99.2,Dependence on Renal Dialysis,105502003,Dependence on renal dialysis,105502003
+0006,1,B20|Z21,HIV infection,86406008,Human immunodeficiency virus infection,86406008
+0006,2,N18.6,ESRD on maintenance hemodialysis,708931003,Maintenance hemodialysis,46177005|708931003
+0006,3,D63.1,Anemia in chronic kidney disease,707323002,Anemia co-occurrent and due to chronic kidney disease,707323002
+0006,4,D63.8,Anemia of chronic disease/inflammation,234347009,Anemia of chronic disorder,234347009
+0006,5,E46,Protein-energy wasting / malnutrition associated with ESRD,238108007,Cachexia,
+0033,1,N17.9,Acute kidney failure,14669001,Acute kidney injury,14669001
+0033,2,N18.9,Chronic kidney disease,709044004,Chronic kidney disease,709044004
+0033,3,G93.41,Uremic/metabolic encephalopathy,50122000,Metabolic encephalopathy,50122000
+0033,4,E87.5,Hyperkalemia,14140009,Hyperkalemia,14140009
+0033,5,I16.1,Hypertensive emergency,132721000119104,Hypertensive emergency,132721000119104
+0033,6,N11.9,Chronic pyelonephritis,63302006,Chronic pyelonephritis,63302006
+0034,1,J86.9,"Pyothorax / pleural empyema, unspecified",405951008,Abscess of pleural cavity,
+0034,2,J18.9,"Pneumonia, unspecified organism",233604007,Pneumonia,233604007
+0034,3,J96.01,Acute hypoxemic respiratory failure,709111008,Acute hypoxemic respiratory failure,709111008
+0034,4,A41.9,"Sepsis, unspecified organism",91302008,Sepsis,91302008
+0034,5,R65.21,Severe sepsis with septic shock,1036671000000106,Severe sepsis,
+0034,6,J98.11,Atelectasis / right lung compression atelectasis,46621007,Atelectasis,46621007
+0035,1,K80.20,"Calculus of gallbladder without cholecystitis, uncomplicated",76581006,Cholecystitis,
+0035,2,K80.10,"Calculus of gallbladder with chronic cholecystitis, without obstruction",20824003,Chronic cholecystitis,
+0035,3,K81.1,Chronic cholecystitis,20824003,Chronic cholecystitis,20824003
+0035,4,K82.8,Functional gallbladder disorder / biliary dyskinesia,39621005,Disorder of gallbladder,
+0035,5,K27.9,"Peptic ulcer disease, unspecified",13200003,Peptic ulcer,13200003
+0035,6,K86.1,Chronic pancreatitis,235494005,Chronic pancreatitis,235494005
+0036,1,K85.9,Acute pancreatitis,197456007,Acute pancreatitis,197456007
+0036,2,K85.8,Other acute pancreatitis / severe hemorrhagic pancreatitis,197456007,Acute pancreatitis,
+0036,3,K25.5,Perforated gastric ulcer,9829001,Gastric ulcer with perforation,9829001
+0036,4,K55.9,Mesenteric ischemia / vascular disorder of intestine,89679009,Structure of mesentery of peritoneum,
+0036,5,K80.20,Gallstone disease / cholelithiasis without cholecystitis,266474003,Calculus in biliary tract,
+0036,6,K56.6,Small bowel obstruction,281255004,Small bowel obstruction,281255004
+0036,7,I21.9,"Acute myocardial infarction, unspecified / ACS cannot miss",57054005,Acute myocardial infarction,57054005
+0037,1,K35.890,Complicated acute appendicitis with appendiceal phlegmon,255302009,Complicated,
+0037,2,K35.33,"Acute appendicitis with perforation and localized peritonitis, with abscess / periappendiceal abscess",272118002,Acuteness,
+0037,3,K35.30,"Acute appendicitis with localized peritonitis, without perforation or abscess",698294004,Acute appendicitis with localized peritonitis,698294004
+0037,4,K56.7,"Ileus, unspecified / paralytic ileus secondary to inflammation",10003008,Non-specific,
+0037,5,K57.32,Diverticulitis of large intestine without perforation or abscess,4494009,Diverticulitis of large intestine,4494009
+0037,6,K50.014,Crohn’s disease of small intestine with abscess,56689002,Crohn's disease of small intestine,
+0037,7,K35.32,"Acute appendicitis with perforation and localized peritonitis, without abscess",272118002,Acuteness,
+0038,1,E05.00,Graves disease / diffuse toxic goiter without thyroid storm,64572001,Disease,
+0038,2,E05.90,"Thyrotoxicosis, unspecified, without thyroid storm",29028009,Thyrotoxic crisis,
+0038,3,R00.0,Sinus tachycardia,11092001,Sinus tachycardia,11092001
+0038,4,R25.1,Tremor,26079004,Tremor,26079004
+0038,5,R63.4,Unintentional weight loss,448765001,Unintentional weight loss,448765001
+0038,6,E04.9,"Goiter, unspecified / thyroid enlargement",3716002,Goiter,3716002
+0039,1,K50.911,Crohn’s disease with rectal bleeding,34000006,Crohn's disease,34000006
+0039,2,K51.911,Ulcerative colitis with rectal bleeding,64766004,Ulcerative colitis,64766004
+0039,3,D50.0,Iron deficiency anemia due to chronic blood loss,413533008,Anemia due to chronic blood loss,413533008
+0039,4,L52,Erythema nodosum,32861005,Erythema nodosum,32861005
+0039,5,H20.9,"Uveitis, unspecified",128473001,Uveitis,128473001
+0040,1,D61.02,Shwachman-Diamond syndrome,89454001,Shwachman syndrome,89454001
+0040,2,K86.81,Exocrine pancreatic insufficiency,47367009,Exocrine pancreatic insufficiency,47367009
+0040,3,D70.9,"Neutropenia, unspecified",303011007,Neutropenic disorder,303011007
+0040,4,D64.9,"Normochromic anemia / anemia, unspecified",271737000,Anemia,271737000
+0040,5,R62.51,Failure to thrive / poor weight gain in child,36440009,Failure to gain weight,36440009
+0040,6,R74.01,Elevated liver transaminase levels,75540009,High,
+0041,1,I42.0,Dilated cardiomyopathy / nonischemic cardiomyopathy,85898001,Cardiomyopathy,
+0041,2,I50.22,Chronic systolic heart failure / HF with mildly reduced EF,441481004,Chronic systolic heart failure,441481004
+0041,3,I49.3,Premature ventricular contractions,251175005,Ventricular premature complex,251175005
+0041,4,I47.10|I47.19,Supraventricular tachycardia,6456007,Supraventricular tachycardia,6456007
+0041,5,R55,Exertional syncope,31457007,Effort syncope,31457007
+0041,6,E71.30|E71.31,Suspected fatty acid oxidation disorder,415684004,Suspected,
+0042,1,E78.6,Abetalipoproteinemia / Bassen-Kornzweig syndrome,190787008,Abetalipoproteinemia,190787008
+0042,2,E56.0,Vitamin E deficiency secondary to fat malabsorption,54137008,Vitamin E deficiency,54137008
+0042,3,K90.49,Fat malabsorption / steatorrhea syndrome,197494007,Intestinal malabsorption of fat,197494007
+0042,4,G11.9,"Hereditary ataxia, unspecified",255404009,Hereditary,
+0042,5,G62.9,"Peripheral neuropathy, unspecified",10003008,Non-specific,
+0042,6,H35.52,Pigmentary retinal dystrophy / retinitis pigmentosa,314407005,Retinal dystrophy,
+0043,1,E74.810,Glucose transporter protein type 1 deficiency / GLUT1 deficiency syndrome,16267005,Carrier protein,
+0043,2,G40.909,"Epilepsy, unspecified, not intractable, without status epilepticus",84757009,Epilepsy,84757009
+0043,3,R27.0,"Ataxia, unspecified",20262006,Ataxia,20262006
+0043,4,F80.9,"Developmental disorder of speech and language, unspecified",5294002,Developmental disorder,
+0043,5,Q02,Microcephaly,1148757008,Microcephaly,1148757008
+0043,6,H55.89,Other irregular eye movements,246780000,Irregular eye movements,246780000
+0044,1,E23.0,Kallmann syndrome / congenital hypogonadotropic hypogonadism,93559003,Hypogonadism with anosmia,93559003
+0044,2,E29.1,Testicular hypofunction / male hypogonadism,111551000,Testicular hypofunction,111551000
+0044,3,E30.0,Delayed puberty,400003000,Delayed puberty,400003000
+0044,4,R43.0,Anosmia / impaired sense of smell,44169009,Loss of sense of smell,44169009
+0044,5,H90.5,"Sensorineural hearing loss, unspecified",60700002,Sensorineural hearing loss,60700002
+0044,6,F82,Developmental coordination disorder / impaired fine motor coordination,27544004,Developmental coordination disorder,27544004
+0044,7,N50.89,Small testes / reduced testicular volume,276411001,Small testicle,276411001
+0045,1,D81.810,Biotinidase deficiency,8808004,Biotinidase deficiency,8808004
+0045,2,G82.50,"Tetraplegia / tetraparesis, unspecified",11538006,Quadriplegia,11538006
+0045,3,G95.9,"Myelopathy, unspecified",10003008,Non-specific,
+0045,4,H47.20,"Optic atrophy, unspecified",76976005,Optic atrophy,76976005
+0045,5,L01.00,"Impetigo, unspecified",48277006,Impetigo,48277006
+0045,6,L73.9,"Folliculitis, unspecified",13600006,Folliculitis,13600006
+0045,7,B37.9,"Candidiasis, unspecified",78048006,Candidiasis,78048006
+0045,8,L03.011,Acute paronychia of right finger,272118002,Acuteness,
+0045,9,Z84.81,Family history of carrier of genetic disease,430695000,Family history of genetic disorder carrier,430695000
+0046,1,G71.20,"Congenital myopathy, unspecified",255399007,Congenital,
+0046,2,G71.09,Other specified muscular dystrophy / possible collagen VI-related myopathy,69658003,Specific,
+0046,3,M62.81,Muscle weakness,26544005,Muscle weakness,26544005
+0046,4,R26.89,Other abnormalities of gait and mobility,22325002,Abnormal gait,22325002
+0046,5,M87.059,"Avascular necrosis of femoral head, unspecified hip",203476003,Avascular necrosis of head of femur,203476003
+0046,6,M21.069,"Genu valgum, unspecified knee",10003008,Non-specific,
+0046,7,M21.40,"Pes planus, unspecified foot",10003008,Non-specific,
+0047,1,K55.21,Small-bowel angiodysplasia / arteriovenous malformation with bleeding,30315005,Structure of small intestine,
+0047,2,K92.2,"Gastrointestinal bleeding, unspecified",74474003,Gastrointestinal hemorrhage,74474003
+0047,3,D62,Acute posthemorrhagic anemia,267530009,Acute posthemorrhagic anemia,267530009
+0047,4,I48.91,Atrial fibrillation,49436004,Atrial fibrillation,49436004
+0047,5,Z79.01,Long-term anticoagulant use,21243004,Term birth of newborn,
+0047,6,I42.8,Non-ischemic cardiomyopathy,194849004,Generalized ischemic myocardial dysfunction,
+0047,7,I35.0,Mild aortic stenosis,255604002,Mild,
+0047,8,E11.9,Type 2 diabetes mellitus,44054006,Diabetes mellitus type 2,44054006
+0047,9,I10,Hypertension,38341003,"Hypertensive disorder, systemic arterial",38341003
+0047,10,Z53.1,Blood transfusion declined because of religious beliefs,699128009,Blood transfusion declined,699128009
+0048,1,K57.32,Acute sigmoid diverticulitis without perforation or abscess,272118002,Acuteness,
+0048,2,K57.20,Complicated diverticulitis with possible perforation/abscess,255302009,Complicated,
+0048,3,D70.9,Severe neutropenia / leukopenia,24484000,Severe (severity modifier),
+0048,4,K56.6,Partial intestinal obstruction,16834011000119109,Partial obstruction of intestine,16834011000119109
+0048,5,C18.7,Sigmoid colon malignancy,60184004,Sigmoid colon structure,
+0048,6,K52.9,"Colitis, unspecified",64226004,Colitis,64226004
+0049,1,K76.82,Hepatic encephalopathy,13920009,Hepatic encephalopathy,13920009
+0049,2,K74.60,"Cirrhosis of liver, unspecified",19943007,Cirrhosis of liver,19943007
+0049,3,K70.30,Alcoholic cirrhosis of liver without ascites / K70.31 — Alcoholic cirrhosis of liver with ascites,420054005,Alcoholic cirrhosis,420054005
+0049,4,B18.2,Chronic viral hepatitis C — possible etiology due to remote blood transfusion,128302006,Chronic hepatitis C,128302006
+0049,5,K76.6,Portal hypertension,34742003,Portal hypertension,34742003
+0049,6,R18.8,Ascites,389026000,Ascites,389026000
+0049,7,D61.818,Pancytopenia / hypersplenism secondary to portal hypertension,127034005,Pancytopenia,127034005
+0049,8,D64.9,"Anemia, unspecified — likely chronic GI blood loss and/or chronic liver disease",271737000,Anemia,271737000
+0049,9,R19.5,Occult blood in feces,59614000,Occult blood detected in feces,59614000
+0049,10,F10.20,Alcohol use disorder / alcohol dependence,1336085007,Alcohol use disorder,1336085007
+0050,1,K70.31,Alcoholic cirrhosis of liver with ascites,420054005,Alcoholic cirrhosis,420054005
+0050,2,K70.11,Alcoholic hepatitis with ascites,235875008,Alcoholic hepatitis,235875008
+0050,3,K76.6,Portal hypertension,34742003,Portal hypertension,34742003
+0050,4,R18.8,Ascites,389026000,Ascites,389026000
+0050,5,E88.09,Hypoalbuminemia / hypoproteinemia,119247004,Hypoalbuminemia,119247004
+0050,6,E87.1,Hyponatremia,89627008,Hyponatremia,89627008
+0050,7,D53.9,Macrocytic anemia,83414005,Macrocytic anemia,83414005
+0050,8,E46,"Protein-calorie malnutrition, unspecified",238107002,Deficiency of macronutrients,238107002
+0051,1,K30,Functional dyspepsia,3696007,Nonulcer dyspepsia,3696007
+0051,2,K21.9,GERD without esophagitis,235595009,Gastroesophageal reflux disease,235595009
+0051,3,K27.9,"Peptic ulcer disease, unspecified",13200003,Peptic ulcer,13200003
+0051,4,K31.84,Gastroparesis,235675006,Gastroparesis,235675006
+0051,5,K82.8,Functional gallbladder disorder,39621005,Disorder of gallbladder,
+0051,6,K90.0,Celiac disease,396331005,Celiac disease,396331005
+0051,7,C16.9,"Gastric malignancy, unspecified",363349007,Malignant neoplasm of stomach,363349007
+0052,1,K85.2,Alcohol-induced acute pancreatitis,235942001,Alcohol-induced acute pancreatitis,235942001
+0052,2,E87.6,Hypokalemia,43339004,Hypokalemia,43339004
+0052,3,K80.20,Gallstone disease without cholecystitis or obstruction,266474003,Calculus in biliary tract,
+0052,4,K80.50,Choledocholithiasis without cholangitis or cholecystitis,82403002,Cholangitis,
+0052,5,K81.0,Acute cholecystitis,65275009,Acute cholecystitis,65275009
+0052,6,K27.5,Peptic ulcer disease with perforation,13200003,Peptic ulcer,
+0052,7,K56.6,Other and unspecified intestinal obstruction,81060008,Intestinal obstruction,81060008
+0052,8,I21.9,"Acute myocardial infarction, unspecified",57054005,Acute myocardial infarction,57054005
+0052,9,K55.9,"Vascular disorder of intestine, unspecified / mesenteric ischemia",128321003,Vascular disorder of intestine,128321003
+0052,10,I71.9,"Aortic aneurysm, unspecified / possible AAA or dissection",67362008,Aortic aneurysm,67362008
+0053,1,B20,HIV disease with opportunistic infection / advanced HIV disease,86406008,Human immunodeficiency virus infection,86406008
+0053,2,A19.9,"Disseminated tuberculosis, unspecified",182159002,Disseminated tuberculosis,182159002
+0053,3,A18.3,"Tuberculosis of intestines, peritoneum and mesenteric glands / abdominal TB",186225008,"Tuberculosis of intestines, peritoneum and mesenteric glands",186225008
+0053,4,A17.8,"Tuberculosis of nervous system, other / possible CNS TB involvement",56717001,Tuberculosis,
+0053,5,E43,Severe protein-energy malnutrition,24484000,Severe (severity modifier),
+0053,6,K52.9,"Chronic diarrhoea / noninfective gastroenteritis and colitis, unspecified",236071009,Chronic diarrhea,236071009
+0053,7,E53.8,Vitamin B12 deficiency / possible subacute combined degeneration as neurological differential,190634004,Cobalamin deficiency,190634004
+0054,1,B27.0,Gammaherpesviral mononucleosis due to Epstein–Barr virus,42752001,Due to,
+0054,2,K72.0,Acute and subacute hepatic failure associated with severe EBV infection,272118002,Acuteness,
+0054,3,B50.9,"Plasmodium falciparum malaria, unspecified",248441000,Malignant tertian fever,
+0054,4,A77.1,Spotted fever due to Rickettsia conorii,186774005,Boutonneuse fever,186774005
+0054,5,A98.0,Crimean–Congo hemorrhagic fever,43489008,Congo-Crimean hemorrhagic fever,43489008
+0054,6,B16.9,Acute hepatitis B without delta-agent and without hepatic coma,76795007,Acute type B viral hepatitis,76795007
+0054,7,C85.9,"Non-Hodgkin lymphoma, unspecified, possible relapse",70600005,"Hodgkin lymphoma, nodular lymphocyte predominance",
+0055,1,A63.0,Giant condyloma acuminatum (Buschke–Löwenstein tumor),402911002,Penile verrucous carcinoma of Buschke-Löwenstein,
+0055,2,B97.7,Human papillomavirus infection as the cause of diseases classified elsewhere,240532009,Human papillomavirus infection,240532009
+0055,3,B24,"HIV disease, unspecified, with advanced immunosuppression",86406008,Human immunodeficiency virus infection,86406008
+0055,4,A59.0,Urogenital trichomoniasis,35089004,Urogenital infection caused by Trichomonas vaginalis,35089004
+0055,5,R59.0,Localized left inguinal lymphadenopathy,255471002,Localized,
+0055,6,R63.6,Underweight,248342006,Underweight,248342006
+0055,7,Z72.0,Current tobacco use,15240007,Current,
+0055,8,Z91.1,History of nonadherence to medical treatment and follow-up,308273005,Follow-up status,
+0056,1,A19.9,"Disseminated tuberculosis (miliary/disseminated TB), unspecified",182159002,Disseminated tuberculosis,182159002
+0056,2,A15.0,"Pulmonary tuberculosis, bacteriologically confirmed",59156000,Confirmed by (contextual qualifier),
+0056,3,D76.1,Hemophagocytic lymphohistiocytosis (secondary HLH/macrophage activation syndrome),234437005,Hemophagocytic lymphohistiocytosis,234437005
+0056,4,G93.6,Cerebral edema (vasogenic edema secondary to cerebral tuberculomas),230759001,Vasogenic cerebral edema,230759001
+0056,5,G93.4,"Encephalopathy, unspecified (secondary to disseminated TB/HLH)",81308009,Disorder of brain,
+0056,6,I00,Acute rheumatic fever (history of resolved carditis/mitral regurgitation),272118002,Acuteness,
+0057,1,B50.0,Plasmodium falciparum malaria with cerebral complications (cerebral malaria),186791009,Plasmodium falciparum malaria with cerebral complications,186791009
+0057,2,D59.9,"Hemolytic anemia, secondary to malaria",61261009,Hemolytic anemia,61261009
+0057,3,E16.2,"Hypoglycemia, unspecified",271327008,Hypoglycemic syndrome,
+0057,4,N17.9,"Acute kidney injury, unspecified",14669001,Acute kidney injury,14669001
+0057,5,R16.1,Splenomegaly,16294009,Splenomegaly,16294009
+0057,6,R17,Jaundice secondary to hemolysis,18165001,Jaundice,18165001
+0057,7,E86.0,Dehydration,34095006,Dehydration,34095006
+0058,1,A18.15,Tuberculosis of other male genital organs,127903009,Male genital organ structure,

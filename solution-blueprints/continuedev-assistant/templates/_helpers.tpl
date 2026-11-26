@@ -173,13 +173,13 @@ mkdir -p /root/.local/share/code-server/User/
 cp /workload/mount/default_settings.json /root/.local/share/code-server/User/settings.json
 code-server --install-extension ms-python.python
 # Install Continue.dev extension from VSIX (platform-specific linux-x64 version)
-curl -L -o /tmp/continue.vsix "https://open-vsx.org/api/Continue/continue/linux-x64/1.1.40/file/Continue.continue-1.1.40@linux-x64.vsix"
+curl -L -o /tmp/continue.vsix "https://open-vsx.org/api/Continue/continue/linux-x64/2.0.0/file/Continue.continue-2.0.0@linux-x64.vsix"
 code-server --install-extension /tmp/continue.vsix
 code-server --install-extension GitHub.vscode-pull-request-github
 code-server --install-extension ms-kubernetes-tools.vscode-kubernetes-tools
 pip install requests
 
-if [ -z "${LLM_MODEL:-}" ]; then
+if [ -z "${AIM_MODEL:-}" ]; then
   echo "[patch] extracting model name from AIM service..."
   MODEL_NAME=$(python << 'EOF'
 import os
@@ -191,7 +191,7 @@ api_key = os.getenv("AIM_API_KEY")
 headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
 for retry in range(120):
     if retry != 0:
-        print("Couldn't retrieve model name - AIM probably not up yet. Waiting 10 seconds...", file=sys.stderr)
+        print("Couldn't retrieve model name - Confirm whether AIM pod status is ready. Waiting 10 seconds...", file=sys.stderr)
         time.sleep(10)
     print(f"Trying to retrieve model name (attempt {retry+1})", file=sys.stderr)
     try:
@@ -210,8 +210,8 @@ EOF
 )
   echo "Model name retrieved successfully, got: $MODEL_NAME"
 else
-  echo "Using provided model name from environment variable: $LLM_MODEL"
-  MODEL_NAME="$LLM_MODEL"
+  echo "Using provided model name from environment variable: $AIM_MODEL"
+  MODEL_NAME="$AIM_MODEL"
 fi
 
 {{ if .Values.autocomplete.enabled }}
@@ -227,7 +227,7 @@ api_key = os.getenv("AIM_AUTOCOMPLETE_API_KEY")
 headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
 for retry in range(120):
     if retry != 0:
-        print("Couldn't retrieve autocomplete model name - AIM probably not up yet. Waiting 10 seconds...", file=sys.stderr)
+        print("Couldn't retrieve autocomplete model name - Confirm whether AIM pod status is ready. Waiting 10 seconds...", file=sys.stderr)
         time.sleep(10)
     print(f"Trying to retrieve autocomplete model name (attempt {retry+1})", file=sys.stderr)
     try:

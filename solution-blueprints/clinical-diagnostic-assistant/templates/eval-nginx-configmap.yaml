@@ -1,0 +1,44 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+{{- if .Values.evaluator.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "clinical-diagnostic-assistant.fullname" . }}-eval-nginx
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "clinical-diagnostic-assistant.labels" . | nindent 4 }}
+data:
+  nginx.conf: |
+    # Copyright © Advanced Micro Devices, Inc., or its affiliates.
+    #
+    # SPDX-License-Identifier: MIT
+
+    # Fronts the evaluator service on port 80: Langfuse's remote-experiment
+    # webhook trigger only permits calling out to ports 80/443, and the
+    # evaluator's own uvicorn process runs as a non-root user (see its Dockerfile)
+    # so it cannot bind port 80 itself.
+    events {}
+
+    http {
+      server {
+        listen 80;
+
+        # Unlike docker-compose (see the sibling nginx.conf this ConfigMap is
+        # otherwise a copy of), this does NOT need the resolver/`set` variable
+        # indirection: that pattern exists solely to defeat nginx's startup-time
+        # DNS caching against Docker containers that get a NEW IP on every
+        # recreate. A Kubernetes Service's ClusterIP is stable for the Service's
+        # entire lifetime -- it does not change when the backing pod is recreated
+        # -- so a plain, literal proxy_pass (resolved once at nginx startup, same
+        # as any normal nginx config) is correct here, and simpler.
+        location / {
+          proxy_pass http://{{ include "clinical-diagnostic-assistant.fullname" . }}-evaluator:{{ .Values.ports.evaluator }};
+          proxy_set_header Host $host;
+          proxy_set_header X-Real-IP $remote_addr;
+        }
+      }
+    }
+{{- end }}

@@ -1,0 +1,75 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+{{- if .Values.evaluator.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "clinical-diagnostic-assistant.fullname" . }}-evaluator
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "clinical-diagnostic-assistant.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: {{ include "clinical-diagnostic-assistant.fullname" . }}-evaluator
+  template:
+    metadata:
+      labels:
+        app: {{ include "clinical-diagnostic-assistant.fullname" . }}-evaluator
+    spec:
+      {{- include "clinical-diagnostic-assistant.imagePullSecrets" . | nindent 6 }}
+      containers:
+        - name: evaluator
+          image: {{ include "clinical-diagnostic-assistant.image" (dict "root" . "svc" .Values.images.evaluator) }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          ports:
+            - containerPort: {{ .Values.ports.evaluator }}
+          env:
+            - name: ORCHESTRATOR_BASE_URL
+              value: {{ include "clinical-diagnostic-assistant.orchestratorUrl" . | quote }}
+            - name: LLM_BASE_URL
+              {{- if .Values.medgemma.enabled }}
+              {{- $medgemmaCtx := dict "Values" (merge (dict) .Values.medgemma) "Release" .Release "Chart" (dict "Name" "medgemma") }}
+              value: {{ trimSuffix "/v1" (include "aimchart-llm.url" $medgemmaCtx) | quote }}
+              {{- else if .Values.medgemma.existingService }}
+              value: {{ trimSuffix "/" (trimSuffix "/v1" (trimSuffix "/" .Values.medgemma.existingService)) | quote }}
+              {{- else }}
+              value: ""
+              {{- end }}
+            - name: LLM_MODEL
+              value: {{ .Values.pipeline.llmModel | quote }}
+            - name: EVAL_CONCURRENCY
+              value: {{ .Values.evaluator.concurrency | quote }}
+            - name: LANGFUSE_HOST
+              value: {{ include "clinical-diagnostic-assistant.langfuseWebUrl" . | quote }}
+            - name: LANGFUSE_TRACING_ENVIRONMENT
+              value: "evaluation"
+            # Only the keys the evaluator reads (least privilege, see clinical-diagnostic-assistant.langfuseApiKeyEnv).
+            {{- include "clinical-diagnostic-assistant.langfuseApiKeyEnv" . | nindent 12 }}
+            - name: LANGFUSE_WEBHOOK_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.langfuseSecret }}
+                  key: LANGFUSE_WEBHOOK_SECRET
+          resources:
+            {{- toYaml .Values.evaluator.resources | nindent 12 }}
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: {{ .Values.ports.evaluator }}
+            initialDelaySeconds: 20
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: {{ .Values.ports.evaluator }}
+            initialDelaySeconds: 20
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 3
+{{- end }}

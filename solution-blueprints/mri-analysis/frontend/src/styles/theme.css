@@ -1,0 +1,45 @@
+/*
+Copyright © Advanced Micro Devices, Inc., or its affiliates.
+
+SPDX-License-Identifier: MIT
+*/
+
+/* Dark design tokens for the MRI Analysis UI. */
+
+:root,
+[data-theme="dark"] {
+    /* Surfaces & structure */
+    --bg: #0b0e13;
+    --surface: #12161c;
+    --surface2: #171c24;
+    --border: #232a33;
+    --border-b: #2e3742;
+
+    /* Text */
+    --text: #f5f7fa;
+    --text-half-dim: #c8cdd4;
+    --text-dim: #8b929c;
+
+    /* Accent */
+    --accent: #00788e;
+    --accent-bright: #33a1b6;
+    --accent-strong: #003340;
+    --accent-dim: #062b33;
+    --accent-glow: rgba(0, 120, 142, 0.3);
+
+    /* Status */
+    --green: #3fbf7f;
+    --green-dim: #0d3323;
+    --red: #ed1c24;
+    --red-bright: #f66b70;
+    --red-dim: #401014;
+    --gold: #c1a968;
+    --gold-dim: rgba(193, 169, 104, 0.16);
+    --orange: #f26522;
+
+    --shadow: 0 10px 30px -12px rgba(0, 0, 0, 0.6);
+
+    /* Type families (self-hosted via @fontsource, see global.css) */
+    --sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+}

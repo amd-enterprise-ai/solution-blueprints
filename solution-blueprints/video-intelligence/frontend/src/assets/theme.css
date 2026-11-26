@@ -1,0 +1,36 @@
+/*
+Copyright © Advanced Micro Devices, Inc., or its affiliates.
+
+SPDX-License-Identifier: MIT
+*/
+
+/*
+ * AMD brand color tokens — a framework-neutral starting point. Import or copy the
+ * variables you need into your UI and adapt freely. Colors follow the official AMD
+ * palette (base 500 level plus the approved 750 / 1000 dark shades).
+ */
+
+:root {
+  /* Primary accent — teal (PMS 3115 C) and its darker shades */
+  --amd-teal: #00c2de;
+  --amd-teal-750: #00788e;
+  --amd-teal-1000: #003340;
+
+  /* Secondary AMD hues */
+  --amd-gold: #c1a968; /* PMS 12-4 C (no approved dark shade) */
+  --amd-red: #ed1c24; /* PMS 186 C */
+  --amd-red-750: #c80709;
+  --amd-red-1000: #800000;
+  --amd-orange: #f26522; /* PMS 1595 C */
+  --amd-orange-750: #cb3709;
+  --amd-orange-1000: #97380c;
+
+  /* Neutrals */
+  --amd-white: #ffffff;
+  --amd-black: #000000;
+  --amd-gray-500: #b9b9b9;
+  --amd-gray-750: #8d8d8d;
+
+  /* AMD's secondary typeface is Arial; fall back gracefully. */
+  --amd-font: Arial, "Helvetica Neue", Helvetica, -apple-system, "Segoe UI", Roboto, sans-serif;
+}

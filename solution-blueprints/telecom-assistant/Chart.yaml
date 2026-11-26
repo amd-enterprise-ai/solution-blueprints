@@ -6,7 +6,7 @@ apiVersion: v2
 name: aimsb-telecom-assistant
 description: A Helm chart for deploying Telecom Assistant on Kubernetes
 type: application
-version: 0.3.0
+version: 0.3.3
 appVersion: "2.0.0"
 maintainers:
 - name: AMD
@@ -52,3 +52,5 @@ annotations:
   com.amd.aim.description.short: "Real-time telecom voice assistant for customer support, account actions, and ticketing workflows."
   com.amd.aim.hfToken.required: "not-applicable"
   com.amd.aim.title: "Telecom Assistant"
+  com.amd.aim.tags: "customer-support, agentic, multimodal, speech-to-text, text-to-speech"
+  com.amd.aim.verticals: "telecommunications"

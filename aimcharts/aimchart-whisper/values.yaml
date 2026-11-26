@@ -44,8 +44,11 @@ securityContext:
 
 resources:
   requests:
-    memory: "256Mi"
+    memory: "512Mi"
     cpu: "200m"
+  limits:
+    memory: "4Gi"
+    cpu: "2"
 
 readinessProbe:
   periodSeconds: 10
@@ -69,3 +72,8 @@ podAnnotations: {}
 
 # --- Testing ---
 testPod: { enabled: false }
+
+# Resources for the model downloader init container.
+initResources:
+  requests: { cpu: "100m", memory: "256Mi" }
+  limits: { cpu: "1", memory: "1Gi" }

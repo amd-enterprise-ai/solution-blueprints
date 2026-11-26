@@ -1,0 +1,62 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+suite: workload identity and per-user storage
+release:
+  name: cda
+tests:
+  - it: should build BASE_URL from the default project, user and workload identity
+    templates:
+      - deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: BASE_URL
+            value: "/default/user/aimsb-continuedev-assistant-cda"
+
+  # httpRoute.baseUrl falls back to the release fullname only when
+  # metadata.workload_id is unset; a platform that sets all three explicitly
+  # exercises a different branch of the same helper.
+  - it: should build BASE_URL from explicit project, user and workload ids when given
+    templates:
+      - deployment.yaml
+    set:
+      metadata.project_id: proj1
+      metadata.user_id: alice
+      metadata.workload_id: wl1
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: BASE_URL
+            value: "/proj1/alice/wl1"
+
+  # The PVC claimName (container.volumes, via persistent_storage.volumes.pvc-user.pvc_name)
+  # and the pod's pvc-user-uid annotation (rendered separately in
+  # deployment.yaml's metadata.annotations range) both interpolate
+  # metadata.user_id independently. The auto-create annotation only
+  # provisions a PVC for the uid it names; if the two ever named different
+  # users, the claim the pod mounts would not be the one that gets created.
+  - it: should point the pvc claim and its auto-create annotation at the same user
+    templates:
+      - deployment.yaml
+    set:
+      persistent_storage.enabled: true
+      metadata.user_id: alice
+    asserts:
+      - equal:
+          path: spec.template.metadata.annotations["pvc.silogen.ai/user-pvc-uid"]
+          value: "alice"
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: pvc-user
+            persistentVolumeClaim:
+              claimName: pvc-alice
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: pvc-user
+            mountPath: /workload/alice

@@ -1,0 +1,18 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "clinical-diagnostic-assistant.fullname" . }}-embedding
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "clinical-diagnostic-assistant.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  ports:
+    - port: {{ .Values.ports.embedding }}
+      targetPort: {{ .Values.ports.embedding }}
+  selector:
+    app: {{ include "clinical-diagnostic-assistant.fullname" . }}-embedding

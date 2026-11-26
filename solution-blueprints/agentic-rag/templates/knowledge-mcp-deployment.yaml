@@ -8,26 +8,27 @@ kind: Deployment
 metadata:
   name: {{ include "release.fullname" . }}-knowledge-mcp
   labels:
-    # app.kubernetes.io/name: {{ include "release.name" . }}
     app.kubernetes.io/instance: {{ include "release.fullname" . }}
     app.kubernetes.io/component: knowledge-mcp
 spec:
   replicas: 1
   selector:
     matchLabels:
-      # app.kubernetes.io/name: {{ include "release.name" . }}
       app.kubernetes.io/instance: {{ include "release.fullname" . }}
       app.kubernetes.io/component: knowledge-mcp
   template:
     metadata:
       labels:
-        # app.kubernetes.io/name: {{ include "release.name" . }}
         app.kubernetes.io/instance: {{ include "release.fullname" . }}
         app.kubernetes.io/component: knowledge-mcp
     spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       initContainers:
         - name: wait-for-dependencies
-          image: alpine:latest
+          image: alpine:3.24.3
           command: ['sh', '-c']
           args:
             - |
@@ -46,6 +47,8 @@ spec:
               value: {{ include "chromadb.url" . | quote }}
             - name: EMBEDDING_URL
               value: {{ printf "%s/v1/embeddings" (include "embedding.baseUrl" .) | quote }}
+          resources:
+            {{- toYaml .Values.knowledgeMcp.initContainerResources | nindent 12 }}
 
       # Main Container: MCP Server
       containers:
@@ -77,5 +80,5 @@ spec:
       volumes:
         - name: code
           configMap:
-            name: {{ .Release.Name }}-agentic-rag-agentic-app-code
+            name: {{ .Release.Name }}-agentic-rag-knowledge-mcp-code
 {{- end }}

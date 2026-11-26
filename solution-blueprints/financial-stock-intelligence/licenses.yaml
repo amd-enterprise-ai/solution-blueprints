@@ -1,0 +1,13 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+components:
+  - name: Gradio
+    spdx: Apache-2.0
+  - name: LangChain
+    spdx: MIT
+  - name: Plotly
+    spdx: MIT
+  - name: yfinance
+    spdx: Apache-2.0

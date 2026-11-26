@@ -1,0 +1,73 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+{{- if .Values.evaluator.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "clinical-diagnostic-assistant.fullname" . }}-langfuse-worker
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "clinical-diagnostic-assistant.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: {{ include "clinical-diagnostic-assistant.fullname" . }}-langfuse-worker
+  template:
+    metadata:
+      labels:
+        app: {{ include "clinical-diagnostic-assistant.fullname" . }}-langfuse-worker
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+    spec:
+      {{- include "clinical-diagnostic-assistant.imagePullSecrets" . | nindent 6 }}
+      initContainers:
+        - name: wait-for-postgres
+          image: "{{ .Values.images.langfusePostgres.repository }}:{{ .Values.images.langfusePostgres.tag }}"
+          command: ["sh", "-c", "until pg_isready -h {{ include "clinical-diagnostic-assistant.fullname" . }}-langfuse-postgres -U langfuse; do sleep 3; done"]
+      containers:
+        - name: langfuse-worker
+          image: "{{ .Values.images.langfuseWorker.repository }}:{{ .Values.images.langfuseWorker.tag }}"
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          env:
+            - name: DATABASE_URL
+              value: "postgresql://langfuse:$(POSTGRES_PASSWORD)@{{ include "clinical-diagnostic-assistant.fullname" . }}-langfuse-postgres:5432/langfuse"
+            - name: CLICKHOUSE_URL
+              value: "http://{{ include "clinical-diagnostic-assistant.fullname" . }}-langfuse-clickhouse:8123"
+            - name: CLICKHOUSE_MIGRATION_URL
+              value: "clickhouse://{{ include "clinical-diagnostic-assistant.fullname" . }}-langfuse-clickhouse:9000"
+            - name: CLICKHOUSE_USER
+              value: "langfuse"
+            - name: CLICKHOUSE_CLUSTER_ENABLED
+              value: "false"
+            - name: REDIS_CONNECTION_STRING
+              value: "redis://:$(REDIS_PASSWORD)@{{ include "clinical-diagnostic-assistant.fullname" . }}-langfuse-redis:6379"
+            {{- include "clinical-diagnostic-assistant.langfuseS3Env" . | nindent 12 }}
+            {{- include "clinical-diagnostic-assistant.langfuseHardeningEnv" . | nindent 12 }}
+            # Kubernetes env vars are matched by exact name, so the bootstrap keys must be
+            # mapped explicitly onto the LANGFUSE_INIT_PROJECT_* names headless init reads --
+            # envFrom: secretRef injects each secret key under its own literal name only.
+            - name: LANGFUSE_INIT_PROJECT_PUBLIC_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.langfuseSecret }}
+                  key: LANGFUSE_PUBLIC_KEY
+            - name: LANGFUSE_INIT_PROJECT_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.langfuseSecret }}
+                  key: LANGFUSE_SECRET_KEY
+            {{- if .Values.langfuse.webhookWhitelistedIps }}
+            - name: LANGFUSE_WEBHOOK_WHITELISTED_IPS
+              value: {{ .Values.langfuse.webhookWhitelistedIps | quote }}
+            {{- end }}
+          envFrom:
+            - configMapRef:
+                name: {{ include "clinical-diagnostic-assistant.fullname" . }}-config
+            - secretRef:
+                name: {{ .Values.secrets.langfuseSecret }}
+          resources:
+            {{- toYaml .Values.langfuse.worker.resources | nindent 12 }}
+{{- end }}

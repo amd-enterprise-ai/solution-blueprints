@@ -1,0 +1,272 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# Bundled offline research corpus.
+#
+# Purpose: served by the search layer when no TAVILY_API_KEY is configured, or
+# when a configured key fails.
+#
+# Provenance: every entry summarises publicly published AMD product and
+# documentation pages, and the `url` of each entry is the real page it came
+# from. Content is AMD-authored material about AMD products, restated here in
+# summary form — no third-party text is redistributed. Captured 2026-11-05;
+# refresh the figures if they drift from the linked pages.
+#
+# Scope: AMD EPYC CPUs, AMD Instinct accelerators and the ROCm software stack.
+# Sections on subjects outside this scope are written with no sources.
+
+sources:
+  - title: "AMD Instinct MI300X Accelerators"
+    url: "https://www.amd.com/en/products/accelerators/instinct/mi300/mi300x.html"
+    keywords: [instinct, mi300x, gpu, accelerator, hbm3, memory, bandwidth, ai, training, inference]
+    content: |
+      The AMD Instinct MI300X accelerator is built on the AMD CDNA 3
+      architecture and targets large-scale generative AI training and
+      inference. It carries 192 GB of HBM3 memory on an 8,192-bit interface
+      running at 5.2 Gbps, giving 5.3 TB/s of peak theoretical memory
+      bandwidth — a capacity advantage that lets larger models fit on fewer
+      accelerators and reduces the need to shard weights across nodes. Peak
+      boost clock is 2,100 MHz and board power is 750W. The large on-package
+      memory is the headline differentiator for inference serving, where
+      model weights plus KV cache dominate capacity requirements and spilling
+      across devices costs latency.
+
+  - title: "AMD Instinct MI300 Series microarchitecture (ROCm documentation)"
+    url: "https://rocm.docs.amd.com/en/latest/reference/gpu-arch/mi300.html"
+    keywords: [cdna, architecture, microarchitecture, xcd, compute unit, infinity fabric, cache, mi300, chiplet]
+    content: |
+      The MI300 series implements AMD CDNA 3 using a chiplet design built
+      around the Accelerator Complex Die (XCD), which holds the GPU compute
+      elements and the lower levels of the cache hierarchy. MI300X uses eight
+      XCDs; MI300A uses six XCDs plus three CPU core dies (CCDs) in an APU
+      configuration. Each XCD contains 40 compute units with 32 KB of L1
+      cache apiece, four Asynchronous Compute Engines, 4 MB of shared L2
+      cache and a hardware scheduler. The dies are tied together by an
+      Infinity Fabric network-on-chip. Fabricated on 5nm and 6nm FinFET
+      processes, device codename "Aqua Vanjaram". The chiplet approach is
+      what allows AMD to scale compute and memory capacity independently of
+      a single monolithic die's reticle limit.
+
+  - title: "AMD Instinct MI300X data sheet — peak compute throughput"
+    url: "https://www.amd.com/content/dam/amd/en/documents/instinct-tech-docs/data-sheets/amd-instinct-mi300x-data-sheet.pdf"
+    keywords: [tflops, flops, precision, fp8, fp16, bf16, fp64, int8, throughput, performance, sparsity, matrix]
+    content: |
+      Published dense peak theoretical throughput for AMD Instinct MI300X:
+      163.4 TFLOPS FP64 matrix, 81.7 TFLOPS FP64 vector, 163.4 TFLOPS FP32,
+      653.7 TFLOPS TF32, 1,307.4 TFLOPS FP16 and BF16, 2,614.9 TFLOPS FP8,
+      and 2,614.9 TOPS INT8. With structured sparsity the matrix figures
+      roughly double, reaching 1,307.4 TFLOPS TF32, 2,614.9 TFLOPS FP16/BF16
+      and 5,229.8 TFLOPS FP8 / TOPS INT8. The wide spread across precisions
+      matters because inference increasingly runs at FP8 or lower while
+      scientific and HPC workloads still depend on strong FP64 matrix
+      throughput — MI300X is unusual in being competitive at both ends.
+
+  - title: "AMD Instinct MI300X Platform"
+    url: "https://www.amd.com/en/products/accelerators/instinct/mi300/platform.html"
+    keywords: [platform, ubb, oam, node, server, scale, eight, interconnect, cluster, topology]
+    content: |
+      The AMD Instinct MI300X Platform packages eight MI300X OAM modules on
+      an industry-standard Universal Baseboard (UBB 2.0), presenting 1.5 TB
+      of total HBM3 memory per node. The eight accelerators are fully
+      interconnected over Infinity Fabric in an all-to-all topology, and link
+      to optional PCIe switches through retimers and HGX connectors. Because
+      the baseboard follows the open OCP standard, the platform drops into
+      existing server designs without bespoke mechanical work, which
+      shortens deployment timelines for operators adding accelerated
+      capacity to an existing fleet.
+
+  - title: "AMD Instinct GPUs product family"
+    url: "https://www.amd.com/en/products/accelerators/instinct.html"
+    keywords: [instinct, portfolio, family, gpu, datacenter, roadmap, mi325x, mi355x, comparison]
+    content: |
+      AMD Instinct accelerators are AMD's data center GPU line for AI and
+      HPC, spanning the MI300 series and its successors including MI325X and
+      the MI350 series. The family is positioned around three claims: large
+      HBM capacity per accelerator, open software through ROCm rather than a
+      proprietary stack, and standards-based platform integration via OCP
+      baseboards. Successive generations have prioritised memory capacity and
+      bandwidth alongside raw FLOPS, on the reasoning that modern LLM serving
+      is frequently memory-bound rather than compute-bound.
+
+  - title: "5th Generation AMD EPYC Processors (EPYC 9005 Series)"
+    url: "https://www.amd.com/en/products/processors/server/epyc/9005-series.html"
+    keywords: [epyc, cpu, 9005, turin, zen5, cores, server, processor, ddr5, pcie, cxl]
+    content: |
+      The AMD EPYC 9005 Series ("Turin") uses a hybrid multi-chip design
+      combining "Zen 5" and "Zen 5c" cores on 3nm and 4nm process technology.
+      The stack spans high-frequency parts aimed at CPU inference and GPU
+      host duty through to high-density parts for virtualisation, with CXL
+      2.0 support for memory-intensive workloads. The top-of-stack EPYC 9965
+      offers 192 cores, the highest core count in x86 server CPUs, supporting
+      roughly 33% more vCPUs than a 144-core Intel Xeon 6E "Sierra Forest".
+      Against 5th Gen Xeon, AMD cites more DDR5 channels and bandwidth, more
+      PCIe Gen5 lanes, and up to 5x the L3 cache per core. Security features
+      include SME, SEV, SEV-ES and SEV-SNP, and the parts are NIST CMVP FIPS
+      140-3 Level 1 certified.
+
+  - title: "AMD EPYC 9005 for AI Inferencing"
+    url: "https://www.amd.com/en/products/processors/server/epyc/ai/9005-inference.html"
+    keywords: [cpu inference, epyc, ai, llama, xgboost, throughput, latency, small models, batch, cpu-only]
+    content: |
+      AMD positions EPYC 9005 for AI inference that runs entirely on CPU,
+      without a discrete accelerator. Full 512-bit data paths in the core,
+      pipeline optimisations and additional integer and floating-point units
+      let the processor handle a broad class of models directly. Published
+      comparisons claim dual EPYC 9965 servers deliver up to 2x the inference
+      throughput of the prior generation, up to 1.33x the throughput of Xeon
+      6980P on a Llama 3.1-8B translation workload, 1.93x on XGBoost and 1.7x
+      on TPCx-AI end-to-end throughput. The target envelope is models at
+      roughly 13B parameters and below, plus image analysis, fraud detection
+      and recommendation systems, with sub-second latency for small to
+      mid-sized models and good fit for batch, offline and mid-latency
+      workloads measured in the 500ms-to-seconds range.
+
+  - title: "AMD EPYC 9005 for Hosting GPU-Accelerated Systems"
+    url: "https://www.amd.com/en/products/processors/server/epyc/ai/9005-host-cpu-gpu.html"
+    keywords: [host cpu, gpu host, time to first token, ttft, orchestration, data loading, pairing, hybrid]
+    content: |
+      Even in GPU-accelerated deployments the host CPU materially affects
+      end-to-end inference performance, because it handles request
+      scheduling, tokenisation, data loading and the orchestration around the
+      accelerator. AMD reports that a high-frequency EPYC 9575F server with
+      eight GPUs achieved up to 13% faster time-to-first-token and 6.6%
+      higher inference throughput than an equivalent Xeon 6960P-based
+      eight-GPU server, measured as a geometric mean across eight models and
+      four use cases. Both configurations used 128 cores in a 2P
+      arrangement, eight NVIDIA B200 GPUs, 24x64GB DDR5-6400, and vLLM/NIM
+      serving frameworks. The implication for architects is that CPU choice
+      is not neutral in a GPU build.
+
+  - title: "AMD EPYC Server CPUs for Data Center, Cloud and AI"
+    url: "https://www.amd.com/en/products/processors/server/epyc/data-center-cloud-ai.html"
+    keywords: [datacenter, cloud, consolidation, tco, efficiency, density, power, general purpose, virtualisation]
+    content: |
+      AMD EPYC processors are positioned for general-purpose data center and
+      cloud workloads alongside AI, with the argument centred on
+      consolidation: higher core density and memory bandwidth per socket let
+      operators run the same workload on fewer servers, reducing rack space,
+      power draw and licensing costs that scale per socket. For mixed
+      estates this matters because the majority of data center cycles are
+      still spent on web services, databases, analytics and virtualisation
+      rather than model inference, so the CPU remains the workhorse even in
+      an AI-focused fleet.
+
+  - title: "AMD EPYC 9005 Series server CPU datasheet"
+    url: "https://www.amd.com/content/dam/amd/en/documents/epyc-business-docs/datasheets/amd-epyc-9005-series-processor-datasheet.pdf"
+    keywords: [datasheet, specifications, skus, tdp, memory channels, l3 cache, core counts, configuration]
+    content: |
+      The EPYC 9005 Series datasheet enumerates the SKU stack, core counts,
+      base and boost frequencies, L3 cache, TDP ratings, DDR5 memory channel
+      configuration and PCIe Gen5 lane counts across the range. The series
+      spans from modest core counts at high frequency to the 192-core EPYC
+      9965, so workload placement decisions normally come down to whether a
+      given service is frequency-sensitive (favouring fewer, faster cores) or
+      throughput-sensitive (favouring maximum core density). Memory
+      bandwidth per core, rather than core count alone, is frequently the
+      binding constraint for CPU inference.
+
+  - title: "Agentic AI: AMD EPYC 9005 CPUs Win Today, EPYC 9006 Takes It Further"
+    url: "https://www.amd.com/en/blogs/2026/agentic-ai-amd-epyc-9005-cpus-wins-today-epyc-9006.html"
+    keywords: [agentic ai, agents, orchestration, venice, 9006, next generation, pipeline, tool calling, roadmap]
+    content: |
+      Agentic AI pipelines spend a large share of their time outside the
+      model itself — on tool calling, retrieval, parsing, branching control
+      flow and orchestration — all of which run on the CPU. That workload
+      profile is latency-sensitive and branch-heavy rather than throughput
+      oriented, which is why CPU performance shapes end-to-end agent
+      responsiveness even when a GPU serves the model. AMD discusses EPYC
+      9005 for these pipelines today and previews the EPYC 9006 series
+      (codenamed "Venice"), citing a 174% geometric-mean uplift over Xeon
+      6980P on agentic AI pipelines and a 256-core, 512-thread EPYC 9996
+      part.
+
+  - title: "AMD PACE — High-Performance Platform Aware Compute Engine"
+    url: "https://www.amd.com/en/developer/resources/technical-articles/2026/amd-pace---high-performance-platform-aware-compute-engine.html"
+    keywords: [pace, pard, software, optimisation, speculative decoding, speedup, cpu inference engine, vllm comparison]
+    content: |
+      PACE is an AMD inference engine tuned for the platform it runs on,
+      aimed at extracting more CPU inference performance than a generic
+      serving stack. On an EPYC 9755, AMD reports a 1.60x geometric-mean
+      speedup over vLLM 0.17 for autoregressive Llama 3 8B inference, rising
+      to 4.45x in speculative decoding mode at batch size 1. The large gap at
+      batch size 1 is characteristic of CPU inference, where low-batch
+      latency is dominated by memory movement and scheduling overheads that
+      platform-aware kernels can remove — a reminder that software choice can
+      be worth as much as a hardware generation.
+
+  - title: "vLLM inference and serving on ROCm"
+    url: "https://rocm.docs.amd.com/en/latest/how-to/rocm-for-ai/inference/benchmark-docker/vllm.html"
+    keywords: [rocm, vllm, serving, docker, software stack, deployment, container, installation, pytorch]
+    content: |
+      ROCm is AMD's open software platform for GPU compute, and vLLM is the
+      reference path for LLM serving on AMD Instinct accelerators. AMD
+      publishes prebuilt Docker images pairing a ROCm release with matched
+      PyTorch and vLLM versions, which is the recommended installation route
+      because it avoids the version-matching problems that dominate
+      hand-built environments; pip installation is also supported. An amdgpu
+      driver is required on the host. Official ROCm vLLM images default to
+      the V1 engine. Because the serving interface is the standard
+      OpenAI-compatible API, applications generally move between CUDA and
+      ROCm deployments without code changes.
+
+  - title: "ROCm Becomes a First-Class Platform in the vLLM Ecosystem"
+    url: "https://rocm.blogs.amd.com/software-tools-optimization/vllm-omni/README.html"
+    keywords: [rocm, vllm, ecosystem, open source, portability, cuda migration, day-0 support, multimodal, gfx942]
+    content: |
+      ROCm is now a first-class platform within the vLLM project, with
+      official wheels, published Docker images and strengthened continuous
+      integration, rather than a secondary port. Recent releases added
+      quantization work including native AITER FP8 kernels, MXFP4 w4a4 MoE
+      and FP8 MLA decode; performance work including assembly paged
+      attention and fused MoE masking; and new model capabilities such as
+      DeepSeek v3.2 with SparseMLA and sliding-window attention. vLLM-omni
+      for omni-modality serving was validated on MI300 and MI350 (gfx942,
+      gfx950) with day-zero ROCm support. For buyers, first-class upstream
+      status reduces the lock-in argument that has historically favoured
+      proprietary accelerator stacks.
+
+  - title: "vLLM V1 performance optimization on AMD Instinct"
+    url: "https://rocm.docs.amd.com/en/latest/how-to/rocm-for-ai/inference-optimization/vllm-optimization.html"
+    keywords: [aiter, optimization, tuning, quantization, attention backend, parallelism, fp8, fp4, kernels, memory]
+    content: |
+      AITER, the AI Tensor Engine for ROCm, supplies fused kernels for the
+      MI350 Series and MI300X/MI325X within vLLM V1. AMD's tuning guidance
+      covers attention backend selection (AITER MHA/MLA versus Triton),
+      parallelism strategy across tensor and pipeline dimensions, and
+      quantization choices. FP8 and FP4 quantization are presented as
+      delivering roughly 2-4x memory reduction, which directly raises the
+      batch size and context length a given accelerator can serve. AWQ
+      quantization is supported across the MI300 and MI350 series. Most
+      real-world throughput gains on these parts come from quantization and
+      backend selection rather than from raising clocks.
+
+  - title: "Scaling AI Inference Performance with vLLM on AMD Instinct MI355X"
+    url: "https://rocm.blogs.amd.com/artificial-intelligence/scaling-ai-inference/README.html"
+    keywords: [mi355x, benchmark, comparison, nvidia, b200, deepseek, llama, qwen, concurrency, context length, throughput]
+    content: |
+      AMD benchmarked Instinct MI355X against NVIDIA B200 using vLLM across
+      DeepSeek-R1, GPT-OSS-120B, Qwen3-235B and Llama-3.3-70B. The reported
+      pattern is that MI355X's advantage widens as concurrency and context
+      length grow, reaching up to 1.4x higher throughput on DeepSeek-R1 at
+      scale. That shape follows from memory capacity and bandwidth: at low
+      concurrency and short contexts the workload is compute-bound and the
+      two parts are closer, while long contexts and many concurrent
+      sequences inflate the KV cache until capacity and bandwidth dominate.
+      Single-stream benchmarks therefore understate the difference for
+      production serving.
+
+  - title: "Using the prebuilt AMD ROCm vLLM Docker image with Instinct MI300X"
+    url: "https://www.amd.com/en/developer/resources/technical-articles/how-to-use-prebuilt-amd-rocm-vllm-docker-image-with-amd-instinct-mi300x-accelerators.html"
+    keywords: [docker, prebuilt, deployment, getting started, kubernetes, container, practical, how-to, operations]
+    content: |
+      AMD publishes a prebuilt ROCm vLLM container image so that deploying a
+      model server on Instinct MI300X does not require assembling the stack
+      by hand. The practical sequence is to confirm the host amdgpu driver,
+      pull the matching image, expose the GPU devices to the container, and
+      launch the OpenAI-compatible server pointing at the model weights. In
+      Kubernetes deployments the same image is used with the GPU exposed via
+      the device plugin resource `amd.com/gpu`. Using the prebuilt image
+      avoids the most common failure mode in GPU serving deployments, which
+      is a mismatch between driver, ROCm runtime, PyTorch and the serving
+      framework.

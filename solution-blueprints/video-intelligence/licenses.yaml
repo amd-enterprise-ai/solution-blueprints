@@ -1,0 +1,25 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+components:
+  - name: vLLM
+    spdx: Apache-2.0
+  - name: ChromaDB
+    spdx: Apache-2.0
+  - name: OmDet-Turbo
+    spdx: Apache-2.0
+  - name: Roboflow trackers (ByteTrack)
+    spdx: Apache-2.0
+  - name: Roboflow supervision
+    spdx: MIT
+  - name: BGE-M3
+    spdx: MIT
+  - name: CLIP
+    spdx: MIT
+  - name: React
+    spdx: MIT
+  - name: react-markdown
+    spdx: MIT
+  - name: remark-gfm
+    spdx: MIT

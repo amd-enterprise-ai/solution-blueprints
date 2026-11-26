@@ -6,24 +6,20 @@ SPDX-License-Identifier: MIT
 
 # LLM-Chat
 
-Get a feel for your LLM in a safe sandbox. Explore prompting techniques, valiate outputs, and understand model behavior before embedding LLMs into critical enterprise workflows.
+Get a feel for your LLM in a safe sandbox. Explore prompting techniques, validate outputs, and understand model behavior before embedding LLMs into critical enterprise workflows.
 
-## Components
-- AIM LLM:
-    - A full, optimized LLM deployment
-    - See the [library chart](../../library-charts/aim-llm/README.md) for its documentation
-- OpenWebUI:
-    - An open source AI platform
+## Documentation
 
-## Deploying
+- [Overview and quick start](docs/README.md)
+- [Deployment and configuration](docs/DEPLOYMENT.md)
 
-First set the name of your deployment, choose whatever you wish.
-```bash
-name=testing-llm-chat
-```
-Then run
-```bash
-helm dependency build .
-helm template $name . \
-    | kubectl apply -f -
-```
+## Chart Structure
+
+- `Chart.yaml`: chart metadata, dependencies, and annotations
+- `values.yaml`: default configuration
+- `templates/`: rendered Kubernetes resources
+- `docs/`: canonical user documentation
+
+## Development
+
+For blueprint development guidance, see the [Solution Blueprints development guide](../README.md).

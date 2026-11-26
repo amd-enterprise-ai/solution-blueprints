@@ -1,0 +1,54 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+{{- if .Values.evaluator.enabled }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "clinical-diagnostic-assistant.fullname" . }}-langfuse-dataset-seed
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "clinical-diagnostic-assistant.labels" . | nindent 4 }}
+  annotations:
+    "helm.sh/hook": post-install,post-upgrade
+    "helm.sh/hook-delete-policy": before-hook-creation
+spec:
+  backoffLimit: 3
+  template:
+    metadata:
+      labels:
+        app: {{ include "clinical-diagnostic-assistant.fullname" . }}-langfuse-dataset-seed
+    spec:
+      restartPolicy: OnFailure
+      {{- include "clinical-diagnostic-assistant.imagePullSecrets" . | nindent 6 }}
+      initContainers:
+        - name: wait-for-langfuse
+          image: {{ .Values.images.alpine.repository }}:{{ .Values.images.alpine.tag }}
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -c
+            - |
+              apk add --no-cache wget --quiet
+              i=0
+              until wget -qO- "{{ include "clinical-diagnostic-assistant.langfuseWebUrl" . }}/api/public/health" >/dev/null 2>&1; do
+                i=$((i + 1))
+                if [ "$i" -ge 60 ]; then
+                  echo "Langfuse still unreachable after 5 minutes — failing rather than waiting forever." >&2
+                  exit 1
+                fi
+                echo "Waiting for Langfuse... ($i/60)"
+                sleep 5
+              done
+      containers:
+        - name: langfuse-dataset-seed
+          image: {{ include "clinical-diagnostic-assistant.image" (dict "root" . "svc" .Values.images.evaluator) }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          command: ["python", "seed_dataset.py"]
+          env:
+            - name: LANGFUSE_HOST
+              value: {{ include "clinical-diagnostic-assistant.langfuseWebUrl" . | quote }}
+            # Only the Langfuse project API keys -- least privilege (see clinical-diagnostic-assistant.langfuseApiKeyEnv).
+            {{- include "clinical-diagnostic-assistant.langfuseApiKeyEnv" . | nindent 12 }}
+{{- end }}

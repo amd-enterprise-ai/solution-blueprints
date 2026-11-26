@@ -26,9 +26,19 @@ class Router:
 
         previous_messages = []
         for user_msg, meta_message in conversation:
-            meta_message = meta_message.split("] ", maxsplit=1)[-1]
+            # Gradio may leave assistant as None after a dropped stream or empty reply.
+            if not user_msg or meta_message is None:
+                logger.warning(
+                    "Skipping incomplete history turn (user=%r, assistant=%r)",
+                    user_msg,
+                    meta_message,
+                )
+                continue
+            assistant_text = meta_message
+            if assistant_text.startswith("**Selected LLM:"):
+                assistant_text = assistant_text.split("\n\n", maxsplit=1)[-1]
             previous_messages.append({"role": "user", "content": user_msg})
-            previous_messages.append({"role": "assistant", "content": meta_message})
+            previous_messages.append({"role": "assistant", "content": assistant_text})
 
         previous_messages.append({"role": "user", "content": prompt_text})
         logger.debug(f"History for API: {previous_messages}")
@@ -47,7 +57,7 @@ class Router:
                 messages=previous_messages,
                 temperature=0.5,
                 top_p=1,
-                max_tokens=2048,
+                max_tokens=10000,
                 stream=True,
                 stream_options={"include_usage": True},
                 extra_body=context,
@@ -88,4 +98,7 @@ class Router:
                         model_used = chunk.model
                         logger.info(f"Model in use: {model_used}")
                     accumulated += content
-                    yield f"[**{model_used}**|{current_class}] {accumulated}"
+                    route_info = f"**Selected LLM:** `{model_used}`"
+                    if current_class:
+                        route_info += f" &nbsp; · &nbsp; **Class:** `{current_class}`"
+                    yield f"{route_info}\n\n{accumulated}"

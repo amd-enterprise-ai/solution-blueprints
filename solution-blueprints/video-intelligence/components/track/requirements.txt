@@ -1,0 +1,17 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# Imported by supervision, which is installed without its declared dependencies
+# (see requirements-no-deps.txt).
+defusedxml==0.7.1
+fastapi==0.124.0
+opencv-python-headless==5.0.0.93
+pydeprecate==0.13.0
+python-multipart==0.0.20
+# Backbone of the detector.
+timm==1.0.27
+# torch and torchvision come from the base image; the PyPI wheels are not ROCm builds.
+# Their versions are frozen by the digest pin in the Dockerfile.
+transformers==5.9.0
+uvicorn[standard]==0.38.0

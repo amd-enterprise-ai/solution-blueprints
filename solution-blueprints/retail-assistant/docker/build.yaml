@@ -1,0 +1,35 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+
+services:
+  assistant-server:
+    build:
+      context: ../assistant_server
+      dockerfile: Dockerfile
+    image: "${REGISTRY:?Must set REGISTRY}/${ORG:?Must set ORG}/image-aimsb-retail-shopping-assistant-assistant-server:${TAG:?Must set TAG}"
+
+  product-search:
+    build:
+      context: ../product_search
+      dockerfile: Dockerfile
+    image: "${REGISTRY:?Must set REGISTRY}/${ORG:?Must set ORG}/image-aimsb-retail-shopping-assistant-product-search:${TAG:?Must set TAG}"
+
+  safety-gate:
+    build:
+      context: ../safety_gate
+      dockerfile: Dockerfile
+    image: "${REGISTRY:?Must set REGISTRY}/${ORG:?Must set ORG}/image-aimsb-retail-shopping-assistant-safety-gate:${TAG:?Must set TAG}"
+
+  session-store:
+    build:
+      context: ../session_store
+      dockerfile: Dockerfile
+    image: "${REGISTRY:?Must set REGISTRY}/${ORG:?Must set ORG}/image-aimsb-retail-shopping-assistant-session-store:${TAG:?Must set TAG}"
+
+  frontend:
+    build:
+      context: ../retail_frontend
+      dockerfile: Dockerfile
+    image: "${REGISTRY:?Must set REGISTRY}/${ORG:?Must set ORG}/image-aimsb-retail-shopping-assistant-frontend:${TAG:?Must set TAG}"

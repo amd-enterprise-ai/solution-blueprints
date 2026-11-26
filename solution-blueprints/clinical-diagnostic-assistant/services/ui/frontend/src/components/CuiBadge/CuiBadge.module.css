@@ -1,0 +1,32 @@
+/*
+Copyright © Advanced Micro Devices, Inc., or its affiliates.
+
+SPDX-License-Identifier: MIT
+*/
+
+/* Non-link fallback appearance (cuiUrl missing) -- plain dim text. */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--text-xs);
+}
+
+/* Link appearance: colored (not just underlined-on-hover) so clickability reads
+   at rest, not only on hover -- plus an always-visible external-link icon. */
+.link {
+  color: var(--blue-action);
+  text-decoration: none;
+  cursor: pointer;
+}
+.link:hover {
+  text-decoration: underline;
+}
+
+.icon {
+  flex-shrink: 0;
+  opacity: 0.85;
+}
+.link:hover .icon {
+  opacity: 1;
+}

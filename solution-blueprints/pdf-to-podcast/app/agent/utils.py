@@ -58,7 +58,9 @@ async def init_llm(base_url: str, api_key: str, model_override: str = "") -> Cha
 
     for retry in range(INIT_RETRIES):
         if retry != 0:
-            logger.warning("Couldn't retrieve model name - LLM probably not up yet. Waiting 2 seconds...")
+            logger.warning(
+                "Couldn't retrieve model name - Confirm whether AIM pod status is ready. Waiting 2 seconds..."
+            )
             await asyncio.sleep(2)
 
         logger.info("Trying to retrieve model name (attempt %d)", retry + 1)

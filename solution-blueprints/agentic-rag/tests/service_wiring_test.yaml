@@ -9,7 +9,7 @@ templates:
 release:
   name: rag
 tests:
-  - it: should point the agent at the knowledge-mcp SSE endpoint
+  - it: should point the agent at the knowledge-mcp MCP endpoint
     documentSelector:
       path: metadata.name
       value: aimsb-agentic-rag-rag-agent-app
@@ -18,7 +18,7 @@ tests:
           path: spec.template.spec.containers[0].env
           content:
             name: MCP_URL
-            value: "http://aimsb-agentic-rag-rag-knowledge-mcp:8000/sse"
+            value: "http://aimsb-agentic-rag-rag-knowledge-mcp:8000/mcp"
 
   - it: should point the agent at the in-cluster LLM
     documentSelector:
@@ -89,7 +89,7 @@ tests:
           path: spec.template.spec.initContainers[0].env
           content:
             name: MCP_URL
-            value: "http://aimsb-agentic-rag-rag-knowledge-mcp:8000/sse"
+            value: "http://aimsb-agentic-rag-rag-knowledge-mcp:8000/mcp"
 
   - it: should wait for the same ChromaDB and embedding addresses knowledge-mcp dials
     documentSelector:

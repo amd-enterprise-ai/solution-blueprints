@@ -1,0 +1,13 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+components:
+  - name: React
+    spdx: MIT
+  - name: Vite
+    spdx: MIT
+  - name: LangChain
+    spdx: MIT
+  - name: translation-agent
+    spdx: MIT

@@ -15,39 +15,48 @@
 {{- end -}}
 {{- end -}}
 
-{{/* URL Helper for MCP Server (Internal Cluster DNS) */}}
+{{/*
+URL Helper for MCP Server (Internal Cluster DNS).
+
+The agent-app cannot function without the MCP server: its wait-for-dependencies
+initContainer polls MCP_URL in an unbounded loop, so a dangling address leaves the
+pod stuck in Init forever with no diagnostic. Refuse to render instead. This helper
+is only reached from agent-app-deployment.yaml, so disabling both toggles together
+still renders the remaining services.
+*/}}
 {{- define "mcp-server.url" -}}
-http://{{ include "release.fullname" . }}-knowledge-mcp:{{ .Values.knowledgeMcp.port }}/sse
+{{- if not .Values.knowledgeMcp.enabled -}}
+{{- fail "agentApp requires the knowledge MCP server. Set knowledgeMcp.enabled=true, or disable agentApp.enabled as well." -}}
+{{- end -}}
+http://{{ include "release.fullname" . }}-knowledge-mcp:{{ .Values.knowledgeMcp.port }}/mcp
 {{- end -}}
 
 {{/*
-URL for ChromaDB - honours chromadb.existingService when set (mirrors aim-chromadb.url logic).
+URL for ChromaDB - delegates to the subchart's own aim-chromadb.url helper so the
+service name stays in sync with chromadb.nameOverride / fullnameOverride and with
+chromadb.existingService handling. .Chart.Name must match the alias in Chart.yaml.
 Use CHROMADB_URL env var so backend.py prefers the full URL over CHROMADB_HOST/PORT.
 */}}
 {{- define "chromadb.url" -}}
-{{- if .Values.chromadb.existingService -}}
-{{- if hasPrefix "http" .Values.chromadb.existingService -}}
-{{- .Values.chromadb.existingService -}}
-{{- else -}}
-http://{{ .Values.chromadb.existingService }}
-{{- end -}}
-{{- else -}}
-http://{{ .Release.Name }}-chromadb:{{ .Values.chromadb.deployment.ports.http }}
-{{- end -}}
+{{- $sub := dict
+      "Values" (merge (dict) .Values.chromadb)
+      "Release" .Release
+      "Chart" (dict "Name" "chromadb")
+-}}
+{{- include "aim-chromadb.url" $sub -}}
 {{- end -}}
 
 {{/*
-Base URL for the Embedding service - honours embedding.existingService when set (mirrors aim-embedding.url logic).
-Append /v1/embeddings in the Deployment template for the vLLM OpenAI-compatible API path.
+Base URL for the Embedding service - delegates to the subchart's own aim-embedding.url
+helper for the same reason as chromadb.url above. .Chart.Name must match the alias in
+Chart.yaml. Append /v1/embeddings in the Deployment template for the vLLM
+OpenAI-compatible API path.
 */}}
 {{- define "embedding.baseUrl" -}}
-{{- if .Values.embedding.existingService -}}
-{{- if hasPrefix "http" .Values.embedding.existingService -}}
-{{- .Values.embedding.existingService -}}
-{{- else -}}
-http://{{ .Values.embedding.existingService }}
-{{- end -}}
-{{- else -}}
-http://{{ .Release.Name }}-aimchart-embedding:{{ dig "deployment" "ports" "http" 7997 .Values.embedding }}
-{{- end -}}
+{{- $sub := dict
+      "Values" (merge (dict) .Values.embedding)
+      "Release" .Release
+      "Chart" (dict "Name" "embedding")
+-}}
+{{- include "aim-embedding.url" $sub -}}
 {{- end -}}

@@ -16,7 +16,7 @@ This blueprint supports **AMD Instinct** (default) and **AMD Radeon** platforms.
 
 ## Multi-platform Support
 
-The chart ships defaults for two platforms, selected with `--set global.platform=<platform>`: `instinct` (GPU, the default) and `radeon` (GPU). Each selects a matching AIM image and resource profile for the LLM; inspect them with `helm show values . --jsonpath '{.llm.platformDefaults}'`.
+The chart ships defaults for two platforms, selected with `--set global.platform=<platform>`: `instinct` (GPU, the default) and `radeon` (GPU). Each selects a matching AIM image and resource profile for the LLM; inspect them with `helm show values oci://registry-1.docker.io/amdenterpriseai/aimsb-pdf-to-podcast --jsonpath '{.llm.platformDefaults}'`.
 
 Both the LLM and TTS services are deployed automatically via subchart dependencies (`aimchart-llm` and `aimchart-qwen-tts`). The environment variables `APP_LLM_URL` and `APP_TTS_BASE_URL` are auto-configured from the subchart service URLs.
 
@@ -127,7 +127,7 @@ If the TTS service requires an API key, pass it via:
 
 ## Default AIM image and GPU compatibility
 
-By default, the chart deploys Meta Llama 3.3 70B with this AIM: `amdenterpriseai/aim-meta-llama-llama-3-3-70b-instruct:0.11.1`
+On AMD Instinct, the chart deploys Meta Llama 3.3 70B by default with this AIM: `amdenterpriseai/aim-meta-llama-llama-3-3-70b-instruct:0.11.1`. On AMD Radeon, it deploys Qwen3-VL 8B by default.
 
 On newer GPUs, this default image may not be the best match and can fail to start or run sub-optimally.
 To choose a newer AIM or deploy a different LLM, override `llm.image` to a compatible image. See the [catalog of available AIMs](https://enterprise-ai.docs.amd.com/en/latest/aims/catalog/models.html) for options.
@@ -156,8 +156,37 @@ helm template $name oci://registry-1.docker.io/amdenterpriseai/aimsb-pdf-to-podc
   --set image.repository=$imagerepository \
   --set image.tag=$imagetag \
   --set uiImage.repository=$uiimagerepository \
-  --set uiImage.tag=$uiimagetag\
+  --set uiImage.tag=$uiimagetag \
   --set imagePullSecrets[0].name=$secretname \
+  | kubectl apply -f - -n $namespace
+```
+
+## Storage configuration
+
+The blueprint uses the [StorageClass](https://kubernetes.io/docs/concepts/storage/storage-classes/) `mlstorage` by default for all persistent volumes. Ensure that `mlstorage` exists before deploying, or override the relevant values for your cluster. The top-level settings wired by this chart are:
+
+- `storage.ephemeral.storageClassName` — ephemeral workload storage
+- `storage.ephemeral.accessModes` — access mode for ephemeral workload storage (default: `ReadWriteOnce`)
+- `storage.appStorage.storageClassName` — shared application storage for PDFs
+- `storage.appStorage.accessModes` — access mode for shared application storage (default: `ReadWriteMany`; requires a `ReadWriteMany (RWX)`-capable StorageClass)
+- `llm.storage.ephemeral.storageClassName` — LLM model storage (256 Gi default)
+- `llm.storage.ephemeral.accessModes` — access mode for LLM model storage (default: `ReadWriteOnce`)
+
+The app and Celery worker mount the shared application PVC at `/tmp/storage`, so
+`storage.appStorage.accessModes` must support simultaneous access from the nodes
+where those pods run. Keep the default `ReadWriteMany` for multi-node deployments.
+Use `ReadWriteOnce` only when the app and Celery worker are guaranteed to run on
+the same node.
+
+For example, if your cluster provides a StorageClass named `fast-storage`, override when rendering the chart:
+
+```bash
+storage_class="fast-storage"
+helm template $name oci://registry-1.docker.io/amdenterpriseai/aimsb-pdf-to-podcast \
+  --set storage.ephemeral.storageClassName=$storage_class \
+  --set storage.appStorage.storageClassName=$storage_class \
+  --set storage.appStorage.accessModes[0]=ReadWriteMany \
+  --set llm.storage.ephemeral.storageClassName=$storage_class \
   | kubectl apply -f - -n $namespace
 ```
 
@@ -169,11 +198,8 @@ helm template $name oci://registry-1.docker.io/amdenterpriseai/aimsb-pdf-to-podc
   - `APP_TTS_API_KEY` - API key for the TTS service (if required by the TTS backend)
   - `APP_API_KEY` - Optional API key for authentication
   - `APP_CELERY_BROKER_URL` and `APP_CELERY_BACKEND_URL` - Auto-configured if not set
-- **Storage**: adjust persistent volume settings in `values.yaml`:
-  - `storage.ephemeral` - Temporary storage (20Gi default)
-  - `storage.appStorage` - Shared storage for PDFs (10Gi default, ReadWriteMany)
-  - `storage.dshm` - Shared memory size (32Gi default)
-- **Resources**: adjust CPU and memory limits in `resources` section (default: 500m CPU requests, 4 CPU limits, 4Gi memory requests, 8Gi memory limits).
+- **Storage**: see [Storage configuration](#storage-configuration) for StorageClass overrides and persistent volume details.
+- **Resources**: adjust CPU and memory limits in the `resources` section. The default app and frontend resources are 500m CPU / 2Gi memory requests and 2 CPU / 4Gi memory limits. The Celery worker overrides these with 1 CPU / 8Gi memory requests and 4 CPU / 16Gi memory limits.
 
 ## Connecting
 

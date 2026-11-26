@@ -1,0 +1,34 @@
+/*
+Copyright © Advanced Micro Devices, Inc., or its affiliates.
+
+SPDX-License-Identifier: MIT
+*/
+
+.backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.6);
+  z-index: 1000;
+}
+
+.window {
+  /* display/flex-direction are set via the <Rnd style={...}> prop in GraphOverlay.tsx,
+     not here -- react-rnd hardcodes `display: inline-block` as an inline style on this
+     element, which would otherwise always win over a class rule for the same property. */
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--col-radius);
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+}
+
+/* Marker class merged onto GraphPanelContent's head element (via its headClassName
+   prop) so react-rnd's dragHandleClassName can identify it as the drag handle --
+   GraphPanelContent's own CSS module produces a DIFFERENT (unrelated) hashed class
+   name for ".head", so this file can't reference it directly. Also carries the
+   "move" cursor, which only makes sense here (fullscreen, draggable) -- GraphColumn's
+   docked mode never passes headClassName, so it never gets this cursor. */
+.dragHandle {
+  cursor: move;
+  user-select: none;
+}

@@ -1,0 +1,31 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# The probes dial the api port by its *name*, hardcoded as the literal string
+# "api" in values.yaml. The container port's name instead comes from the
+# deployment.ports map key. Nothing keeps the two in agreement -- renaming
+# that map key renders valid YAML and schedules normally, then every probe
+# silently points at a port that no longer exists.
+suite: probe port names
+templates:
+  - templates/deployment.yaml
+release:
+  name: rel
+tests:
+  - it: should name the api container port to match what the probes dial
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].ports
+          content:
+            name: api
+            containerPort: 5000
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.httpGet.port
+          value: api
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.httpGet.port
+          value: api
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.httpGet.port
+          value: api

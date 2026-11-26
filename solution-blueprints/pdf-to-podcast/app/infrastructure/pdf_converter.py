@@ -158,6 +158,10 @@ class PdfConverter:
                 )
                 for idx, item in enumerate(raw_results)
             ]
+        except asyncio.CancelledError:
+            logger.info("Task %s: Revoking Celery task %s", task_id, celery_result.id)
+            celery_result.revoke(terminate=True)
+            raise
         except HTTPException:
             raise
         except Exception as exc:

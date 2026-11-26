@@ -1,0 +1,25 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+apiVersion: v2
+name: aimsb-mri-analysis
+description: MRI analysis blueprint
+type: application
+version: 0.4.1
+maintainers:
+- name: AMD
+  url: https://www.amd.com/
+dependencies:
+- name: aimchart-llm
+  version: 0.3.0
+  repository: oci://registry-1.docker.io/amdenterpriseai
+  alias: llm
+annotations:
+  org.opencontainers.image.vendor: AMD
+  com.amd.aim.description.full: "AI-powered MRI analysis with a React web interface and vision-LLM reporting."
+  com.amd.aim.description.short: "MRI analysis with a web interface and LLM-generated reports."
+  com.amd.aim.hfToken.required: "not-applicable"
+  com.amd.aim.title: "MRI Analysis"
+  com.amd.aim.tags: "mri, computer-vision, report-generation"
+  com.amd.aim.verticals: "healthcare-and-life-sciences"

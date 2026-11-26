@@ -1,0 +1,83 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "release.fullname" . }}
+  labels:
+    app: {{ include "release.fullname" . }}
+    app.kubernetes.io/component: ui
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: {{ include "release.fullname" . }}
+  template:
+    metadata:
+      labels:
+        app: {{ include "release.fullname" . }}
+        app.kubernetes.io/component: ui
+    spec:
+      securityContext:
+        fsGroup: 1000
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: ui
+          image: "{{ .Values.ui.image.repository }}:{{ tpl .Values.ui.image.tag . }}"
+          imagePullPolicy: {{ .Values.imagePullPolicy | quote }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.ui.port }}
+          env:
+            - name: INFERENCE_URL
+              value: {{ include "protein-prediction.inferenceUrl" . | quote }}
+            - name: MSA_DIR
+              value: {{ .Values.msa.mountPath | quote }}
+            - name: MAX_UPLOAD_BYTES
+              value: {{ printf "%d" (int .Values.msa.maxUploadBytes) | quote }}
+            - name: PREDICT_TIMEOUT_SECONDS
+              value: {{ .Values.inference.predictTimeoutSeconds | quote }}
+            - name: DEFAULT_SEED
+              value: {{ printf "%d" (int .Values.prediction.defaultSeed) | quote }}
+            - name: DEFAULT_DIFFUSION_SAMPLES
+              value: {{ printf "%d" (int .Values.prediction.defaultDiffusionSamples) | quote }}
+            - name: MAX_DIFFUSION_SAMPLES
+              value: {{ printf "%d" (int .Values.prediction.maxDiffusionSamples) | quote }}
+            - name: STATIC_DIR
+              value: /app/static
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 20
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+            failureThreshold: 20
+          resources:
+            {{- toYaml .Values.ui.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: false
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+          volumeMounts:
+            - name: msa
+              mountPath: {{ .Values.msa.mountPath }}
+      volumes:
+        - name: msa
+          persistentVolumeClaim:
+            claimName: {{ include "release.fullname" . }}-msa

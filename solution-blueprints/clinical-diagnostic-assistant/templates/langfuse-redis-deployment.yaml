@@ -1,0 +1,57 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+{{- if .Values.evaluator.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "clinical-diagnostic-assistant.fullname" . }}-langfuse-redis
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "clinical-diagnostic-assistant.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: {{ include "clinical-diagnostic-assistant.fullname" . }}-langfuse-redis
+  template:
+    metadata:
+      labels:
+        app: {{ include "clinical-diagnostic-assistant.fullname" . }}-langfuse-redis
+    spec:
+      {{- include "clinical-diagnostic-assistant.imagePullSecrets" . | nindent 6 }}
+      containers:
+        - name: langfuse-redis
+          image: {{ .Values.images.langfuseRedis.repository }}:{{ .Values.images.langfuseRedis.tag }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          command: ["valkey-server", "--requirepass", "$(REDIS_PASSWORD)"]
+          ports:
+            - containerPort: 6379
+          env:
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.langfuseSecret }}
+                  key: REDIS_PASSWORD
+          resources:
+            {{- toYaml .Values.langfuse.redis.resources | nindent 12 }}
+          # A real shell does the substitution here: kubelet's exec-probe $(VAR) expansion
+          # only sees plain env[].value entries, never secretKeyRef-sourced ones, so
+          # $(REDIS_PASSWORD) would expand to "" inside an exec probe. The shell reads the
+          # container's actual, fully-resolved process environment instead.
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "valkey-cli -a \"$REDIS_PASSWORD\" ping"]
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 5
+          livenessProbe:
+            exec:
+              command: ["sh", "-c", "valkey-cli -a \"$REDIS_PASSWORD\" ping"]
+            initialDelaySeconds: 10
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 5
+{{- end }}

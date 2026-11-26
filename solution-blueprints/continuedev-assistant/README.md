@@ -6,28 +6,20 @@ SPDX-License-Identifier: MIT
 
 # Continue.dev Coding Assistant
 
-This helm chart deploys the [code-server](https://github.com/coder/code-server) browser IDE application, its extension [Continue.dev]( https://www.continue.dev/) and Qwen Coder LLMs.
+An AI pair programmer that integrates into your code editor in the browser. It uses large language models LLMs to suggest code snippets, functions, and even entire modules as you type. This solution provides you with a local LLM of your choice to predict, fix and discuss the code while you are developing.
 
-## Deploying
+## Documentation
 
-First set the name of your deployment and the namespace.
-```bash
-name=testing-coding-assistant
-namespace=my-namespace
-```
-Then run
-```bash
-helm dependency build .
-helm template $name . \
-    | kubectl apply -f - -n $namespace
-```
+- [Overview and quick start](docs/README.md)
+- [Deployment and configuration](docs/DEPLOYMENT.md)
 
-Then, to connect to the code-server, port-forward 8080 to be able to access the UI. The UI will then be available at <http://localhost:8080>.
+## Chart Structure
 
-```bash
-kubectl port-forward services/aimsb-continuedev-assistant-$name 8080:80 -n $namespace
-```
+- `Chart.yaml`: chart metadata, dependencies, and annotations
+- `values.yaml`: default configuration
+- `templates/`: rendered Kubernetes resources
+- `docs/`: canonical user documentation
 
-## Browser recommendation
+## Development
 
-Note that the continue.dev assistant and code-server functionality may not work perfectly in every browser. This has been tested to work with Chrome.
+For blueprint development guidance, see the [Solution Blueprints development guide](../README.md).

@@ -1,0 +1,19 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "release.fullname" . }}-msa
+  labels:
+    app: {{ include "release.fullname" . }}
+spec:
+  accessModes:
+    - ReadWriteMany
+  resources:
+    requests:
+      storage: {{ .Values.msa.quantity }}
+  {{- if .Values.msa.storageClassName }}
+  storageClassName: {{ .Values.msa.storageClassName }}
+  {{- end }}

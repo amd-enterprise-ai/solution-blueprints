@@ -9,7 +9,7 @@ from typing import Annotated
 
 from bootstrap import broadcaster, podcast_service
 from core.models import GeneratePodcastRequest, StatusResponse
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Query, UploadFile, WebSocket
+from fastapi import APIRouter, Depends, File, Query, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse, StreamingResponse
 
 router = APIRouter(prefix="/podcasts", tags=["podcasts"])
@@ -17,29 +17,50 @@ router = APIRouter(prefix="/podcasts", tags=["podcasts"])
 
 @router.post("/generate", status_code=202)
 async def generate_podcast(
-    background_tasks: BackgroundTasks,
     payload: Annotated[GeneratePodcastRequest, Depends(GeneratePodcastRequest.as_form)],
-    target_file: Annotated[UploadFile, File(description="Target PDF file")],
+    target_file: Annotated[UploadFile | None, File(description="Target PDF file")] = None,
     context_files: Annotated[list[UploadFile] | None, File(description="Optional context PDF files")] = None,
 ) -> JSONResponse:
     """Trigger podcast generation.
 
     Args:
-        background_tasks (BackgroundTasks): FastAPI background tasks manager.
         payload (GeneratePodcastRequest): Parsed request payload from form.
-        target_file (UploadFile): Target PDF file (main document).
+        target_file (UploadFile | None): Target PDF file (main document).
         context_files (list[UploadFile] | None): Optional context PDF files for additional information.
 
     Returns:
         JSONResponse: Task identifier.
     """
+    # Validate: need either a file or inline markdown for the target
+    if target_file is None and not payload.target_markdown:
+        return JSONResponse(
+            {"detail": "Either target_file or target_markdown must be provided."},
+            status_code=400,
+        )
+
     # Combine target file with context files
-    all_files = [target_file]
+    all_files: list[UploadFile] = []
+    if target_file is not None:
+        all_files.append(target_file)
     if context_files:
         all_files.extend(context_files)
 
-    task_id = await podcast_service.start_task(request=payload, files=all_files, background_tasks=background_tasks)
+    task_id = await podcast_service.start_task(request=payload, files=all_files)
     return JSONResponse({"task_id": task_id}, status_code=202)
+
+
+@router.post("/{task_id}/cancel")
+async def cancel_podcast(task_id: str) -> JSONResponse:
+    """Cancel a running podcast generation.
+
+    Args:
+        task_id (str): Task identifier.
+
+    Returns:
+        JSONResponse: Whether a running pipeline was cancelled.
+    """
+    cancelled = await podcast_service.cancel_task(task_id)
+    return JSONResponse({"task_id": task_id, "cancelled": cancelled})
 
 
 @router.get("/{task_id}/status", response_model=StatusResponse)
@@ -113,5 +134,7 @@ async def websocket_status(task_id: str, websocket: WebSocket) -> None:
     try:
         while True:
             await websocket.receive_text()
+    except WebSocketDisconnect:
+        pass
     finally:
         await broadcaster.disconnect(websocket, task_id)

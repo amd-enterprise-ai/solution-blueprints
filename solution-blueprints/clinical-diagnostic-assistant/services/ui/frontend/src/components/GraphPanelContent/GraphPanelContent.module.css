@@ -1,0 +1,291 @@
+/*
+Copyright © Advanced Micro Devices, Inc., or its affiliates.
+
+SPDX-License-Identifier: MIT
+*/
+
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.headTitle {
+  font-size: 16px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.headActions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.iconBtn {
+  background: transparent;
+  border: none;
+  color: var(--text-dim);
+  cursor: pointer;
+  padding: 4px 6px;
+  border-radius: 4px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+}
+.iconBtn:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.closeBtn {
+  background: transparent;
+  border: none;
+  color: var(--text-dim);
+  font-size: 16px;
+  cursor: pointer;
+  padding: 4px 8px;
+  border-radius: 4px;
+  line-height: 1;
+}
+.closeBtn:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.empty {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-xs);
+  font-size: 13px;
+  text-align: center;
+  padding: 24px;
+}
+
+.toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.chip {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  user-select: none;
+}
+.chip.chipEnabled {
+  background: var(--surface-2);
+  border-color: var(--blue-action);
+  color: var(--text);
+}
+.chip.chipLayer1.chipEnabled {
+  border-color: var(--amber);
+}
+.chip.chipLayer2.chipEnabled {
+  border-color: var(--purple);
+}
+
+.actionBtn {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  user-select: none;
+}
+.actionBtn:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.searchRow {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.searchInput {
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+  font-family: inherit;
+  padding: 4px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+}
+.searchInput::placeholder {
+  color: var(--text-dim);
+}
+.searchInput:focus {
+  outline: none;
+  border-color: var(--blue-action);
+}
+
+.searchNav {
+  font-size: 13px;
+  line-height: 1;
+  padding: 3px 8px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+.searchNav:hover:not(:disabled) {
+  background: var(--surface-2);
+  color: var(--text);
+}
+.searchNav:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.searchCount {
+  font-size: 11px;
+  color: var(--text-dim);
+  white-space: nowrap;
+  /* Reserve room so the chips row above doesn't shift as the counter's width changes. */
+  min-width: 62px;
+  text-align: right;
+}
+
+.chipDivider {
+  width: 1px;
+  align-self: stretch;
+  background: var(--border);
+  margin: 0 2px;
+}
+
+.chipDot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  margin-right: 4px;
+  vertical-align: middle;
+}
+
+.infoHintCorner {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 5;
+}
+
+.legend {
+  position: absolute;
+  bottom: 12px;
+  left: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 6px 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  z-index: 5;
+}
+
+.legendItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.legendDot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.legendDiagnosis {
+  background: var(--green);
+}
+.legendLayer1 {
+  background: var(--amber);
+}
+.legendLayer2 {
+  background: var(--purple);
+}
+
+.metadataPopup {
+  position: absolute;
+  bottom: 12px;
+  right: 12px;
+  width: 240px;
+  max-height: 200px;
+  overflow-y: auto;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-lg);
+  z-index: 10;
+}
+
+.metadataHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.metadataTitle {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.metadataBody {
+  padding: 10px 12px;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.metadataName {
+  font-weight: 500;
+  margin-bottom: 6px;
+}
+
+.metadataRow {
+  color: var(--text-dim);
+  margin-bottom: 4px;
+  word-break: break-word;
+}

@@ -15,7 +15,7 @@ Chatting with an LLM is often a good way to perform an initial evaluation. This 
 This Solution Blueprint combines two parts:
 
 - The open-source [OpenWebUI](https://openwebui.com/) chat application. Open WebUI is a third‑party open-source project; trademarks belong to their respective owners.
-- The user's chosen AIM deployed alongside it.
+- The user's chosen AMD Inference Microservice (AIM) deployed alongside it.
 
 AMD Solution Blueprints are packaged as [Helm charts](https://helm.sh/) for deployment on a Kubernetes cluster. For development or further exploration, the source code is public and available in the [Solution Blueprints GitHub repository](https://github.com/amd-enterprise-ai/solution-blueprints/tree/main/solution-blueprints/llm-chat).
 
@@ -32,7 +32,7 @@ The blueprint integrates **OpenWebUI** with an **AIM** LLM service.
 | Component | Role |
 |-----------|------|
 | OpenWebUI | Web chat interface and configuration |
-| AIM LLM | Inference for chat completions (default: Gemma 4 31B IT, a multimodal vision-language model) |
+| AIM LLM | Inference for chat completions (defaults: Gemma 4 31B IT on AMD Instinct; Qwen3-VL 8B Instruct on AMD Radeon; Llama 3.1 8B Instruct on AMD EPYC) |
 
 ### Key Features
 
@@ -64,7 +64,7 @@ To deploy to the Kubernetes cluster, ensure the following prerequisites are met:
 
 ### Deployment
 
-For advanced deployment options, explore the [advanced deployment guide](./DEPLOYMENT.md). Solution Blueprints are packaged as OCI-compliant Helm charts in the Docker Hub registry and can be deployed to a Kubernetes cluster with a single command. Define the `name` (deployment name) and the `namespace` (Kubernetes namespace), then pipe the output of `helm template` to `kubectl apply -f -`.
+Solution Blueprints are packaged as OCI-compliant Helm charts in the Docker Hub registry and can be deployed to a Kubernetes cluster with a single command. Define the `name` (deployment name) and the `namespace` (Kubernetes namespace), then pipe the output of `helm template` to `kubectl apply -f -`.
 
 Find the deployment command below. Note: You can create a namespace using `kubectl create namespace <my-namespace>`.
 

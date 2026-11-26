@@ -1,0 +1,64 @@
+/*
+Copyright © Advanced Micro Devices, Inc., or its affiliates.
+
+SPDX-License-Identifier: MIT
+*/
+
+.chip {
+  align-self: stretch;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+  border-radius: 8px;
+  padding: 13px 14px;
+  animation: rise 0.34s var(--ease);
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(7px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.chip p {
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.chip p b {
+  font-weight: 600;
+}
+
+.undo {
+  margin-top: 9px;
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  color: var(--accent-deep);
+  border-bottom: 1px solid var(--accent-line);
+  padding-bottom: 1px;
+}
+
+.undo:hover {
+  border-bottom-color: var(--accent-deep);
+}
+
+.total {
+  margin-top: 10px;
+  color: var(--ink-2);
+  font-size: 12.5px;
+}
+
+.undone {
+  background: var(--bg-page);
+  border-color: var(--rule);
+  opacity: 0.6;
+}
+
+.reverted {
+  color: var(--ink-3);
+}

@@ -1,0 +1,133 @@
+/*
+Copyright © Advanced Micro Devices, Inc., or its affiliates.
+
+SPDX-License-Identifier: MIT
+*/
+
+.composer {
+  display: flex;
+  flex-direction: column;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 24px 16px;
+}
+
+.input {
+  height: 40px;
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: none;
+  font-size: 13.5px;
+  outline: none;
+  padding: 0 6px;
+}
+
+.input::placeholder {
+  color: var(--ink-2);
+}
+
+.menuBtn,
+.clip {
+  width: 26px;
+  height: 26px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 4px;
+}
+
+.menuBtn {
+  color: var(--icon-1);
+}
+
+.clip {
+  color: var(--icon-2);
+}
+
+.menuBtn:hover,
+.clip:hover {
+  background: var(--bg-card);
+  color: var(--ink);
+}
+
+.send {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  border: 1px solid var(--rule);
+  background: var(--bg-page);
+  color: #535862;
+  transition: all 0.2s var(--ease);
+}
+
+.sendReady {
+  background: var(--accent-deep);
+  border-color: var(--accent-deep);
+  color: #fff;
+}
+
+.sendReady:hover {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.send:disabled {
+  cursor: default;
+}
+
+.preview {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 11px 16px 0 18px;
+}
+
+.preview img {
+  width: 38px;
+  height: 38px;
+  flex: none;
+  object-fit: cover;
+  border-radius: 5px;
+  border: 1px solid var(--rule);
+}
+
+.name {
+  font-size: 11px;
+  color: var(--ink-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.clear {
+  margin-left: auto;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 4px;
+  color: var(--ink-3);
+  font-size: 16px;
+  line-height: 1;
+}
+
+.clear:hover {
+  background: var(--bg-card);
+  color: var(--ink);
+}
+
+.error {
+  padding: 10px 18px 0;
+  font-size: 11.5px;
+  color: var(--accent-deep);
+}

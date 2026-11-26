@@ -1,0 +1,172 @@
+/*
+Copyright © Advanced Micro Devices, Inc., or its affiliates.
+
+SPDX-License-Identifier: MIT
+*/
+
+.header {
+  border-bottom: 1px solid var(--border);
+  background: linear-gradient(180deg, var(--surface2), var(--surface));
+}
+
+/* Mirrors .main in App.module.css so the logo and title sit on the same left edge
+   as the panel below, and the status badge on the same right edge. */
+.inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 32px;
+  width: 100%;
+  max-width: 1500px;
+  margin: 0 auto;
+  padding: 18px 24px;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  min-width: 0;
+}
+
+.logoWrap {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  flex: none;
+}
+
+.logo {
+  display: block;
+  height: 34px;
+  width: auto;
+}
+
+/* Tracks the logo's width and centres under it, as in the reference header. */
+.logoCaption {
+  width: 100%;
+  margin-right: -1.3px;
+  color: var(--text-dim);
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 1.3px;
+  line-height: 1;
+  text-align: center;
+  text-transform: uppercase;
+}
+
+.divider {
+  width: 1px;
+  height: 48px;
+  flex: none;
+  background: var(--border-b);
+}
+
+.titles {
+  min-width: 0;
+}
+
+/* The blueprint name. No text stroke: at this size the reference header reads
+   clean, and the stroke only muddied the glyphs. */
+.title {
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.2;
+  color: var(--text);
+}
+
+/* Plays once on load, not on a loop. */
+.char {
+  display: inline-block;
+  white-space: pre;
+  animation: resolve 0.55s cubic-bezier(0.2, 0.7, 0.3, 1) both;
+}
+
+@keyframes resolve {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+    filter: blur(7px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+    filter: blur(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .char {
+    animation: none;
+  }
+}
+
+/* No max-width: a cap here wrapped the sentence onto two lines. */
+.subtitle {
+  margin-top: 5px;
+  color: var(--text-dim);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+@media (max-width: 1180px) {
+  .subtitle {
+    white-space: normal;
+  }
+}
+
+/* A bordered, tinted pill rather than bare text, matching the reference header. */
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex: none;
+  padding: 4px 9px;
+  border: 1px solid var(--border-b);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text-half-dim);
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+/* currentColor keeps the dot in step with whichever state tint is applied. */
+.dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex: none;
+  background: currentColor;
+}
+
+/* Green text and dot, but the chip itself stays neutral — the green fill and green border
+   together read as a banner. The failure states below keep their tint, so they still
+   stand out against this. */
+.ok {
+  border-color: var(--border-b);
+  background: var(--surface);
+  color: var(--green);
+}
+
+.down {
+  border-color: rgba(237, 28, 36, 0.45);
+  background: var(--red-dim);
+  color: var(--red-bright);
+}
+
+.pending {
+  border-color: rgba(193, 169, 104, 0.45);
+  background: var(--gold-dim);
+  color: var(--gold);
+}
+
+@media (max-width: 900px) {
+  .inner {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 14px;
+  }
+}

@@ -1,0 +1,79 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+{{/*
+Open-vocabulary object detection + multi-object tracking (OmDet-Turbo + ByteTrack) on a GPU.
+Image is built by the CI pipeline from the components/track directory.
+*/}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "blueprint.track.name" . }}
+  labels:
+    {{- include "release.labels" . | nindent 4 }}
+    app.kubernetes.io/component: track
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: {{ include "blueprint.track.name" . }}
+  template:
+    metadata:
+      labels:
+        app: {{ include "blueprint.track.name" . }}
+        app.kubernetes.io/component: track
+    spec:
+      {{- include "blueprint.imagePullSecrets" . | nindent 6 }}
+      containers:
+        - name: track
+          image: {{ printf "%s:%s" (tpl .Values.track.image.repository .) (tpl .Values.track.image.tag .) | quote }}
+          env:
+            - name: TRACK_MODEL
+              value: {{ .Values.track.model | quote }}
+            - name: TRACK_IMGSZ
+              value: {{ .Values.track.imgsz | quote }}
+            - name: TRACK_VOCABULARY
+              value: {{ .Values.track.vocabulary | quote }}
+            - name: TRACK_CONTACT_GAP
+              value: {{ .Values.track.contactGap | quote }}
+            - name: TRACK_CONTACT_HOLD_S
+              value: {{ .Values.track.contactHoldSeconds | quote }}
+            - name: TRACK_CONTACT_EXPIRE_S
+              value: {{ .Values.track.contactExpireSeconds | quote }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.track.port }}
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+            initialDelaySeconds: 30
+            periodSeconds: 15
+            failureThreshold: 60
+          resources:
+            {{- toYaml .Values.track.resources | nindent 12 }}
+          volumeMounts:
+            - name: dshm
+              mountPath: /dev/shm
+      volumes:
+        - name: dshm
+          emptyDir:
+            medium: Memory
+            sizeLimit: {{ .Values.track.shmSize | quote }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "blueprint.track.name" . }}
+  labels:
+    {{- include "release.labels" . | nindent 4 }}
+    app.kubernetes.io/component: track
+spec:
+  type: ClusterIP
+  selector:
+    app: {{ include "blueprint.track.name" . }}
+  ports:
+    - name: http
+      port: {{ .Values.track.port }}
+      targetPort: http
