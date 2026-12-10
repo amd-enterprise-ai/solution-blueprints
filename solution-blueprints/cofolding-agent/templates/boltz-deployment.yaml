@@ -1,0 +1,117 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+{{- if .Values.boltz.enabled }}
+{{/*
+Boltz-2 cofolding and affinity prediction service.
+
+One pod, two containers that talk over localhost:
+  aim    the Boltz2 AIM image (POST /v1/inference on 8000). Owns the GPU and the
+         model cache. No command override: the image starts its own server.
+  boltz  the adapter built by this blueprint (/score and /health on 8080). It
+         keeps the MSA cache, calls the AIM one molecule at a time and writes the
+         predictions to the shared volume. It has no GPU.
+Only the adapter port is exposed by the Service, so nothing needs to be remapped
+to avoid a port clash. The pod is Ready only after the AIM has loaded its models.
+*/}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "cofolding.componentName" (dict "root" . "component" "boltz") }}
+  labels:
+    {{- include "cofolding.labels" (dict "root" . "component" "boltz") | nindent 4 }}
+spec:
+  replicas: 1
+  # Recreate: the pod holds a ReadWriteOnce model cache and a GPU.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "cofolding.selectorLabels" (dict "root" . "component" "boltz") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "cofolding.labels" (dict "root" . "component" "boltz") | nindent 8 }}
+    spec:
+      {{- with include "cofolding.sharedVolumeAffinity" . }}
+      {{- . | nindent 6 }}
+      {{- end }}
+      {{- include "cofolding.imagePullSecrets" . | nindent 6 }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: aim
+          image: {{ .Values.boltz.aim.image | quote }}
+          imagePullPolicy: {{ .Values.images.pullPolicy | quote }}
+          ports:
+            - name: aim
+              containerPort: 8000
+          env:
+            - name: AIM_ID
+              value: "mit/boltz2"
+            - name: AIM_PROFILE_ID
+              value: "bentoml-mi300x-bf16-tp1-latency"
+            - name: AIM_CACHE_PATH
+              value: "/cache"
+            - name: AIM_PORT
+              value: "8000"
+            {{- range $key, $value := .Values.boltz.aim.extraEnv }}
+            - name: {{ $key }}
+              value: {{ $value | quote }}
+            {{- end }}
+          resources:
+            {{- include "cofolding.resources" .Values.boltz | nindent 12 }}
+          {{- with .Values.boltz.aim.startupProbe }}
+          startupProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.boltz.aim.livenessProbe }}
+          livenessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: cache
+              mountPath: /cache
+            - name: dshm
+              mountPath: /dev/shm
+        - name: boltz
+          image: {{ include "cofolding.image" (dict "root" . "repository" .Values.boltz.repository) | quote }}
+          imagePullPolicy: {{ .Values.images.pullPolicy | quote }}
+          ports:
+            - name: http
+              containerPort: {{ include "cofolding.containerPort" (dict "component" "boltz") }}
+          env:
+            - name: AIM_URL
+              value: "http://127.0.0.1:8000"
+            - name: BOLTZ_MAX_CONCURRENCY
+              value: {{ .Values.boltz.maxConcurrency | quote }}
+          resources:
+            {{- include "cofolding.resources" .Values.boltz.adapter | nindent 12 }}
+          {{- with .Values.boltz.adapter.startupProbe }}
+          startupProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.boltz.adapter.readinessProbe }}
+          readinessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.boltz.adapter.livenessProbe }}
+          livenessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: shared
+              mountPath: /shared
+      volumes:
+        - name: shared
+          persistentVolumeClaim:
+            claimName: {{ include "cofolding.claimName" (dict "root" . "key" "shared" "suffix" "shared") }}
+        - name: cache
+          persistentVolumeClaim:
+            claimName: {{ include "cofolding.claimName" (dict "root" . "key" "boltzCache" "suffix" "boltz-cache") }}
+        - name: dshm
+          emptyDir:
+            medium: Memory
+            sizeLimit: {{ .Values.boltz.dshm.sizeLimit }}
+{{- end }}

@@ -1,0 +1,131 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# The shared claim is ReadWriteMany by default. With ReadWriteOnce, the pods that
+# mount it besides the agent are pinned to the agent pod's node.
+suite: storage
+templates:
+  - templates/pvc.yaml
+  - templates/agent-deployment.yaml
+  - templates/configmap-mcp.yaml  # included by the agent deployment checksum
+  - templates/boltz-deployment.yaml
+  - templates/posebusters-deployment.yaml
+  - templates/interaction-profiler-deployment.yaml
+  - templates/admet-deployment.yaml
+  - templates/retrodmta-deployment.yaml
+release:
+  name: rel
+tests:
+  - it: should leave the storage class out of every claim by default
+    asserts:
+      - notExists:
+          path: spec.storageClassName
+        template: templates/pvc.yaml
+        documentIndex: 0
+      - notExists:
+          path: spec.storageClassName
+        template: templates/pvc.yaml
+        documentIndex: 1
+      - notExists:
+          path: spec.storageClassName
+        template: templates/pvc.yaml
+        documentIndex: 2
+
+  - it: should set the storage class when one is given
+    set:
+      storage.shared.storageClassName: fast
+    asserts:
+      - equal:
+          path: spec.storageClassName
+          value: fast
+        template: templates/pvc.yaml
+        documentIndex: 0
+
+  - it: should add no pod affinity for a ReadWriteMany shared claim
+    asserts:
+      - notExists:
+          path: spec.template.spec.affinity
+        template: templates/boltz-deployment.yaml
+      - notExists:
+          path: spec.template.spec.affinity
+        template: templates/posebusters-deployment.yaml
+      - notExists:
+          path: spec.template.spec.affinity
+        template: templates/interaction-profiler-deployment.yaml
+
+  - it: should pin the scorers that mount the shared claim to the agent node for ReadWriteOnce
+    set:
+      storage.shared.accessModes:
+        - ReadWriteOnce
+    asserts:
+      - equal:
+          path: spec.template.spec.affinity.podAffinity.requiredDuringSchedulingIgnoredDuringExecution
+          value:
+            - labelSelector:
+                matchLabels:
+                  app: aimsb-cofolding-agent-rel-agent
+              topologyKey: kubernetes.io/hostname
+        template: templates/boltz-deployment.yaml
+      - equal:
+          path: spec.template.spec.affinity.podAffinity.requiredDuringSchedulingIgnoredDuringExecution
+          value:
+            - labelSelector:
+                matchLabels:
+                  app: aimsb-cofolding-agent-rel-agent
+              topologyKey: kubernetes.io/hostname
+        template: templates/posebusters-deployment.yaml
+      - equal:
+          path: spec.template.spec.affinity.podAffinity.requiredDuringSchedulingIgnoredDuringExecution
+          value:
+            - labelSelector:
+                matchLabels:
+                  app: aimsb-cofolding-agent-rel-agent
+              topologyKey: kubernetes.io/hostname
+        template: templates/interaction-profiler-deployment.yaml
+      - notExists:
+          path: spec.template.spec.affinity
+        template: templates/agent-deployment.yaml
+      - notExists:
+          path: spec.template.spec.affinity
+        template: templates/admet-deployment.yaml
+      - notExists:
+          path: spec.template.spec.affinity
+        template: templates/retrodmta-deployment.yaml
+
+  - it: should reject an unknown access mode for the shared claim
+    set:
+      storage.shared.accessModes:
+        - Bogus
+    asserts:
+      - failedTemplate: {}
+        template: templates/pvc.yaml
+
+  - it: should render no shared claim and use the given name when an existing claim is set
+    set:
+      storage.shared.existingClaim: mine
+    asserts:
+      - hasDocuments:
+          count: 2
+        template: templates/pvc.yaml
+      - equal:
+          path: metadata.name
+          value: aimsb-cofolding-agent-rel-agent-state
+        template: templates/pvc.yaml
+        documentIndex: 0
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "shared")].persistentVolumeClaim.claimName
+          value: mine
+        template: templates/agent-deployment.yaml
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "shared")].persistentVolumeClaim.claimName
+          value: mine
+        template: templates/boltz-deployment.yaml
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "shared")].persistentVolumeClaim.claimName
+          value: mine
+        template: templates/posebusters-deployment.yaml
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "shared")].persistentVolumeClaim.claimName
+          value: mine
+        template: templates/interaction-profiler-deployment.yaml

@@ -1,0 +1,246 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+---
+# Step 4: Install platform components
+#
+# Installs foundational Kubernetes components:
+#   - cert-manager (certificate management)
+#   - Gateway API CRDs (networking)
+#
+# Usage:
+#   ansible-playbook playbooks/04_install_platform.yml --ask-become-pass
+#
+# Or via site.yml:
+#   ansible-playbook site.yml --tags platform --ask-become-pass
+
+- name: Install platform components
+  hosts: gpu_nodes
+  become: yes
+  gather_facts: yes
+  vars_files:
+    - ../vars/versions.yml
+    - ../vars/configuration.yml
+  vars:
+    # Use microk8s kubectl wrapper for MicroK8s, regular kubectl for K3S
+    kubectl_cmd: "{{ 'microk8s kubectl' if kubernetes_distribution == 'microk8s' else 'kubectl' }}"
+
+  tasks:
+    - name: Create kubectl wrapper for MicroK8s compatibility
+      copy:
+        dest: /usr/local/bin/kubectl
+        content: |
+          #!/bin/bash
+          exec microk8s kubectl "$@"
+        mode: '0755'
+      when: kubernetes_distribution == 'microk8s'
+      tags: [platform, setup]
+
+    - name: Check for K3S binary and existing kubectl
+      stat:
+        path: "{{ item }}"
+      loop:
+        - /usr/local/bin/k3s
+        - /usr/local/bin/kubectl
+      register: k3s_kubectl_stat
+      when: kubernetes_distribution == 'k3s'
+      tags: [platform, setup]
+
+    # A MicroK8s wrapper left by an earlier MicroK8s install (task above) is ours to replace
+    - name: Check if existing kubectl is the MicroK8s wrapper created by this blueprint
+      command: grep -qx 'exec microk8s kubectl "$@"' /usr/local/bin/kubectl
+      register: kubectl_is_microk8s_wrapper
+      changed_when: false
+      failed_when: false
+      when:
+        - kubernetes_distribution == 'k3s'
+        - k3s_kubectl_stat.results[1].stat.exists
+        - not k3s_kubectl_stat.results[1].stat.islnk
+      tags: [platform, setup]
+
+    # Only link when the K3S binary exists; never replace a real kubectl binary
+    - name: Create kubectl symlink for K3S
+      file:
+        src: /usr/local/bin/k3s
+        dest: /usr/local/bin/kubectl
+        state: link
+        force: yes
+      when:
+        - kubernetes_distribution == 'k3s'
+        - k3s_kubectl_stat.results[0].stat.exists
+        - >-
+          not k3s_kubectl_stat.results[1].stat.exists
+          or k3s_kubectl_stat.results[1].stat.islnk
+          or (kubectl_is_microk8s_wrapper.rc | default(1)) == 0
+      tags: [platform, setup]
+
+    - name: Verify external cluster access (kubectl on PATH and kubeconfig)
+      shell: command -v kubectl && kubectl version --request-timeout=10s
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      register: external_kubectl_check
+      changed_when: false
+      failed_when: false
+      when: kubernetes_distribution == 'external'
+      tags: [platform, setup]
+
+    - name: Fail if external cluster is not reachable
+      fail:
+        msg:
+          - "kubernetes_distribution is 'external', but the cluster could not be reached."
+          - "Make sure the cluster's kubectl is on the node's PATH and set"
+          - "kubeconfig_paths.external (now: {{ kubeconfig_path }}) in vars/configuration.yml."
+          - "{{ external_kubectl_check.stderr | default('') }}"
+      when:
+        - kubernetes_distribution == 'external'
+        - external_kubectl_check.rc != 0
+      tags: [platform, setup]
+
+    - name: Remove MicroK8s snap kubectl symlink when using K3S
+      file:
+        path: /snap/bin/kubectl
+        state: absent
+      when: kubernetes_distribution == 'k3s'
+      ignore_errors: yes
+      tags: [platform, setup]
+
+    - name: Install cert-manager
+      block:
+        - name: Add Jetstack Helm repository
+          shell: helm repo add jetstack https://charts.jetstack.io --force-update
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+
+        - name: Update Helm repositories
+          shell: helm repo update
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+
+        - name: Install cert-manager
+          shell: |
+            helm install cert-manager jetstack/cert-manager \
+              --namespace cert-manager \
+              --create-namespace \
+              --version {{ cert_manager_version }} \
+              --set crds.enabled=true
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          register: cert_manager_install
+          failed_when: cert_manager_install.rc != 0 and 'already exists' not in cert_manager_install.stderr and 'cannot re-use a name' not in cert_manager_install.stderr
+
+        - name: Wait for cert-manager to be ready
+          shell: kubectl wait --for=condition=ready pod -l app.kubernetes.io/instance=cert-manager -n cert-manager --timeout=300s
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+
+        - name: Verify cert-manager webhook is functional
+          shell: |
+            set -e
+            # Always clean up the test namespace, even on failure; the exit status is preserved
+            trap 'kubectl delete namespace cert-manager-test --ignore-not-found' EXIT
+            # Create test namespace
+            kubectl create namespace cert-manager-test --dry-run=client -o yaml | kubectl apply -f -
+            # Create test issuer
+            cat <<EOF | kubectl apply -f -
+            apiVersion: cert-manager.io/v1
+            kind: Issuer
+            metadata:
+              name: test-selfsigned
+              namespace: cert-manager-test
+            spec:
+              selfSigned: {}
+            EOF
+            # Create test certificate - this validates webhook is responding
+            cat <<EOF | kubectl apply -f -
+            apiVersion: cert-manager.io/v1
+            kind: Certificate
+            metadata:
+              name: test-cert
+              namespace: cert-manager-test
+            spec:
+              secretName: test-cert-tls
+              duration: 1h
+              issuerRef:
+                name: test-selfsigned
+                kind: Issuer
+              dnsNames:
+                - test.example.com
+            EOF
+            # Verify certificate was accepted
+            kubectl get certificate test-cert -n cert-manager-test
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          register: webhook_test
+          retries: 12
+          delay: 10
+          until: webhook_test.rc == 0
+
+        - name: Display cert-manager status
+          debug:
+            msg: "cert-manager {{ cert_manager_version }} installed and webhook verified"
+      tags: [platform, cert-manager, k3s-cluster-component]
+
+    - name: Install Gateway API
+      block:
+        # Gateway API CRDs may already be installed by something else, e.g. the
+        # Traefik that K3s bundles. Installing an older version on top is
+        # rejected by the safe-upgrades admission policy, so only install when
+        # the CRDs are missing or older than gateway_api_version.
+        - name: Detect installed Gateway API version
+          shell: >-
+            kubectl get crd httproutes.gateway.networking.k8s.io
+            -o jsonpath='{.metadata.annotations.gateway\.networking\.k8s\.io/bundle-version}'
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          register: gateway_api_installed
+          changed_when: false
+          failed_when: false
+
+        - name: Decide whether Gateway API CRDs need installing
+          set_fact:
+            gateway_api_installed_version: "{{ gateway_api_installed.stdout | regex_search('[0-9]+\\.[0-9]+\\.[0-9]+') | default('', true) }}"
+            gateway_api_target_version: "{{ gateway_api_version | regex_search('[0-9]+\\.[0-9]+\\.[0-9]+') }}"
+
+        - name: Set Gateway API install flag
+          set_fact:
+            gateway_api_needs_install: "{{ gateway_api_installed_version == '' or gateway_api_installed_version is version(gateway_api_target_version, '<') }}"
+
+        - name: Report existing Gateway API CRDs
+          debug:
+            msg: >-
+              {{ 'Gateway API CRDs not found - installing ' ~ gateway_api_version
+                 if gateway_api_installed_version == ''
+                 else 'Gateway API CRDs v' ~ gateway_api_installed_version ~ ' found; '
+                      ~ ('older than ' ~ gateway_api_version ~ ' - upgrading'
+                         if gateway_api_needs_install
+                         else 'already >= ' ~ gateway_api_version ~ ' - skipping install') }}
+
+        - name: Apply Gateway API CRDs
+          shell: |
+            kubectl apply -f https://github.com/kubernetes-sigs/gateway-api/releases/download/{{ gateway_api_version }}/standard-install.yaml
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          register: gateway_api_install
+          failed_when: gateway_api_install.rc != 0 and 'already exists' not in gateway_api_install.stderr
+          when: gateway_api_needs_install | bool
+
+        - name: Wait for Gateway API CRDs to be established
+          shell: |
+            kubectl wait --for=condition=Established crd httproutes.gateway.networking.k8s.io --timeout=60s
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          ignore_errors: yes
+
+        - name: Display Gateway API status
+          debug:
+            msg: "Gateway API CRDs ready (v{{ gateway_api_target_version if gateway_api_needs_install else gateway_api_installed_version }})"
+      tags: [platform, gateway-api, k3s-cluster-component]
+
+    - name: Display platform components summary
+      debug:
+        msg:
+          - "Platform components installed:"
+          - "  - cert-manager: {{ cert_manager_version }}"
+          - "  - Gateway API: v{{ gateway_api_target_version if gateway_api_needs_install else gateway_api_installed_version }}"
+      tags: [platform, k3s-cluster-component]

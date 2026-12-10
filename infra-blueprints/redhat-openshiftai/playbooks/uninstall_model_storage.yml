@@ -1,0 +1,58 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+---
+# Remove the model cache storage created by playbooks/04_setup_model_storage.yml.
+# Run after uninstall_model_deployments.yml (running model pods mount the PVC).
+#
+#   lvms         - PVC, LVMCluster and LVMS Operator (uninstall_lvms_storage.yml);
+#                  the model cache data on the LVMS volume is lost
+#   nfs          - PVC and PersistentVolume; the data on the NFS export is kept
+#   storageclass - PVC; whether the data is kept depends on the StorageClass reclaim policy
+#   none         - nothing to do
+#
+# Usage:
+#   ansible-playbook playbooks/uninstall_model_storage.yml
+
+- name: Remove model cache on LVMS
+  import_playbook: uninstall_lvms_storage.yml
+  when: model_storage_backend == 'lvms'
+
+- name: Remove model cache PVC (NFS or StorageClass)
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - ../vars/configuration.yml
+  environment:
+    KUBECONFIG: "{{ kubeconfig_path }}"
+  tasks:
+    - name: Remove PVC and PersistentVolume
+      when: model_storage_backend in ['nfs', 'storageclass']
+      block:
+        - name: Delete model cache PVC
+          ansible.builtin.command: >
+            oc delete pvc {{ ai_model_cache_pvc_name }} -n {{ ai_namespace }}
+            --ignore-not-found=true --timeout=120s
+          register: pvc_delete
+          changed_when: "'deleted' in pvc_delete.stdout"
+
+        - name: Delete NFS PersistentVolume (the data on the export is kept)
+          ansible.builtin.command: oc delete pv {{ ai_model_cache_pvc_name }}-pv --ignore-not-found=true --timeout=120s
+          register: pv_delete
+          changed_when: "'deleted' in pv_delete.stdout"
+          when: model_storage_backend == 'nfs'
+
+        - name: Show result
+          ansible.builtin.debug:
+            msg: "Removed {{ ai_namespace }}/{{ ai_model_cache_pvc_name }}{{ ' and PersistentVolume ' + ai_model_cache_pvc_name + '-pv' if model_storage_backend == 'nfs' else '' }}"
+
+    # Extra StorageClass created by 04_setup_model_storage.yml (with lvms it is removed by
+    # uninstall_lvms_storage.yml). Deleting a StorageClass does not touch existing volumes.
+    - name: Delete the extra StorageClass created by this blueprint
+      ansible.builtin.command: >
+        oc delete storageclass -l app.kubernetes.io/managed-by=redhat-openshiftai-blueprint
+        --ignore-not-found=true
+      register: extra_sc_delete
+      changed_when: "'deleted' in extra_sc_delete.stdout"
+      when: model_storage_backend == 'storageclass'

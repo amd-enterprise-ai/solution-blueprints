@@ -1,0 +1,10 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# CPU-only PyTorch. The service runs on CPU nodes, so the default CUDA/ROCm
+# wheels would add several GB for nothing. The index URL must stay on the first
+# line: it applies to the whole file.
+--index-url https://download.pytorch.org/whl/cpu
+
+torch==2.7.1

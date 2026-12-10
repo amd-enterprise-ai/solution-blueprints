@@ -1,0 +1,54 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+{{- if .Values.admet.enabled }}
+{{/*
+General ADMET predictor. Off by default: AMD publishes no image for it, so
+`admet.image` must name an image you built and pushed yourself. The values schema
+rejects `enabled: true` with an empty image.
+
+No /shared mount: this service scores SMILES strings only and never reads a
+structure file, which matches the source deployment.
+*/}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "cofolding.componentName" (dict "root" . "component" "admet") }}
+  labels:
+    {{- include "cofolding.labels" (dict "root" . "component" "admet") | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "cofolding.selectorLabels" (dict "root" . "component" "admet") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "cofolding.labels" (dict "root" . "component" "admet") | nindent 8 }}
+    spec:
+      {{- include "cofolding.imagePullSecrets" . | nindent 6 }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: admet
+          image: {{ .Values.admet.image | quote }}
+          imagePullPolicy: {{ .Values.images.pullPolicy | quote }}
+          ports:
+            - name: http
+              containerPort: {{ include "cofolding.containerPort" (dict "component" "admet") }}
+          resources:
+            {{- include "cofolding.resources" .Values.admet | nindent 12 }}
+          {{- with .Values.admet.startupProbe }}
+          startupProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.admet.readinessProbe }}
+          readinessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.admet.livenessProbe }}
+          livenessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+{{- end }}

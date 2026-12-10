@@ -27,7 +27,12 @@ class DemoDataset:
     def __init__(self, csv_path: str, identity_path: str | None = None) -> None:
         tx_path = _resolve(csv_path)
         if not tx_path.exists():
-            raise FileNotFoundError(f"Transaction CSV not found at {tx_path}")
+            raise FileNotFoundError(
+                f"Transaction CSV not found at {tx_path}. The middleware reads it from "
+                f"DEMO_CSV_PATH (Helm value middleware.demoCsvPath). If the chart is set to "
+                f"fetch the dataset from Hugging Face, check the download-transactions "
+                f"initContainer logs — a failed or unauthenticated download leaves this path empty."
+            )
         df = pd.read_csv(tx_path, nrows=MAX_DEMO_ROWS if MAX_DEMO_ROWS > 0 else None)
 
         if identity_path:

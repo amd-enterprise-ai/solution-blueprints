@@ -1,0 +1,18 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+apiVersion: dscinitialization.opendatahub.io/v2
+kind: DSCInitialization
+metadata:
+  name: default-dsci
+  # Applied by playbooks/02_install_ai_components.yml after the rhods-operator CSV succeeds
+spec:
+  applicationsNamespace: redhat-ods-applications
+  monitoring:
+    managementState: Managed
+    namespace: redhat-ods-monitoring
+  # No serviceMesh block: RHOAI 3.x removed it from DSCI. The dashboard gateway
+  # (see gatewayconfig.yaml) uses OpenShift's built-in Gateway API controller.
+  trustedCABundle:
+    managementState: Managed

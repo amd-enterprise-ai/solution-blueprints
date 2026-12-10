@@ -1,0 +1,31 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# Model weights and third-party sources fetched at build time
+models/
+REINVENT4/
+boltz2/
+data/
+*.prior
+
+# Container and image artifacts
+*.sif
+*.sqsh
+
+# Python environments
+.venv/
+__pycache__/
+.pytest_cache/
+
+# Web UI build artifacts. package-lock.json IS committed: the image build runs
+# `npm ci`, which needs it.
+services/ui/frontend/node_modules/
+services/ui/frontend/dist/
+# The root .gitignore ignores lib/; the UI source directory of that name is code.
+!services/ui/frontend/src/lib/
+
+# Helm build artifacts
+charts/
+Chart.lock
+*.tgz

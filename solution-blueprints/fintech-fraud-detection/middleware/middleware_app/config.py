@@ -21,6 +21,9 @@ IDENTITY_CSV_PATH: str = os.getenv("IDENTITY_CSV_PATH", "data/test_identity.csv"
 # Backend orchestrator URL; empty = fake/demo scoring mode
 WORKER_URL: str = os.getenv("WORKER_URL", "")
 
+# Display name for the UI, sourced from the chart's com.amd.aim.title annotation
+APP_TITLE: str = os.getenv("APP_TITLE", "FinTech Fraud Detection")
+
 # How often to emit a new scored transaction (milliseconds)
 STREAM_INTERVAL_MS: int = int(os.getenv("STREAM_INTERVAL_MS", "750"))
 

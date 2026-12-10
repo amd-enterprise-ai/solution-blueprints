@@ -1,0 +1,42 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# AIM Engine deployment for Meta Llama 3.3 70B Instruct model (AMD public image)
+# Deploy via: kubectl apply -f meta-llama-3-3-70b.yaml
+#
+# Prerequisites:
+#   - AIM Engine installed (aim-system namespace)
+#   - blueprints namespace (created by the infra playbooks, with hf-token and registry secrets)
+#   - NFS storage class configured
+#   - Traefik ingress controller (K3S built-in, MicroK8s addon)
+#   - hf-token secret REQUIRED (Llama models are gated) in the blueprints namespace
+#
+# Create HuggingFace token secret (REQUIRED):
+#   kubectl create secret generic hf-token --from-literal=token=<your-token>
+#
+# Note: You must accept the Llama license on huggingface.co before downloading.
+# This uses the public AMD Enterprise AI image - no Docker registry secret required.
+#
+# Access via Ingress: KServe creates a Traefik Ingress automatically, with host
+# <aimservice-name>.<namespace>.<kserve_ingress_domain> (see vars/configuration.yml).
+# Add to /etc/hosts: <node-ip> meta-llama-3-3-70b.blueprints.local
+#   curl http://meta-llama-3-3-70b.blueprints.local/v1/models
+---
+apiVersion: aim.eai.amd.com/v1alpha2
+kind: AIMService
+metadata:
+  name: meta-llama-3-3-70b
+  namespace: blueprints
+spec:
+  model:
+    image: docker.io/amdenterpriseai/aim-meta-llama-llama-3-3-70b-instruct:0.11.1
+  profile:
+    selector:
+      minimumType: unoptimized
+  env:
+    - name: HF_TOKEN
+      valueFrom:
+        secretKeyRef:
+          name: hf-token
+          key: token

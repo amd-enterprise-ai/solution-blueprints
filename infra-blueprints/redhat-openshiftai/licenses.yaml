@@ -1,0 +1,25 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# Third-party components that this infra blueprint installs or deploys.
+# Mirrors the "Third-party Components" table in docs/README.md.
+#
+# This blueprint is Ansible automation, not a Helm chart, so utils/check-licenses.py
+# (which scans solution-blueprints/ only) does not read this file.
+
+components:
+  - name: KServe
+    spdx: Apache-2.0
+  - name: AMD GPU Operator
+    spdx: Apache-2.0
+  - name: AMD Device Metrics Exporter
+    spdx: Apache-2.0
+  - name: Kernel Module Management Operator
+    spdx: Apache-2.0
+  - name: Node Feature Discovery Operator
+    spdx: Apache-2.0
+  - name: LVM Storage (LVMS) Operator
+    spdx: Apache-2.0
+  - name: Ansible
+    spdx: GPL-3.0-or-later

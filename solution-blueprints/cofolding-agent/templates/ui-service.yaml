@@ -1,0 +1,27 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+{{- if .Values.ui.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "cofolding.componentName" (dict "root" . "component" "ui") }}
+  labels:
+    {{- include "cofolding.labels" (dict "root" . "component" "ui") | nindent 4 }}
+  {{- with .Values.ui.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .Values.ui.service.type }}
+  ports:
+    - name: http
+      port: 80
+      targetPort: {{ include "cofolding.containerPort" (dict "component" "ui") }}
+      {{- if and (eq .Values.ui.service.type "NodePort") .Values.ui.service.nodePort }}
+      nodePort: {{ .Values.ui.service.nodePort }}
+      {{- end }}
+  selector:
+    {{- include "cofolding.selectorLabels" (dict "root" . "component" "ui") | nindent 4 }}
+{{- end }}

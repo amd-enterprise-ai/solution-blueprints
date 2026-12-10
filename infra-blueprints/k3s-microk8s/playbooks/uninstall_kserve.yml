@@ -1,0 +1,230 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+---
+# Uninstall KServe
+#
+# Removes KServe components:
+#   - Deletes InferenceServices (if not keeping CRDs)
+#   - Removes KServe controller
+#   - Removes KServe CRDs (optional), clearing finalizers that would otherwise
+#     block the deletion once the controller is gone
+#
+# Note: AIM Engine recreates the InferenceService of every running AIMService.
+# For a clean uninstall, remove the AIMServices first (kubectl delete aimservice -A --all)
+# or uninstall AIM Engine before KServe.
+#
+# Usage:
+#   ansible-playbook playbooks/uninstall_kserve.yml --ask-become-pass
+#
+# To keep CRDs (safer, prevents accidental data loss):
+#   ansible-playbook playbooks/uninstall_kserve.yml --ask-become-pass -e keep_crds=true
+#
+# To skip confirmation:
+#   ansible-playbook playbooks/uninstall_kserve.yml --ask-become-pass -e skip_confirmation=true
+
+- name: Uninstall KServe
+  hosts: gpu_nodes
+  become: yes
+  gather_facts: yes
+  vars_files:
+    - ../vars/versions.yml
+    - ../vars/configuration.yml
+  vars:
+    keep_crds: false
+    skip_confirmation: false
+
+  tasks:
+    - name: Warn about KServe resources
+      debug:
+        msg:
+          - "WARNING: This will uninstall KServe"
+          - "Existing InferenceServices will be affected"
+          - "Set keep_crds=true to preserve CRDs and resources"
+          - ""
+          - "Current setting: keep_crds={{ keep_crds }}"
+
+    - name: Pause for confirmation
+      pause:
+        prompt: "Press ENTER to continue or Ctrl+C to abort"
+      when: not (skip_confirmation | default(false) | bool)
+
+    - name: List KServe resources before deletion
+      block:
+        - name: Check for InferenceServices
+          shell: kubectl get inferenceservice -A
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          register: inference_services
+          ignore_errors: yes
+          changed_when: false
+
+        - name: Display InferenceServices
+          debug:
+            msg: "{{ inference_services.stdout_lines }}"
+          when: inference_services.rc == 0
+
+        - name: Check for ServingRuntimes
+          shell: kubectl get servingruntime -A
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          register: serving_runtimes
+          ignore_errors: yes
+          changed_when: false
+
+        - name: Display ServingRuntimes
+          debug:
+            msg: "{{ serving_runtimes.stdout_lines }}"
+          when: serving_runtimes.rc == 0
+
+    - name: Delete KServe resources (if not keeping CRDs)
+      block:
+        - name: Delete all InferenceServices
+          shell: kubectl delete inferenceservice --all -A --timeout=120s
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          ignore_errors: yes
+
+        - name: Delete all ServingRuntimes
+          shell: kubectl delete servingruntime --all -A --timeout=60s
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          ignore_errors: yes
+
+        - name: Delete all ClusterServingRuntimes
+          shell: kubectl delete clusterservingruntime --all --timeout=60s
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          ignore_errors: yes
+
+        - name: Wait for resources to be deleted
+          pause:
+            seconds: 10
+      when: not keep_crds
+
+    - name: Uninstall KServe Helm release
+      shell: helm uninstall kserve --namespace kserve
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      register: kserve_uninstall
+      failed_when: kserve_uninstall.rc != 0 and 'not found' not in kserve_uninstall.stderr
+      ignore_errors: yes
+
+    - name: Uninstall KServe CRDs Helm release
+      shell: helm uninstall kserve-crd --namespace kserve
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      register: kserve_crd_uninstall
+      failed_when: kserve_crd_uninstall.rc != 0 and 'not found' not in kserve_crd_uninstall.stderr
+      ignore_errors: yes
+      when: not keep_crds
+
+    # The KServe controller is already gone at this point, so nothing is left to
+    # remove the finalizers on KServe resources. A resource that still exists
+    # (for example an InferenceService that AIM Engine recreated while the
+    # uninstall was running) would block the CRD deletion forever. So: start the
+    # CRD deletion without waiting, clear the finalizers, then wait for it to finish.
+    - name: Remove KServe CRDs (if not keeping)
+      block:
+        - name: Start KServe CRD deletion (without waiting)
+          shell: |
+            kubectl get crd -o name | grep -E "\.kserve\.io$" | xargs -r kubectl delete --wait=false
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          ignore_errors: yes
+
+        - name: Clear finalizers on remaining KServe resources
+          shell: |
+            for crd in $(kubectl get crd -o name | grep -E "\.kserve\.io$" | sed 's|.*/||'); do
+              kubectl get "$crd" -A -o jsonpath='{range .items[*]}{.metadata.namespace}{"/"}{.metadata.name}{"\n"}{end}' 2>/dev/null | while IFS=/ read -r ns name; do
+                [ -z "$name" ] && continue
+                if [ -n "$ns" ]; then
+                  kubectl patch "$crd" "$name" -n "$ns" --type=merge -p '{"metadata":{"finalizers":[]}}' || true
+                else
+                  kubectl patch "$crd" "$name" --type=merge -p '{"metadata":{"finalizers":[]}}' || true
+                fi
+              done
+            done
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          ignore_errors: yes
+
+        - name: Wait for KServe CRDs to be deleted
+          shell: |
+            crds=$(kubectl get crd -o name | grep -E "\.kserve\.io$" || true)
+            [ -z "$crds" ] && exit 0
+            echo "$crds" | xargs kubectl wait --for=delete --timeout=120s
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          register: kserve_crd_wait
+          failed_when: false
+          changed_when: false
+
+        - name: Warn if KServe CRDs are still present
+          debug:
+            msg: "WARNING: some KServe CRDs are still being deleted: {{ kserve_crd_wait.stderr | default('') }}"
+          when: kserve_crd_wait.rc != 0
+      when: not keep_crds
+
+    - name: Clean up kserve namespace
+      block:
+        - name: Delete finalizers from stuck resources
+          shell: |
+            for resource in $(kubectl api-resources --verbs=list --namespaced -o name 2>/dev/null | grep -i kserve); do
+              kubectl get $resource -n kserve -o name 2>/dev/null | while read obj; do
+                kubectl patch $obj -n kserve -p '{"metadata":{"finalizers":[]}}' --type=merge 2>/dev/null || true
+              done
+            done
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          ignore_errors: yes
+
+        - name: Delete kserve namespace
+          shell: kubectl delete namespace kserve --timeout=120s
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          register: namespace_delete
+          failed_when: namespace_delete.rc != 0 and 'not found' not in namespace_delete.stderr
+          ignore_errors: yes
+
+    - name: Clean up KServe values file
+      file:
+        path: /tmp/kserve-values.yaml
+        state: absent
+      ignore_errors: yes
+
+    - name: Verify uninstallation
+      block:
+        - name: Check remaining KServe resources
+          shell: kubectl get all -n kserve 2>/dev/null || echo "Namespace deleted"
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          register: remaining_resources
+          changed_when: false
+          ignore_errors: yes
+
+        - name: Display remaining resources
+          debug:
+            msg: "{{ remaining_resources.stdout_lines }}"
+
+        - name: Check remaining CRDs
+          shell: kubectl get crd | grep -E "kserve|serving.kserve" || echo "No KServe CRDs found"
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          register: remaining_crds
+          changed_when: false
+          ignore_errors: yes
+
+        - name: Display remaining CRDs
+          debug:
+            msg: "{{ remaining_crds.stdout_lines }}"
+
+    - name: Display uninstall summary
+      debug:
+        msg:
+          - "KServe uninstallation complete"
+          - "CRDs preserved: {{ keep_crds }}"
+          - ""
+          - "To reinstall, run:"
+          - "  ansible-playbook playbooks/07_install_kserve.yml --ask-become-pass"

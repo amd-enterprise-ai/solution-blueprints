@@ -1,0 +1,20 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+{{- if .Values.boltz.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "cofolding.componentName" (dict "root" . "component" "boltz") }}
+  labels:
+    {{- include "cofolding.labels" (dict "root" . "component" "boltz") | nindent 4 }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 80
+      targetPort: {{ include "cofolding.containerPort" (dict "component" "boltz") }}
+  selector:
+    {{- include "cofolding.selectorLabels" (dict "root" . "component" "boltz") | nindent 4 }}
+{{- end }}

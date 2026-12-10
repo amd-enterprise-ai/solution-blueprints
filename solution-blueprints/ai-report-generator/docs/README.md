@@ -12,6 +12,8 @@ SPDX-License-Identifier: MIT
 
 This Solution Blueprint illustrates how automated technical report generation can be implemented using AMD Inference Microservices (AIMs). It employs a multi-stage LLM workflow with integrated web research, where the system plans, researches, writes, and compiles content to produce comprehensive, evidence-based technical documents on any topic.
 
+AI Report Generator was previously published as Report Generation Engine (chart `aimsb-report-generation-engine`).
+
 The blueprint follows a four-stage pipeline:
 
 - **Planning**: Generates search queries and creates a section outline

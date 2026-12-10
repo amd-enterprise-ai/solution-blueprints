@@ -1,0 +1,39 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# AIM Engine deployment for OpenAI GPT-OSS 20B model (AMD public image)
+# Deploy via: kubectl apply -f openai-gpt-oss-20b.yaml
+#
+# Prerequisites:
+#   - AIM Engine installed (aim-system namespace)
+#   - blueprints namespace (created by the infra playbooks, with hf-token and registry secrets)
+#   - NFS storage class configured
+#   - Traefik ingress controller (K3S built-in, MicroK8s addon)
+#   - hf-token secret created (optional) in the blueprints namespace
+#
+# This uses the public AMD Enterprise AI image - no Docker registry secret required.
+#
+# Access via Ingress: KServe creates a Traefik Ingress automatically, with host
+# <aimservice-name>.<namespace>.<kserve_ingress_domain> (see vars/configuration.yml).
+# Add to /etc/hosts: <node-ip> openai-gpt-oss-20b.blueprints.local
+#   curl http://openai-gpt-oss-20b.blueprints.local/v1/models
+---
+apiVersion: aim.eai.amd.com/v1alpha2
+kind: AIMService
+metadata:
+  name: openai-gpt-oss-20b
+  namespace: blueprints
+spec:
+  model:
+    image: docker.io/amdenterpriseai/aim-openai-gpt-oss-20b:0.11.1
+  profile:
+    selector:
+      minimumType: unoptimized
+  env:
+    - name: HF_TOKEN
+      valueFrom:
+        secretKeyRef:
+          name: hf-token
+          key: token
+          optional: true

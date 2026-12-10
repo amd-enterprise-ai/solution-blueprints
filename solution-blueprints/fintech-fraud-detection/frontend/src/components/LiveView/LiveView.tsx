@@ -8,6 +8,7 @@ import { ThresholdSlider } from "../ThresholdSlider/ThresholdSlider";
 import { MetricsStrip } from "../MetricsStrip/MetricsStrip";
 import { TransactionTable } from "../TransactionTable/TransactionTable";
 import { FraudDrawer } from "../FraudDrawer/FraudDrawer";
+import { TestTransaction } from "../TestTransaction/TestTransaction";
 import type { StreamEventsState } from "../../hooks/useStreamEvents";
 import type { ScoredTransaction, Thresholds } from "../../types/api";
 import { computeMetrics } from "../../utils/computeMetrics";
@@ -40,12 +41,17 @@ export function LiveView({ stream }: LiveViewProps) {
       <div className={styles.view}>
         <ThresholdSlider review={thresholds.review} fraud={thresholds.fraud} onChange={setThresholds} />
 
+        <TestTransaction selectedId={selected?.transaction_id ?? null} onScored={setSelected} />
+
         <MetricsStrip m={metrics} />
 
         <div className={styles.cols}>
           <div className={styles.pane}>
             <div className={styles.paneHead}>
-              <span className={styles.paneTitle}>Live Transaction Stream</span>
+              <div className={styles.paneHeadText}>
+                <span className={styles.paneTitle}>Live Transaction Stream</span>
+                <span className={styles.paneSub}>Every transaction, as it is scored — approved, held, or blocked</span>
+              </div>
             </div>
             <div className={styles.tableWrap}>
               <TransactionTable
@@ -61,7 +67,12 @@ export function LiveView({ stream }: LiveViewProps) {
 
           <div className={styles.pane}>
             <div className={styles.paneHead}>
-              <span className={styles.paneTitle}>Review Queue</span>
+              <div className={styles.paneHeadText}>
+                <span className={styles.paneTitle}>Review Queue</span>
+                <span className={styles.paneSub}>
+                  Just the ones that were not approved — a caseload for a human analyst
+                </span>
+              </div>
               <span className={styles.pillCount}>
                 <span className={styles.pillDot} />
                 {fraudQueue.length} flagged
@@ -80,7 +91,12 @@ export function LiveView({ stream }: LiveViewProps) {
           </div>
         </div>
 
-        <FraudDrawer transaction={selected} fraudThreshold={thresholds.fraud} onClose={() => setSelected(null)} />
+        <FraudDrawer
+          transaction={selected}
+          reviewThreshold={thresholds.review}
+          fraudThreshold={thresholds.fraud}
+          onClose={() => setSelected(null)}
+        />
       </div>
     </TooltipProvider>
   );

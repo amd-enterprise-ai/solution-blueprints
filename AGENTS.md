@@ -17,6 +17,8 @@ file there.
 - `aimcharts/` — reusable AIM Helm subcharts (`aimchart-llm`, `aimchart-embedding`, ...).
 - `solution-blueprints/` — complete applications, one Helm chart each (`aimsb-<name>`). `_scaffold/` is the template.
 - `platform-blueprints/` — single-machine, non-Helm deployments. The Helm rules and skills below do not apply.
+- `infra-blueprints/` — Ansible deployments that prepare a cluster for Solution Blueprints. The Helm rules and skills
+  below do not apply.
 - `utils/` — generators, CI checks and their tests (`utils/tests/`).
 - `tests/` — Robot Framework integration tests, one folder per blueprint.
 
@@ -58,6 +60,8 @@ local chart on a GPU cluster, use the `solution-blueprints-deploy-beacon` skill.
   pre-commit hook adds it automatically.
 - **Reuse `aimcharts/`** (e.g. `aimchart-llm` with its URL helper) instead of writing LLM/embedding deployments.
 - **Support `existingService`** so users can point a blueprint at an already deployed AIM.
+- **UI:** Solution Blueprint web UIs must be React (see `solution-blueprints/agentic-rag`)
+  and reuse colors/styles from `solution-blueprints/_scaffold/branding/`.
 - **Resource names** use `{{ include "release.fullname" . }}-<resource-type>`. When the slug is too long to fit
   Kubernetes' 63-character name limit, the full name may use a short form of it that keeps the `aimsb-` prefix and the
   release name (e.g. `aimsb-cda-<release>`).

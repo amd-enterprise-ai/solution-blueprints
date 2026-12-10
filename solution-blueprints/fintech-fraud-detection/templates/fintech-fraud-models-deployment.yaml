@@ -1,0 +1,86 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "fintech.complexName" . }}-models
+  labels:
+    {{- include "fintech.labels" . | nindent 4 }}
+    app: {{ include "fintech.complexName" . }}-models
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels:
+      app: {{ include "fintech.complexName" . }}-models
+  template:
+    metadata:
+      labels:
+        app: {{ include "fintech.complexName" . }}-models
+    spec:
+      {{- include "fintech.imagePullSecrets" . | nindent 6 }}
+      initContainers:
+        - name: download-artifacts
+          image: {{ .Values.artifacts.initImage }}
+          command:
+            - sh
+            - -c
+            - |
+              pip install -q huggingface_hub && \
+              [ -f /app/artifacts/.download_complete ] || \
+              (hf download {{ .Values.artifacts.models.hfRepo }} --local-dir /app/artifacts && \
+              touch /app/artifacts/.download_complete)
+          env:
+            {{- include "fintech.hfTokenEnv" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.resources.artifactsInit | nindent 12 }}
+          volumeMounts:
+            - name: artifacts
+              mountPath: /app/artifacts
+      containers:
+        - name: models
+          image: "{{ .Values.images.models.repository }}:{{ tpl .Values.images.models.tag . }}"
+          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.ports.models }}
+              protocol: TCP
+          env:
+            - name: PORT
+              value: {{ .Values.ports.models | quote }}
+            {{- range $key, $value := .Values.env_vars.models }}
+            - name: {{ $key }}
+              value: {{ $value | quote }}
+            {{- end }}
+          resources:
+            {{- include "fintech.modelResources" (dict "resources" .Values.resources.models "root" .) | nindent 12 }}
+          volumeMounts:
+            - name: artifacts
+              mountPath: /app/artifacts
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: {{ .Values.ports.models }}
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: {{ .Values.ports.models }}
+            periodSeconds: 10
+            timeoutSeconds: 5
+            successThreshold: 1
+            failureThreshold: 12
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: {{ .Values.ports.models }}
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 6
+      volumes:
+        - name: artifacts
+          persistentVolumeClaim:
+            claimName: {{ include "fintech.complexName" . }}-models-artifacts

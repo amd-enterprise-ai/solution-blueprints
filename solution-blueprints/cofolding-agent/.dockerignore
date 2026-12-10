@@ -1,0 +1,46 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# Build context for the agent, boltz and interaction-profiler images is this
+# directory (see docker/build.yaml). Keep out everything no Dockerfile COPYs.
+#
+# Docker matches these patterns against the whole path from the context root, so
+# a nested directory needs the `**/` form. Plain `__pycache__/` would only match
+# a top-level one and would miss packages/reinvent4_mcp/__pycache__.
+#
+# Do NOT add packages/, services/ or models/: the Dockerfiles COPY from all
+# three.
+
+# Python caches and build leftovers
+__pycache__/
+**/__pycache__/
+*.pyc
+**/*.pyc
+*.pyo
+**/*.pyo
+.pytest_cache/
+**/.pytest_cache/
+*.egg-info/
+**/*.egg-info/
+.venv/
+**/.venv/
+
+# Web UI build artifacts. The ui image runs `npm ci` and `npm run build`
+# itself, so a local node_modules would only be copied over the one the image
+# just installed - with host-built native binaries in it.
+**/node_modules/
+services/ui/frontend/dist/
+
+# Not used by any image
+examples/
+docs/
+templates/
+
+# Helm build artifacts
+charts/
+Chart.lock
+*.tgz
+
+# Version control
+.git/

@@ -1,0 +1,224 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+---
+# Uninstall Platform Components
+#
+# Removes platform components:
+#   - cert-manager
+#   - Gateway API CRDs (only with -e remove_gateway_api_crds=true; they may be
+#     shared with other components such as K3s Traefik, and deleting them also
+#     deletes every Gateway/HTTPRoute in the cluster)
+#
+# Usage:
+#   ansible-playbook playbooks/uninstall_platform.yml --ask-become-pass
+#
+# To skip confirmation:
+#   ansible-playbook playbooks/uninstall_platform.yml --ask-become-pass -e skip_confirmation=true
+#
+# IMPORTANT: Run this AFTER uninstalling AIM, KServe, and GPU Operator
+# as they may depend on cert-manager for certificate management.
+
+- name: Uninstall Platform Components
+  hosts: gpu_nodes
+  become: yes
+  gather_facts: yes
+  vars_files:
+    - ../vars/versions.yml
+    - ../vars/configuration.yml
+  vars:
+    skip_confirmation: false
+    remove_gateway_api_crds: false
+
+  tasks:
+    - name: Warn about platform component removal
+      debug:
+        msg:
+          - "WARNING: This will uninstall platform components"
+          - "  - cert-manager"
+          - "  - Gateway API CRDs: {{ 'REMOVED (remove_gateway_api_crds=true)' if remove_gateway_api_crds | bool else 'preserved (set -e remove_gateway_api_crds=true to remove)' }}"
+          - ""
+          - "Ensure AIM, KServe, and GPU Operator are uninstalled first!"
+          - "These components may depend on cert-manager."
+
+    - name: Pause for confirmation
+      pause:
+        prompt: "Press ENTER to continue or Ctrl+C to abort"
+      when: not (skip_confirmation | default(false) | bool)
+
+    - name: Check for dependent components
+      block:
+        - name: Check if AIM Engine is installed
+          shell: helm list -n aim-system | grep -q aim-engine
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          register: aim_check
+          failed_when: false
+          changed_when: false
+
+        - name: Warn if AIM Engine is still installed
+          debug:
+            msg: "WARNING: AIM Engine is still installed. Uninstall it first with: ansible-playbook playbooks/uninstall_aim.yml --ask-become-pass"
+          when: aim_check.rc == 0
+
+        - name: Check if KServe is installed
+          shell: helm list -n kserve | grep -q kserve
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          register: kserve_check
+          failed_when: false
+          changed_when: false
+
+        - name: Warn if KServe is still installed
+          debug:
+            msg: "WARNING: KServe is still installed. Uninstall it first with: ansible-playbook playbooks/uninstall_kserve.yml --ask-become-pass"
+          when: kserve_check.rc == 0
+
+        - name: Check if GPU Operator is installed
+          shell: helm list -n kube-amd-gpu | grep -q gpu-operator
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          register: gpu_op_check
+          failed_when: false
+          changed_when: false
+
+        - name: Warn if GPU Operator is still installed
+          debug:
+            msg: "WARNING: GPU Operator is still installed. Uninstall it first with: ansible-playbook playbooks/uninstall_gpu_operator.yml --ask-become-pass"
+          when: gpu_op_check.rc == 0
+
+    - name: Uninstall Gateway API
+      block:
+        - name: Delete Gateway API CRDs
+          shell: |
+            kubectl delete -f https://github.com/kubernetes-sigs/gateway-api/releases/download/{{ gateway_api_version }}/standard-install.yaml
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          register: gateway_api_delete
+          failed_when: gateway_api_delete.rc != 0 and 'not found' not in gateway_api_delete.stderr
+          ignore_errors: yes
+
+        - name: Delete remaining Gateway API CRDs
+          shell: |
+            kubectl get crd | grep -E "gateway.networking.k8s.io" | awk '{print $1}' | xargs -r kubectl delete crd
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          ignore_errors: yes
+
+        - name: Display Gateway API removal status
+          debug:
+            msg: "Gateway API CRDs removed"
+      when: remove_gateway_api_crds | bool
+      tags: [platform, gateway-api]
+
+    - name: Uninstall cert-manager
+      block:
+        - name: Check for Certificate resources
+          shell: kubectl get certificate -A
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          register: certificates
+          ignore_errors: yes
+          changed_when: false
+
+        - name: Display existing Certificates
+          debug:
+            msg: "{{ certificates.stdout_lines }}"
+          when: certificates.rc == 0 and certificates.stdout != ""
+
+        - name: Delete all Certificate resources
+          shell: kubectl delete certificate --all -A --timeout=60s
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          ignore_errors: yes
+
+        - name: Delete all CertificateRequest resources
+          shell: kubectl delete certificaterequest --all -A --timeout=60s
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          ignore_errors: yes
+
+        - name: Delete all Issuer and ClusterIssuer resources
+          shell: |
+            kubectl delete issuer --all -A --timeout=60s
+            kubectl delete clusterissuer --all --timeout=60s
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          ignore_errors: yes
+
+        - name: Uninstall cert-manager Helm release
+          shell: helm uninstall cert-manager --namespace cert-manager
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          register: cert_manager_uninstall
+          failed_when: cert_manager_uninstall.rc != 0 and 'not found' not in cert_manager_uninstall.stderr
+          ignore_errors: yes
+
+        - name: Delete cert-manager CRDs
+          shell: |
+            kubectl get crd | grep -E "cert-manager.io|acme.cert-manager.io" | awk '{print $1}' | xargs -r kubectl delete crd
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          ignore_errors: yes
+
+        - name: Delete cert-manager namespace
+          shell: kubectl delete namespace cert-manager --timeout=120s
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          register: namespace_delete
+          failed_when: namespace_delete.rc != 0 and 'not found' not in namespace_delete.stderr
+          ignore_errors: yes
+
+        - name: Display cert-manager removal status
+          debug:
+            msg: "cert-manager removed"
+      tags: [platform, cert-manager]
+
+    - name: Verify uninstallation
+      block:
+        - name: Check remaining cert-manager resources
+          shell: kubectl get all -n cert-manager 2>/dev/null || echo "Namespace deleted"
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          register: remaining_cm
+          changed_when: false
+          ignore_errors: yes
+
+        - name: Display remaining cert-manager resources
+          debug:
+            msg: "{{ remaining_cm.stdout_lines }}"
+
+        - name: Check remaining Gateway API CRDs
+          shell: kubectl get crd | grep -E "gateway.networking.k8s.io" || echo "No Gateway API CRDs found"
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          register: remaining_gw_crds
+          changed_when: false
+          ignore_errors: yes
+
+        - name: Display remaining Gateway API CRDs
+          debug:
+            msg: "{{ remaining_gw_crds.stdout_lines }}"
+
+        - name: Check remaining cert-manager CRDs
+          shell: kubectl get crd | grep -E "cert-manager" || echo "No cert-manager CRDs found"
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          register: remaining_cm_crds
+          changed_when: false
+          ignore_errors: yes
+
+        - name: Display remaining cert-manager CRDs
+          debug:
+            msg: "{{ remaining_cm_crds.stdout_lines }}"
+
+    - name: Display uninstall summary
+      debug:
+        msg:
+          - "Platform components uninstallation complete"
+          - "  - Gateway API: removed"
+          - "  - cert-manager: removed"
+          - ""
+          - "To reinstall, run:"
+          - "  ansible-playbook playbooks/04_install_platform.yml --ask-become-pass"

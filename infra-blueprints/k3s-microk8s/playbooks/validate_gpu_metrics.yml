@@ -1,0 +1,186 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+---
+# Validate GPU Metrics - Fetch metrics from GPU Operator and generate reports
+#
+# Fetches GPU metrics from the device-metrics-exporter and generates:
+#   - JSON report (for programmatic use)
+#   - Markdown report (for documentation)
+#   - HTML report (for web viewing)
+#
+# Usage:
+#   1. Start port-forward: kubectl port-forward -n kube-amd-gpu svc/gpu-config-metrics-exporter 5000:5000
+#   2. Run: ansible-playbook playbooks/validate_gpu_metrics.yml --ask-become-pass
+#
+# Prerequisites:
+#   - GPU Operator installed with metrics exporter enabled
+#   - Port-forward running to metrics exporter service
+
+- name: Validate GPU Metrics
+  hosts: gpu_nodes
+  become: no
+  gather_facts: yes
+  vars_files:
+    - ../vars/configuration.yml
+  vars:
+    report_dir: "{{ playbook_dir }}/../reports"
+    metrics_port: 5000
+    metrics_namespace: kube-amd-gpu
+
+  tasks:
+    - name: Create reports directory
+      file:
+        path: "{{ report_dir }}"
+        state: directory
+        mode: '0755'
+      delegate_to: localhost
+
+    - name: Check if port-forward is running
+      shell: curl -s --connect-timeout 2 http://localhost:{{ metrics_port }}/metrics | head -1
+      register: port_forward_check
+      failed_when: false
+      changed_when: false
+
+    - name: Fail if port-forward not running
+      fail:
+        msg: |
+          ERROR: Metrics exporter port-forward is not running!
+
+          Please start port-forward in a separate terminal:
+            kubectl port-forward -n {{ metrics_namespace }} svc/gpu-config-metrics-exporter {{ metrics_port }}:{{ metrics_port }}
+
+          Then re-run this playbook.
+      when: port_forward_check.rc != 0 or port_forward_check.stdout == ""
+
+    - name: Fetch raw metrics from localhost
+      shell: curl -s http://localhost:{{ metrics_port }}/metrics
+      register: raw_metrics
+      changed_when: false
+
+    - name: Get driver version
+      shell: cat /sys/module/amdgpu/version 2>/dev/null || echo "N/A"
+      register: driver_version
+      changed_when: false
+
+    - name: Get unique GPU IDs from metrics
+      set_fact:
+        gpu_ids: "{{ raw_metrics.stdout | regex_findall('gpu_id=\"(\\d+)\"') | unique | sort }}"
+
+    - name: Extract metric values as dictionaries
+      set_fact:
+        metric_values:
+          gpu_total_vram: "{{ dict(raw_metrics.stdout | regex_findall('gpu_total_vram\\{[^}]*gpu_id=\"(\\d+)\"[^}]*\\}\\s+(\\d+)')) }}"
+          gpu_free_vram: "{{ dict(raw_metrics.stdout | regex_findall('gpu_free_vram\\{[^}]*gpu_id=\"(\\d+)\"[^}]*\\}\\s+(\\d+)')) }}"
+          gpu_used_vram: "{{ dict(raw_metrics.stdout | regex_findall('gpu_used_vram\\{[^}]*gpu_id=\"(\\d+)\"[^}]*\\}\\s+(\\d+)')) }}"
+          gpu_total_visible_vram: "{{ dict(raw_metrics.stdout | regex_findall('gpu_total_visible_vram\\{[^}]*gpu_id=\"(\\d+)\"[^}]*\\}\\s+(\\d+)')) }}"
+          gpu_vram_max_bandwidth: "{{ dict(raw_metrics.stdout | regex_findall('gpu_vram_max_bandwidth\\{[^}]*gpu_id=\"(\\d+)\"[^}]*\\}\\s+(\\d+)')) }}"
+          gpu_temperature: "{{ dict(raw_metrics.stdout | regex_findall('gpu_temperature\\{[^}]*gpu_id=\"(\\d+)\"[^}]*\\}\\s+([\\d.]+)')) }}"
+          gpu_memory_temperature: "{{ dict(raw_metrics.stdout | regex_findall('gpu_memory_temperature\\{[^}]*gpu_id=\"(\\d+)\"[^}]*\\}\\s+([\\d.]+)')) }}"
+          gpu_power_usage: "{{ dict(raw_metrics.stdout | regex_findall('gpu_power_usage\\{[^}]*gpu_id=\"(\\d+)\"[^}]*\\}\\s+([\\d.]+)')) }}"
+          gpu_power_cap: "{{ dict(raw_metrics.stdout | regex_findall('gpu_power_cap\\{[^}]*gpu_id=\"(\\d+)\"[^}]*\\}\\s+([\\d.]+)')) }}"
+          gpu_gfx_activity: "{{ dict(raw_metrics.stdout | regex_findall('gpu_gfx_activity\\{[^}]*gpu_id=\"(\\d+)\"[^}]*\\}\\s+([\\d.]+)')) }}"
+          gpu_umc_activity: "{{ dict(raw_metrics.stdout | regex_findall('gpu_umc_activity\\{[^}]*gpu_id=\"(\\d+)\"[^}]*\\}\\s+([\\d.]+)')) }}"
+          gpu_clock_system: "{{ dict(raw_metrics.stdout | regex_findall('gpu_clock\\{[^}]*clock_type=\"system\"[^}]*gpu_id=\"(\\d+)\"[^}]*\\}\\s+(\\d+)')) }}"
+          gpu_clock_memory: "{{ dict(raw_metrics.stdout | regex_findall('gpu_clock\\{[^}]*clock_type=\"memory\"[^}]*gpu_id=\"(\\d+)\"[^}]*\\}\\s+(\\d+)')) }}"
+          gpu_clock_fabric: "{{ dict(raw_metrics.stdout | regex_findall('gpu_clock\\{[^}]*clock_type=\"fabric\"[^}]*gpu_id=\"(\\d+)\"[^}]*\\}\\s+(\\d+)')) }}"
+          gpu_ecc_correct_total: "{{ dict(raw_metrics.stdout | regex_findall('gpu_ecc_correct_total\\{[^}]*gpu_id=\"(\\d+)\"[^}]*\\}\\s+(\\d+)')) }}"
+          gpu_ecc_uncorrect_total: "{{ dict(raw_metrics.stdout | regex_findall('gpu_ecc_uncorrect_total\\{[^}]*gpu_id=\"(\\d+)\"[^}]*\\}\\s+(\\d+)')) }}"
+
+    - name: Build metrics data structure
+      set_fact:
+        metrics_data:
+          timestamp: "{{ ansible_date_time.iso8601 }}"
+          hostname: "{{ ansible_hostname }}"
+          driver_version: "{{ driver_version.stdout }}"
+          gpu_count: "{{ gpu_ids | length }}"
+          gpu_ids: "{{ gpu_ids }}"
+          categories:
+            memory:
+              - name: gpu_total_vram
+                description: "Total VRAM (MB)"
+                gpu_data: "{{ metric_values.gpu_total_vram }}"
+              - name: gpu_free_vram
+                description: "Free VRAM (MB)"
+                gpu_data: "{{ metric_values.gpu_free_vram }}"
+              - name: gpu_used_vram
+                description: "Used VRAM (MB)"
+                gpu_data: "{{ metric_values.gpu_used_vram }}"
+              - name: gpu_total_visible_vram
+                description: "Total visible VRAM (MB)"
+                gpu_data: "{{ metric_values.gpu_total_visible_vram }}"
+              - name: gpu_vram_max_bandwidth
+                description: "Max VRAM bandwidth (GB/s)"
+                gpu_data: "{{ metric_values.gpu_vram_max_bandwidth }}"
+            temperature:
+              - name: gpu_temperature
+                description: "GPU temperature (C)"
+                gpu_data: "{{ metric_values.gpu_temperature }}"
+              - name: gpu_memory_temperature
+                description: "Memory temperature (C)"
+                gpu_data: "{{ metric_values.gpu_memory_temperature }}"
+            power:
+              - name: gpu_power_usage
+                description: "Current power draw (W)"
+                gpu_data: "{{ metric_values.gpu_power_usage }}"
+              - name: gpu_power_cap
+                description: "Power cap limit (W)"
+                gpu_data: "{{ metric_values.gpu_power_cap }}"
+            utilization:
+              - name: gpu_gfx_activity
+                description: "Graphics engine utilization (%)"
+                gpu_data: "{{ metric_values.gpu_gfx_activity }}"
+              - name: gpu_umc_activity
+                description: "Memory controller utilization (%)"
+                gpu_data: "{{ metric_values.gpu_umc_activity }}"
+            clock:
+              - name: gpu_clock_system
+                description: "System clock (MHz)"
+                gpu_data: "{{ metric_values.gpu_clock_system }}"
+              - name: gpu_clock_memory
+                description: "Memory clock (MHz)"
+                gpu_data: "{{ metric_values.gpu_clock_memory }}"
+              - name: gpu_clock_fabric
+                description: "Fabric clock (MHz)"
+                gpu_data: "{{ metric_values.gpu_clock_fabric }}"
+            ecc:
+              - name: gpu_ecc_correct_total
+                description: "Total correctable ECC errors"
+                gpu_data: "{{ metric_values.gpu_ecc_correct_total }}"
+              - name: gpu_ecc_uncorrect_total
+                description: "Total uncorrectable ECC errors"
+                gpu_data: "{{ metric_values.gpu_ecc_uncorrect_total }}"
+
+    - name: Write JSON report
+      copy:
+        content: "{{ metrics_data | to_nice_json }}"
+        dest: "{{ report_dir }}/gpu-metrics.json"
+      delegate_to: localhost
+
+    - name: Generate Markdown report
+      template:
+        src: ../templates/gpu-metrics-report.md.j2
+        dest: "{{ report_dir }}/gpu-metrics.md"
+      delegate_to: localhost
+
+    - name: Generate HTML report
+      template:
+        src: ../templates/gpu-metrics-report.html.j2
+        dest: "{{ report_dir }}/gpu-metrics.html"
+      delegate_to: localhost
+
+    - name: Display summary
+      debug:
+        msg:
+          - "======================================"
+          - "GPU Metrics Report Generated"
+          - "======================================"
+          - "Hostname: {{ ansible_hostname }}"
+          - "Driver Version: {{ driver_version.stdout }}"
+          - "GPU Count: {{ gpu_ids | length }}"
+          - ""
+          - "Reports saved to:"
+          - "  - {{ report_dir }}/gpu-metrics.json"
+          - "  - {{ report_dir }}/gpu-metrics.md"
+          - "  - {{ report_dir }}/gpu-metrics.html"

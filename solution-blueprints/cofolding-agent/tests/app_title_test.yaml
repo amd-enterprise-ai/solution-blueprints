@@ -1,0 +1,31 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# The agent gateway reports the chart's title annotation to the UI through APP_TITLE.
+suite: app title
+templates:
+  - templates/agent-deployment.yaml
+  - templates/configmap-mcp.yaml  # included by the agent deployment checksum
+release:
+  name: rel
+tests:
+  - it: should set APP_TITLE from the title annotation
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: APP_TITLE
+            value: Cofolding Agent
+        template: templates/agent-deployment.yaml
+
+  - it: should leave APP_TITLE out when the UI is disabled
+    set:
+      ui.enabled: false
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: APP_TITLE
+            value: Cofolding Agent
+        template: templates/agent-deployment.yaml

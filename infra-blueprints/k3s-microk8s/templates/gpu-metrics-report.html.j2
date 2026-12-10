@@ -1,0 +1,252 @@
+{#
+Copyright © Advanced Micro Devices, Inc., or its affiliates.
+
+SPDX-License-Identifier: MIT
+#}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GPU Metrics Report - {{ metrics_data.hostname }}</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
+            color: #e0e0e0;
+            min-height: 100vh;
+            padding: 20px;
+        }
+        .container { max-width: 1200px; margin: 0 auto; }
+        h1 { color: #00d4ff; margin-bottom: 20px; }
+        h2 {
+            color: #ff6b6b;
+            margin: 30px 0 15px;
+            border-bottom: 2px solid #ff6b6b;
+            padding-bottom: 5px;
+        }
+        .info-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 15px;
+            background: rgba(255,255,255,0.05);
+            padding: 20px;
+            border-radius: 10px;
+            margin-bottom: 20px;
+        }
+        .info-item .label { color: #888; font-size: 0.85em; text-transform: uppercase; }
+        .info-item .value { color: #fff; font-size: 1.1em; font-weight: 600; }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin: 15px 0;
+            background: rgba(255,255,255,0.03);
+            border-radius: 10px;
+            overflow: hidden;
+        }
+        th, td {
+            padding: 12px 15px;
+            text-align: left;
+            border-bottom: 1px solid rgba(255,255,255,0.1);
+        }
+        th {
+            background: rgba(0, 212, 255, 0.1);
+            color: #00d4ff;
+            font-weight: 600;
+            font-size: 0.9em;
+        }
+        tr:hover { background: rgba(255,255,255,0.05); }
+        code {
+            background: rgba(0,0,0,0.3);
+            padding: 2px 6px;
+            border-radius: 4px;
+            font-family: 'Consolas', monospace;
+            font-size: 0.9em;
+            color: #4ecdc4;
+        }
+        .value-cell { text-align: right; font-family: monospace; }
+        .footer {
+            margin-top: 40px;
+            padding-top: 20px;
+            border-top: 1px solid rgba(255,255,255,0.1);
+            color: #666;
+            font-size: 0.85em;
+            text-align: center;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>GPU Metrics Report</h1>
+
+        <div class="info-grid">
+            <div class="info-item">
+                <div class="label">Timestamp</div>
+                <div class="value">{{ metrics_data.timestamp }}</div>
+            </div>
+            <div class="info-item">
+                <div class="label">Hostname</div>
+                <div class="value">{{ metrics_data.hostname }}</div>
+            </div>
+            <div class="info-item">
+                <div class="label">Driver Version</div>
+                <div class="value">{{ metrics_data.driver_version }}</div>
+            </div>
+            <div class="info-item">
+                <div class="label">GPU Count</div>
+                <div class="value">{{ metrics_data.gpu_count }}</div>
+            </div>
+        </div>
+
+        <h2>Memory Metrics</h2>
+        <table>
+            <thead>
+                <tr>
+                    <th>Metric</th>
+                    <th>Description</th>
+{% for gpu_id in metrics_data.gpu_ids %}
+                    <th class="value-cell">GPU {{ gpu_id }}</th>
+{% endfor %}
+                </tr>
+            </thead>
+            <tbody>
+{% for metric in metrics_data.categories.memory %}
+                <tr>
+                    <td><code>{{ metric.name }}</code></td>
+                    <td>{{ metric.description }}</td>
+{% for gpu_id in metrics_data.gpu_ids %}
+                    <td class="value-cell">{{ metric.gpu_data[gpu_id] | default('N/A') }}</td>
+{% endfor %}
+                </tr>
+{% endfor %}
+            </tbody>
+        </table>
+
+        <h2>Temperature Metrics</h2>
+        <table>
+            <thead>
+                <tr>
+                    <th>Metric</th>
+                    <th>Description</th>
+{% for gpu_id in metrics_data.gpu_ids %}
+                    <th class="value-cell">GPU {{ gpu_id }}</th>
+{% endfor %}
+                </tr>
+            </thead>
+            <tbody>
+{% for metric in metrics_data.categories.temperature %}
+                <tr>
+                    <td><code>{{ metric.name }}</code></td>
+                    <td>{{ metric.description }}</td>
+{% for gpu_id in metrics_data.gpu_ids %}
+                    <td class="value-cell">{{ metric.gpu_data[gpu_id] | default('N/A') }}</td>
+{% endfor %}
+                </tr>
+{% endfor %}
+            </tbody>
+        </table>
+
+        <h2>Power Metrics</h2>
+        <table>
+            <thead>
+                <tr>
+                    <th>Metric</th>
+                    <th>Description</th>
+{% for gpu_id in metrics_data.gpu_ids %}
+                    <th class="value-cell">GPU {{ gpu_id }}</th>
+{% endfor %}
+                </tr>
+            </thead>
+            <tbody>
+{% for metric in metrics_data.categories.power %}
+                <tr>
+                    <td><code>{{ metric.name }}</code></td>
+                    <td>{{ metric.description }}</td>
+{% for gpu_id in metrics_data.gpu_ids %}
+                    <td class="value-cell">{{ metric.gpu_data[gpu_id] | default('N/A') }}</td>
+{% endfor %}
+                </tr>
+{% endfor %}
+            </tbody>
+        </table>
+
+        <h2>Utilization Metrics</h2>
+        <table>
+            <thead>
+                <tr>
+                    <th>Metric</th>
+                    <th>Description</th>
+{% for gpu_id in metrics_data.gpu_ids %}
+                    <th class="value-cell">GPU {{ gpu_id }}</th>
+{% endfor %}
+                </tr>
+            </thead>
+            <tbody>
+{% for metric in metrics_data.categories.utilization %}
+                <tr>
+                    <td><code>{{ metric.name }}</code></td>
+                    <td>{{ metric.description }}</td>
+{% for gpu_id in metrics_data.gpu_ids %}
+                    <td class="value-cell">{{ metric.gpu_data[gpu_id] | default('N/A') }}</td>
+{% endfor %}
+                </tr>
+{% endfor %}
+            </tbody>
+        </table>
+
+        <h2>Clock Metrics</h2>
+        <table>
+            <thead>
+                <tr>
+                    <th>Metric</th>
+                    <th>Description</th>
+{% for gpu_id in metrics_data.gpu_ids %}
+                    <th class="value-cell">GPU {{ gpu_id }}</th>
+{% endfor %}
+                </tr>
+            </thead>
+            <tbody>
+{% for metric in metrics_data.categories.clock %}
+                <tr>
+                    <td><code>{{ metric.name }}</code></td>
+                    <td>{{ metric.description }}</td>
+{% for gpu_id in metrics_data.gpu_ids %}
+                    <td class="value-cell">{{ metric.gpu_data[gpu_id] | default('N/A') }}</td>
+{% endfor %}
+                </tr>
+{% endfor %}
+            </tbody>
+        </table>
+
+        <h2>ECC Metrics</h2>
+        <table>
+            <thead>
+                <tr>
+                    <th>Metric</th>
+                    <th>Description</th>
+{% for gpu_id in metrics_data.gpu_ids %}
+                    <th class="value-cell">GPU {{ gpu_id }}</th>
+{% endfor %}
+                </tr>
+            </thead>
+            <tbody>
+{% for metric in metrics_data.categories.ecc %}
+                <tr>
+                    <td><code>{{ metric.name }}</code></td>
+                    <td>{{ metric.description }}</td>
+{% for gpu_id in metrics_data.gpu_ids %}
+                    <td class="value-cell">{{ metric.gpu_data[gpu_id] | default('N/A') }}</td>
+{% endfor %}
+                </tr>
+{% endfor %}
+            </tbody>
+        </table>
+
+        <div class="footer">
+            <p>Report generated by K3S AIM Deployment validation playbook</p>
+            <p>Metrics source: AMD GPU Operator Metrics Exporter</p>
+        </div>
+    </div>
+</body>
+</html>

@@ -1,0 +1,37 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+[project]
+name = "dd-agent"
+version = "0.1.0"
+description = "Interactive CLI agent for Drug Discovery using LLM + MCP"
+requires-python = ">=3.10"
+license = "MIT"
+dependencies = [
+    "anthropic==1.6.0",
+    "openai==3.15.0",
+    "httpx==0.28.1",
+    "mcp[cli]==1.30.0",
+    "rich==15.0.0",
+    "prompt_toolkit==3.0.53",
+    # Web gateway (dd-web).  Pinned to the same versions the scoring services
+    # use so one image never carries two FastAPI stacks.
+    "fastapi==0.141.1",
+    "uvicorn==0.53.0",
+    "websockets==15.0.1",
+]
+
+[project.scripts]
+dd-agent = "reinvent4_agent.cli:main"
+dd-coscientist = "reinvent4_agent.cli:coscientist_main"
+dd-web = "reinvent4_agent.web.cli:main"
+
+[build-system]
+# >=77 understands the PEP 639 SPDX string form of `project.license`.
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = [".."]
+include = ["reinvent4_agent*"]

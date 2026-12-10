@@ -1,0 +1,49 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+apiVersion: datasciencecluster.opendatahub.io/v2
+kind: DataScienceCluster
+metadata:
+  name: default-dsc
+  # Applied by playbooks/02_install_ai_components.yml after dsci.yaml
+spec:
+  components:
+    dashboard:
+      managementState: Managed
+    # Workbenches disabled — no interactive Jupyter notebook environments needed.
+    # Data scientists develop locally and deploy models directly via KServe.
+    # Set to Managed to enable RHOAI Workbenches (Notebook CRs).
+    workbenches:
+      managementState: Removed
+    # KServe in Standard (RawDeployment) mode — the only KServe mode in RHOAI 3.x.
+    # Uses plain Kubernetes Deployments + Services + OpenShift Routes for model serving;
+    # no Knative/OpenShift Serverless and no Service Mesh required.
+    # Perfect for GPU LLM serving: models stay loaded in GPU memory, no cold starts.
+    # (ModelMesh serving no longer exists in RHOAI 3.x.)
+    kserve:
+      managementState: Managed
+      # Headless (default): predictor Service is created with clusterIP: None
+      rawDeploymentServiceConfig: Headless
+      # Models-as-a-Service and workload-variant-autoscaler (llm-d) are not used
+      modelsAsService:
+        managementState: Removed
+      wva:
+        managementState: Removed
+    # AI Pipelines disabled — no automated ML workflow orchestration needed.
+    # This deployment focuses on serving pre-trained LLMs via KServe.
+    # Re-enable if automated retraining, hyperparameter tuning, or CI/CD for ML is required.
+    aipipelines:
+      managementState: Removed
+    # Ray disabled — no distributed Python compute framework needed.
+    # Only required for multi-GPU training, hyperparameter tuning, or batch inference jobs.
+    ray:
+      managementState: Removed
+    # Training disabled — no distributed training jobs (PyTorchJob, TrainJob) needed.
+    # This deployment only serves pre-trained models; training happens externally.
+    trainingoperator:
+      managementState: Removed
+    trainer:
+      managementState: Removed
+    modelregistry:
+      managementState: Managed

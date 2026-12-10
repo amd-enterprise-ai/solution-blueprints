@@ -43,6 +43,7 @@ export interface BatchScoreResponse {
 export const api = {
   base: BASE,
   health: () => getJson<{ status: string; scorer_mode: string | null }>("/health"),
+  config: () => getJson<{ app_title: string }>("/config"),
   warmup: () => getJson<WarmupStatus>("/warmup/status"),
   status: () => getJson<StreamStatus>("/stream/status"),
   start: () => postJson<StreamStatus>("/stream/start"),
@@ -51,4 +52,5 @@ export const api = {
   setThresholds: (t: Thresholds) => patchJson<StreamStatus>("/config/thresholds", t),
   batchScore: (count: number, mode = "xgb_ensemble") =>
     postJson<BatchScoreResponse>(`/batch/score?count=${count}&mode=${mode}`),
+  scoreTransaction: (tx: Record<string, unknown>) => postJson<ScoredTransaction>("/transaction/score", tx),
 };

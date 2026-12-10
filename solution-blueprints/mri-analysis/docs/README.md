@@ -16,6 +16,8 @@ This Solution Blueprint provides an AI-assisted MRI analysis workflow through a 
 - The MRI is then analyzed using Computer Vision and Machine Learning tools, and a Large Language Model generates a medical report.
 - Users can review visualizations and metrics alongside the report, and ask follow-up questions in an interactive chat.
 
+MRI Analysis was previously published as MRI Analysis Tool (chart `aimsb-mri-doc`).
+
 AMD Solution Blueprints are packaged as [Helm charts](https://helm.sh/) for deployment on a Kubernetes cluster. For development or further exploration, the source code is public and available in the [Solution Blueprints GitHub repository](https://github.com/amd-enterprise-ai/solution-blueprints/tree/main/solution-blueprints/mri-analysis).
 
 ## Architecture
@@ -142,7 +144,7 @@ helm template $name oci://registry-1.docker.io/amdenterpriseai/aimsb-mri-analysi
 
 ## Disclaimer
 
-This tool is for research and educational use only. It is not intended for clinical diagnosis or treatment.
+The models and workloads described are intended for research and development use. AMD does not represent them as medical devices or intend them for diagnosis, treatment, or other clinical decision-making unless the applicable developer and regulatory authorities separately authorize such use. GD-258.
 
 ## Third-Party Components
 

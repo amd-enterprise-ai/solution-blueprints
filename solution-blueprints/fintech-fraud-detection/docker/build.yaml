@@ -15,14 +15,8 @@ services:
       dockerfile: middleware/Dockerfile
     image: "${REGISTRY:?Must set REGISTRY}/${ORG:?Must set ORG}/image-aimsb-fintech-fraud-detection-middleware:${TAG:?Must set TAG}"
 
-  gnn:
+  models:
     build:
       context: ../backend
-      dockerfile: gnn/Dockerfile
-    image: "${REGISTRY:?Must set REGISTRY}/${ORG:?Must set ORG}/image-aimsb-fintech-fraud-detection-gnn:${TAG:?Must set TAG}"
-
-  xgboost:
-    build:
-      context: ../backend
-      dockerfile: xgb/Dockerfile
-    image: "${REGISTRY:?Must set REGISTRY}/${ORG:?Must set ORG}/image-aimsb-fintech-fraud-detection-xgb:${TAG:?Must set TAG}"
+      dockerfile: models/Dockerfile
+    image: "${REGISTRY:?Must set REGISTRY}/${ORG:?Must set ORG}/image-aimsb-fintech-fraud-detection-models:${TAG:?Must set TAG}"

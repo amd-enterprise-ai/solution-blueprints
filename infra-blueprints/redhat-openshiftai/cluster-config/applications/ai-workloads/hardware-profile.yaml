@@ -1,0 +1,50 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# HardwareProfile for the RHOAI Deploy-model wizard — makes the amd.com/gpu
+# request injectable from the dashboard (the UI strips resources from the
+# ServingRuntime, so this profile is what actually adds the GPU request).
+# Apply to redhat-ods-applications; then pick "AMD Instinct GPU"
+# in the Deploy-model wizard's hardware-profile dropdown.
+#   oc apply -f hardware-profile.yaml
+apiVersion: infrastructure.opendatahub.io/v1
+kind: HardwareProfile
+metadata:
+  name: amd-instinct-gpu
+  namespace: redhat-ods-applications
+  labels:
+    opendatahub.io/dashboard: "true"
+  annotations:
+    # These three make it appear + be selectable in the dashboard dropdown.
+    opendatahub.io/display-name: "AMD Instinct GPU"
+    opendatahub.io/description: "AMD Instinct GPU for KServe single-model serving (MI300X, MI325X, MI350P/X)"
+    opendatahub.io/disabled: "false"
+spec:
+  identifiers:
+    - displayName: CPU
+      identifier: cpu
+      resourceType: CPU
+      minCount: "2"
+      defaultCount: "16"
+      maxCount: "64"
+    - displayName: Memory
+      identifier: memory
+      resourceType: Memory
+      minCount: "8Gi"
+      defaultCount: "128Gi"
+      maxCount: "512Gi"
+    - displayName: AMD GPU
+      identifier: amd.com/gpu
+      resourceType: Accelerator
+      minCount: "1"
+      defaultCount: "1"
+      # tp1 profile uses one GPU; adjust maxCount based on your node's GPU count.
+      maxCount: "8"
+  # SNO = single node; no nodeSelector/tolerations needed unless the GPU
+  # node is tainted. Leave scheduling minimal.
+  scheduling:
+    type: Node
+    node:
+      nodeSelector: {}
+      tolerations: []

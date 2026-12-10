@@ -1,0 +1,554 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+---
+# Step 3: Install MicroK8s cluster
+#
+# Installs Canonical MicroK8s Kubernetes distribution:
+#   - Installs MicroK8s via snap
+#   - Enables required addons (dns, hostpath-storage)
+#   - Configures firewall (if active)
+#   - Sets up kubeconfig for user access
+#   - Installs Helm package manager
+#
+# With install_kubernetes: false (existing MicroK8s cluster) the snap install,
+# firewall, addon and networking changes are skipped; kubeconfig export, local
+# kubectl setup, verification and Helm still run (same as 03_install_k3s.yml).
+#
+# Usage:
+#   ansible-playbook playbooks/03_install_microk8s.yml --ask-become-pass
+#
+# Or via site.yml with kubernetes_distribution: "microk8s":
+#   ansible-playbook site.yml --tags microk8s --ask-become-pass
+
+- name: Install MicroK8s cluster
+  hosts: gpu_nodes
+  become: yes
+  gather_facts: yes
+  vars_files:
+    - ../vars/versions.yml
+    - ../vars/configuration.yml
+  vars:
+    dockerhub_username: ""
+    dockerhub_token: ""
+
+  pre_tasks:
+    - name: Check if secrets.yml exists
+      stat:
+        path: "{{ playbook_dir }}/../vars/secrets.yml"
+      register: secrets_file
+      delegate_to: localhost
+      become: false
+
+    - name: Load secrets if available
+      include_vars:
+        file: "{{ playbook_dir }}/../vars/secrets.yml"
+      when: secrets_file.stat.exists
+      no_log: true
+
+  tasks:
+    - name: Skip if not using MicroK8s distribution
+      meta: end_play
+      when: kubernetes_distribution | default('k3s') != 'microk8s'
+
+    - name: Check if MicroK8s is already installed
+      shell: |
+        snap list microk8s 2>/dev/null | grep microk8s | awk '{print $2}'
+      register: installed_microk8s_version
+      changed_when: false
+      failed_when: false
+      tags: [microk8s, microk8s-cluster]
+
+    - name: Display MicroK8s versions
+      debug:
+        msg:
+          - "Installed: {{ installed_microk8s_version.stdout | default('Not Installed') }}"
+          - "Target channel: {{ microk8s_channel }}"
+      tags: [microk8s, microk8s-cluster]
+
+    - name: Determine if MicroK8s installation needed
+      set_fact:
+        skip_microk8s_install: "{{ installed_microk8s_version.rc == 0 and installed_microk8s_version.stdout != '' }}"
+      tags: [microk8s, microk8s-cluster]
+
+    - name: Ensure snapd is installed
+      when: install_kubernetes | default(true) | bool
+      apt:
+        name: snapd
+        state: present
+        update_cache: yes
+      tags: [microk8s, microk8s-cluster]
+
+    - name: Configure ufw firewall for MicroK8s networking
+      when: install_kubernetes | default(true) | bool
+      block:
+        - name: Check if ufw is running
+          shell: 'ufw status | grep -q "Status: active"'
+          register: ufw_status
+          ignore_errors: yes
+          changed_when: false
+
+        - name: Allow MicroK8s pod network
+          ufw:
+            rule: allow
+            src: "{{ microk8s_cluster_cidr }}"
+          when: ufw_status.rc == 0
+
+        - name: Allow MicroK8s service network
+          ufw:
+            rule: allow
+            src: "{{ microk8s_service_cidr }}"
+          when: ufw_status.rc == 0
+
+        - name: Allow Calico VXLAN traffic
+          ufw:
+            rule: allow
+            interface: vxlan.calico
+            direction: in
+          when: ufw_status.rc == 0
+          ignore_errors: yes
+
+        - name: Allow cali+ interfaces
+          shell: ufw allow in on cali+
+          when: ufw_status.rc == 0
+          ignore_errors: yes
+      tags: [microk8s, firewall, microk8s-cluster]
+
+    - name: Install MicroK8s via snap
+      # Using shell instead of snap module due to community.general incompatibility with Ansible 2.16
+      shell: snap install microk8s --classic --channel={{ microk8s_channel }}
+      register: snap_install
+      changed_when: "'microk8s' in snap_install.stdout"
+      failed_when: snap_install.rc != 0 and 'already installed' not in snap_install.stderr
+      when:
+        - install_kubernetes | default(true) | bool
+        - not skip_microk8s_install
+      tags: [microk8s, microk8s-installation, microk8s-cluster]
+
+    - name: Add user to microk8s group
+      when: install_kubernetes | default(true) | bool
+      user:
+        name: "{{ ansible_user }}"
+        groups: microk8s
+        append: yes
+      tags: [microk8s, microk8s-installation, microk8s-cluster]
+
+    - name: Wait for MicroK8s to be ready
+      shell: microk8s status --wait-ready
+      register: microk8s_ready
+      retries: 30
+      delay: 10
+      until: microk8s_ready.rc == 0
+      changed_when: false
+      tags: [microk8s, microk8s-installation, microk8s-cluster]
+
+    - name: Configure Docker Hub credentials in containerd (avoids rate limits)
+      when:
+        - install_kubernetes | default(true) | bool
+        - dockerhub_username | default('') | length > 0
+        - dockerhub_token | default('') | length > 0
+      block:
+        - name: Check if Docker Hub config already exists
+          stat:
+            path: /var/snap/microk8s/current/args/certs.d/docker.io/hosts.toml
+          register: dockerhub_config_exists
+
+        - name: Create containerd hosts directory for docker.io
+          file:
+            path: /var/snap/microk8s/current/args/certs.d/docker.io
+            state: directory
+            mode: '0755'
+          when: not dockerhub_config_exists.stat.exists
+
+        - name: Configure Docker Hub authentication for containerd
+          copy:
+            dest: /var/snap/microk8s/current/args/certs.d/docker.io/hosts.toml
+            content: |
+              server = "https://registry-1.docker.io"
+
+              [host."https://registry-1.docker.io"]
+                capabilities = ["pull", "resolve"]
+                [host."https://registry-1.docker.io".header]
+                  Authorization = ["Basic {{ (dockerhub_username + ':' + dockerhub_token) | b64encode }}"]
+            mode: '0600'
+          no_log: true
+          register: dockerhub_config_created
+          when: not dockerhub_config_exists.stat.exists
+
+        - name: Restart MicroK8s containerd to apply registry config
+          shell: |
+            microk8s stop
+            sleep 5
+            microk8s start
+            microk8s status --wait-ready
+          register: microk8s_restart
+          retries: 3
+          delay: 10
+          until: microk8s_restart.rc == 0
+          when: dockerhub_config_created.changed | default(false)
+      tags: [microk8s, microk8s-installation, microk8s-cluster, registry]
+
+    - name: Enable MicroK8s community repository (required for traefik)
+      shell: "microk8s enable community"
+      register: community_result
+      changed_when: "'is already enabled' not in community_result.stdout"
+      when:
+        - install_kubernetes | default(true) | bool
+        - "'traefik' in microk8s_addons"
+      tags: [microk8s, microk8s-installation, microk8s-cluster]
+
+    - name: Enable required MicroK8s addons
+      when: install_kubernetes | default(true) | bool
+      shell: "microk8s enable {{ item }}"
+      loop: "{{ microk8s_addons }}"
+      register: addon_result
+      changed_when: "'is already enabled' not in addon_result.stdout"
+      tags: [microk8s, microk8s-installation, microk8s-cluster]
+
+    - name: Enable MetalLB LoadBalancer
+      shell: "microk8s enable metallb:{{ microk8s_metallb_range }}"
+      register: metallb_result
+      changed_when: "'is already enabled' not in metallb_result.stdout"
+      when:
+        - install_kubernetes | default(true) | bool
+        - microk8s_metallb_range | default('') | length > 0
+      tags: [microk8s, microk8s-installation, microk8s-cluster]
+
+    - name: Fix hostpath-storage volumeBindingMode for NFS compatibility
+      when: install_kubernetes | default(true) | bool
+      shell: |
+        microk8s kubectl delete sc microk8s-hostpath --ignore-not-found
+        cat <<'EOF' | microk8s kubectl apply -f -
+        apiVersion: storage.k8s.io/v1
+        kind: StorageClass
+        metadata:
+          name: microk8s-hostpath
+          annotations:
+            storageclass.kubernetes.io/is-default-class: "true"
+        provisioner: microk8s.io/hostpath
+        reclaimPolicy: Delete
+        volumeBindingMode: Immediate
+        EOF
+      tags: [microk8s, microk8s-installation, microk8s-cluster]
+
+    - name: Wait for addons to be ready
+      shell: microk8s status --wait-ready
+      retries: 10
+      delay: 5
+      changed_when: false
+      tags: [microk8s, microk8s-installation, microk8s-cluster]
+
+    - name: Configure Calico IP autodetection for multi-NIC servers
+      when:
+        - install_kubernetes | default(true) | bool
+        - calico_ip_autodetection | default('first-found') != 'first-found'
+      block:
+        - name: Check current Calico IP autodetection setting
+          shell: |
+            microk8s kubectl get daemonset/calico-node -n kube-system -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="IP_AUTODETECTION_METHOD")].value}'
+          register: current_calico_ip_method
+          changed_when: false
+          retries: 5
+          delay: 5
+          until: current_calico_ip_method.rc == 0
+
+        - name: Patch calico-node daemonset with custom IP autodetection
+          shell: |
+            microk8s kubectl set env daemonset/calico-node -n kube-system \
+              IP_AUTODETECTION_METHOD="{{ calico_ip_autodetection }}"
+          register: calico_patch
+          when: current_calico_ip_method.stdout != calico_ip_autodetection
+
+        - name: Wait for calico-node to restart with new configuration
+          shell: |
+            microk8s kubectl rollout status daemonset/calico-node -n kube-system --timeout=120s
+          retries: 5
+          delay: 10
+          when: calico_patch.changed | default(false)
+
+        - name: Display Calico IP autodetection method
+          debug:
+            msg: "Calico IP autodetection: {{ calico_ip_autodetection }} (already configured: {{ current_calico_ip_method.stdout == calico_ip_autodetection }})"
+
+        - name: Get node internal IP for route source
+          shell: |
+            microk8s kubectl get node $(hostname) -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}'
+          register: node_internal_ip
+          changed_when: false
+          retries: 5
+          delay: 5
+          until: node_internal_ip.rc == 0
+
+        - name: Check current Felix deviceRouteSourceAddress
+          shell: |
+            microk8s kubectl get felixconfiguration default -o jsonpath='{.spec.deviceRouteSourceAddress}' 2>/dev/null || echo ""
+          register: current_felix_route_source
+          changed_when: false
+
+        - name: Configure Felix deviceRouteSourceAddress for multi-NIC routing
+          shell: |
+            microk8s kubectl patch felixconfiguration default --type=merge \
+              -p '{"spec":{"deviceRouteSourceAddress":"{{ node_internal_ip.stdout }}"}}'
+          register: felix_patch
+          when:
+            - node_internal_ip.stdout | length > 0
+            - current_felix_route_source.stdout != node_internal_ip.stdout
+
+        - name: Display Felix configuration status
+          debug:
+            msg: "Felix deviceRouteSourceAddress: {{ node_internal_ip.stdout }} (changed: {{ felix_patch.changed | default(false) }})"
+      tags: [microk8s, microk8s-installation, microk8s-cluster, calico]
+
+    # Hosts with per-NIC policy routing (ip rules like "from 10.0.100.75 lookup backend0")
+    # break host->ClusterIP traffic: kube-proxy masquerades to a per-NIC source address and
+    # Calico's rpfilter check drops the pod's reply. The API server then cannot reach
+    # admission webhooks (cert-manager, KMM, KServe) and installs time out.
+    - name: Route cluster traffic via main table on hosts with per-NIC policy routing
+      when:
+        - install_kubernetes | default(true) | bool
+        - microk8s_cluster_route_rules | default('auto') | string | lower != 'false'
+      block:
+        - name: Detect source-based ip rules (e.g. "from 10.0.100.75 lookup backend0")
+          shell: ip -4 rule show | awk '$2=="from" && $3!="all" {sub(":","",$1); print $1}' | sort -n | head -1
+          register: lowest_source_rule_prio
+          changed_when: false
+
+        - name: Decide whether cluster route rules are needed
+          set_fact:
+            apply_cluster_route_rules: >-
+              {{ (microk8s_cluster_route_rules | default('auto') | string | lower == 'true')
+                 or (lowest_source_rule_prio.stdout | length > 0) }}
+
+        - name: Fail if rule priority would not take precedence over per-NIC rules
+          fail:
+            msg: >-
+              microk8s_cluster_route_rule_priority ({{ microk8s_cluster_route_rule_priority | default(50) }})
+              must be lower than the lowest per-NIC rule priority ({{ lowest_source_rule_prio.stdout }}).
+          when:
+            - apply_cluster_route_rules | bool
+            - lowest_source_rule_prio.stdout | length > 0
+            - (microk8s_cluster_route_rule_priority | default(50) | int) + 1 >= (lowest_source_rule_prio.stdout | int)
+
+        - name: Install cluster route rules script
+          copy:
+            dest: /usr/local/sbin/microk8s-cluster-routes.sh
+            mode: "0755"
+            content: |
+              #!/bin/sh
+              # Managed by Ansible: send pod/service traffic through the main table so
+              # per-NIC "from <ip> lookup <table>" rules don't break Calico's rpfilter
+              # check on host->ClusterIP traffic (API server -> admission webhooks).
+              # Usage: microk8s-cluster-routes.sh [add|del]
+              ACTION="${1:-add}"
+              P={{ microk8s_cluster_route_rule_priority | default(50) | int }}
+              for spec in "{{ microk8s_cluster_cidr }} $P" "{{ microk8s_service_cidr }} $((P+1))"; do
+                set -- $spec
+                ip rule del to "$1" lookup main priority "$2" 2>/dev/null || true
+                if [ "$ACTION" = "add" ]; then
+                  ip rule add to "$1" lookup main priority "$2"
+                fi
+              done
+              exit 0
+          register: cluster_routes_script
+          when: apply_cluster_route_rules | bool
+
+        - name: Install systemd unit to persist cluster route rules
+          copy:
+            dest: /etc/systemd/system/microk8s-cluster-routes.service
+            mode: "0644"
+            content: |
+              [Unit]
+              Description=Cluster route rules for MicroK8s (multi-NIC policy routing)
+              After=network-online.target
+              Wants=network-online.target
+              Before=snap.microk8s.daemon-kubelite.service
+
+              [Service]
+              Type=oneshot
+              RemainAfterExit=yes
+              ExecStart=/usr/local/sbin/microk8s-cluster-routes.sh add
+              ExecStop=/usr/local/sbin/microk8s-cluster-routes.sh del
+
+              [Install]
+              WantedBy=multi-user.target
+          register: cluster_routes_unit
+          when: apply_cluster_route_rules | bool
+
+        - name: Enable and start cluster route rules
+          systemd:
+            name: microk8s-cluster-routes.service
+            enabled: true
+            state: "{{ 'restarted' if (cluster_routes_unit.changed or cluster_routes_script.changed) else 'started' }}"
+            daemon_reload: "{{ cluster_routes_unit.changed }}"
+          when: apply_cluster_route_rules | bool
+
+        - name: Display cluster route rules status
+          debug:
+            msg: >-
+              {{ ('Cluster route rules applied (priority ' ~ (microk8s_cluster_route_rule_priority | default(50)) ~ ') for '
+                  ~ microk8s_cluster_cidr ~ ', ' ~ microk8s_service_cidr)
+                 if apply_cluster_route_rules | bool
+                 else 'No per-NIC source rules detected - cluster route rules not needed' }}
+      tags: [microk8s, microk8s-installation, microk8s-cluster, calico]
+
+    - name: Create .kube directory for user
+      file:
+        path: "/home/{{ ansible_user }}/.kube"
+        state: directory
+        owner: "{{ ansible_user }}"
+        group: "{{ ansible_user }}"
+        mode: '0755'
+      tags: [microk8s, microk8s-installation, microk8s-cluster]
+
+    - name: Export kubeconfig to user home
+      shell: |
+        microk8s config > /home/{{ ansible_user }}/.kube/config
+        chown {{ ansible_user }}:{{ ansible_user }} /home/{{ ansible_user }}/.kube/config
+        chmod 0600 /home/{{ ansible_user }}/.kube/config
+      tags: [microk8s, microk8s-installation, microk8s-cluster]
+
+    - name: Set KUBECONFIG in user's bashrc
+      lineinfile:
+        path: "/home/{{ ansible_user }}/.bashrc"
+        regexp: '^export KUBECONFIG='
+        line: "export KUBECONFIG=/home/{{ ansible_user }}/.kube/config"
+        create: yes
+        owner: "{{ ansible_user }}"
+        group: "{{ ansible_user }}"
+      tags: [microk8s, microk8s-installation, microk8s-cluster]
+
+    - name: Create kubectl alias for convenience
+      lineinfile:
+        path: "/home/{{ ansible_user }}/.bashrc"
+        regexp: '^alias kubectl='
+        line: "alias kubectl='microk8s kubectl'"
+        create: yes
+        owner: "{{ ansible_user }}"
+        group: "{{ ansible_user }}"
+      tags: [microk8s, microk8s-installation, microk8s-cluster]
+
+    - name: Setup kubectl on local machine
+      when: setup_local_kubectl | default(true)
+      block:
+        - name: Check if kubectl is installed locally
+          shell: kubectl version --client --short 2>/dev/null || kubectl version --client 2>/dev/null | head -1
+          register: local_kubectl_check
+          changed_when: false
+          failed_when: false
+          delegate_to: localhost
+          become: false
+
+        - name: Install kubectl on local machine (Linux)
+          shell: |
+            curl -LO "https://dl.k8s.io/release/$(curl -L -s https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl"
+            chmod +x kubectl
+            sudo mv kubectl /usr/local/bin/kubectl
+          delegate_to: localhost
+          become: false
+          when:
+            - local_kubectl_check.rc != 0
+            - ansible_system == "Linux" or lookup('pipe', 'uname -s') == "Linux"
+
+        - name: Create local .kube directory
+          file:
+            path: "{{ lookup('env', 'HOME') }}/.kube"
+            state: directory
+            mode: '0755'
+          delegate_to: localhost
+          become: false
+
+        - name: Copy kubeconfig to local machine
+          fetch:
+            src: "/home/{{ ansible_user }}/.kube/config"
+            dest: "{{ lookup('env', 'HOME') }}/.kube/microk8s-aim-config"
+            flat: yes
+
+        - name: Fix kubeconfig server URL for remote access
+          replace:
+            path: "{{ lookup('env', 'HOME') }}/.kube/microk8s-aim-config"
+            regexp: 'https://127\.0\.0\.1:'
+            replace: "https://{{ inventory_hostname }}:"
+          delegate_to: localhost
+          become: false
+
+        - name: Check if local config exists
+          stat:
+            path: "{{ lookup('env', 'HOME') }}/.kube/config"
+          register: local_kube_config
+          delegate_to: localhost
+          become: false
+
+        - name: Copy as default config if no existing config
+          copy:
+            src: "{{ lookup('env', 'HOME') }}/.kube/microk8s-aim-config"
+            dest: "{{ lookup('env', 'HOME') }}/.kube/config"
+            mode: '0600'
+            remote_src: yes
+          delegate_to: localhost
+          become: false
+          when: not local_kube_config.stat.exists
+
+        - name: Display kubeconfig setup info
+          debug:
+            msg:
+              - "Kubeconfig copied to local machine:"
+              - "  ~/.kube/microk8s-aim-config (with remote server URL)"
+              - ""
+              - "To use MicroK8s cluster:"
+              - "  export KUBECONFIG=~/.kube/microk8s-aim-config"
+              - "  kubectl get nodes"
+      tags: [local-kubectl]
+
+    - name: Verify MicroK8s installation
+      block:
+        - name: Check MicroK8s status
+          shell: microk8s status
+          register: microk8s_status
+          changed_when: false
+
+        - name: Verify node is ready
+          shell: microk8s kubectl get nodes --no-headers | grep -w Ready
+          register: node_ready
+          retries: 10
+          delay: 10
+          until: node_ready.rc == 0
+
+        - name: Display MicroK8s status
+          debug:
+            msg: "{{ microk8s_status.stdout_lines }}"
+      when: not ansible_check_mode
+      tags: [microk8s, verify, microk8s-cluster]
+
+    - name: Install Helm
+      block:
+        - name: Check if Helm is installed
+          shell: helm version --short 2>/dev/null
+          register: helm_check
+          changed_when: false
+          failed_when: false
+
+        - name: Download Helm installation script
+          get_url:
+            url: https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3
+            dest: /tmp/get-helm-3.sh
+            mode: '0700'
+          when: helm_check.rc != 0
+
+        - name: Install Helm
+          shell: /tmp/get-helm-3.sh
+          args:
+            creates: /usr/local/bin/helm
+          when: helm_check.rc != 0
+      tags: [microk8s, helm, microk8s-cluster]
+
+    - name: Display MicroK8s installation summary
+      debug:
+        msg:
+          - "MicroK8s cluster installed successfully"
+          - "  Channel: {{ microk8s_channel }}"
+          - "  Addons: {{ microk8s_addons | join(', ') }}"
+          - "  User config: /home/{{ ansible_user }}/.kube/config"
+          - ""
+          - "Note: You may need to log out and back in for group membership to take effect"
+      tags: [microk8s, microk8s-cluster]

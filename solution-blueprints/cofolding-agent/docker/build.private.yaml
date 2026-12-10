@@ -1,0 +1,39 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# Private images. NOT built by CI and NOT published by AMD.
+#
+# Both images bake in model weights that are not redistributable, so they
+# cannot build from a clean checkout. Before you build:
+#
+#   1. Obtain the model archive from its owner.
+#   2. From the blueprint root, restore the weights:
+#        ./scripts/prepare-private-models.sh /path/to/models-archive.zip
+#      That creates models/admet/ and models/retrodmta/ (both gitignored).
+#   3. Build and push to YOUR OWN registry:
+#        export REGISTRY=my-registry.example.com ORG=my-org TAG=1.0.0
+#        docker compose -f docker/build.private.yaml build
+#        docker compose -f docker/build.private.yaml push
+#   4. Enable them in your values file:
+#        admet.enabled=true
+#        admet.image=my-registry.example.com/my-org/image-aimsb-cofolding-agent-admet:1.0.0
+#        retrodmta.enabled=true
+#        retrodmta.image=my-registry.example.com/my-org/image-aimsb-cofolding-agent-retrodmta:1.0.0
+#
+# The REGISTRY/ORG/TAG scheme below only mirrors docker/build.yaml for
+# consistency. The chart takes a full image reference for these two services,
+# so any naming works.
+
+services:
+  admet:
+    build:
+      context: ../
+      dockerfile: services/admet-predictor/Dockerfile
+    image: "${REGISTRY:?Must set REGISTRY}/${ORG:?Must set ORG}/image-aimsb-cofolding-agent-admet:${TAG:?Must set TAG}"
+
+  retrodmta:
+    build:
+      context: ../
+      dockerfile: services/retrodmta-predictor/Dockerfile
+    image: "${REGISTRY:?Must set REGISTRY}/${ORG:?Must set ORG}/image-aimsb-cofolding-agent-retrodmta:${TAG:?Must set TAG}"

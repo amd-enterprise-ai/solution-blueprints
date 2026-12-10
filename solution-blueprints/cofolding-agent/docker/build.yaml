@@ -1,0 +1,46 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# Images built and published by public CI.
+#
+# utils/build-and-push-chart-custom-images.sh runs a plain
+# `docker compose -f docker/build.yaml build` with no service selection, so
+# EVERY service listed here is built. Only add a service that can build from a
+# clean checkout with no private inputs.
+#
+# The admet and retrodmta predictors are deliberately ABSENT: their Dockerfiles
+# COPY model weights that are not redistributable and are not in this
+# repository, so listing them here would break every CI build. They live in
+# docker/build.private.yaml, which you run yourself.
+
+services:
+  agent:
+    build:
+      context: ../
+      dockerfile: services/agent/Dockerfile
+    image: "${REGISTRY:?Must set REGISTRY}/${ORG:?Must set ORG}/image-aimsb-cofolding-agent-agent:${TAG:?Must set TAG}"
+
+  boltz:
+    build:
+      context: ../
+      dockerfile: services/boltz/Dockerfile
+    image: "${REGISTRY:?Must set REGISTRY}/${ORG:?Must set ORG}/image-aimsb-cofolding-agent-boltz:${TAG:?Must set TAG}"
+
+  posebusters:
+    build:
+      context: ../services/posebusters
+      dockerfile: Dockerfile
+    image: "${REGISTRY:?Must set REGISTRY}/${ORG:?Must set ORG}/image-aimsb-cofolding-agent-posebusters:${TAG:?Must set TAG}"
+
+  interaction-profiler:
+    build:
+      context: ../
+      dockerfile: services/interaction-profiler/Dockerfile
+    image: "${REGISTRY:?Must set REGISTRY}/${ORG:?Must set ORG}/image-aimsb-cofolding-agent-interaction-profiler:${TAG:?Must set TAG}"
+
+  ui:
+    build:
+      context: ../
+      dockerfile: services/ui/Dockerfile
+    image: "${REGISTRY:?Must set REGISTRY}/${ORG:?Must set ORG}/image-aimsb-cofolding-agent-ui:${TAG:?Must set TAG}"

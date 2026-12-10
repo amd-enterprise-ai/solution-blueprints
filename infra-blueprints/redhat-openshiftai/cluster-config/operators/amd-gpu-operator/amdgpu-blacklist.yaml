@@ -1,0 +1,32 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+---
+# MachineConfig to blacklist in-kernel amdgpu driver
+# This allows AMD GPU Operator to install its own out-of-tree driver version
+#
+# WARNING: Applying this will cause the node to reboot automatically
+#
+# Rendered by playbooks/02_install_ai_components.yml: the role is the GPU
+# MachineConfigPool (gpu_machineconfig_pool: master on Single-Node OpenShift,
+# worker on multi-node clusters).
+apiVersion: machineconfiguration.openshift.io/v1
+kind: MachineConfig
+metadata:
+  labels:
+    machineconfiguration.openshift.io/role: "{{ gpu_mcp | default('master') }}"
+  name: amdgpu-module-blacklist
+spec:
+  config:
+    ignition:
+      version: 3.2.0
+    storage:
+      files:
+        - path: "/etc/modprobe.d/amdgpu-blacklist.conf"
+          mode: 420
+          overwrite: true
+          contents:
+            source: "data:text/plain;base64,YmxhY2tsaXN0IGFtZGdwdQo="
+            # Decodes to:
+            # blacklist amdgpu

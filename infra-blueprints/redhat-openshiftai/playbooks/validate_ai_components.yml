@@ -1,0 +1,678 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+---
+# Validate AI/GPU components installed by 02_install_ai_components.yml
+# Prints a summary table with version and status for each component
+#
+# Run validation:
+#   ansible-playbook playbooks/validate_ai_components.yml
+#
+# Validate specific components:
+#   ansible-playbook playbooks/validate_ai_components.yml --tags gpu
+#   ansible-playbook playbooks/validate_ai_components.yml --tags openshift-ai
+
+- name: Validate AI and GPU components
+  hosts: localhost
+  become: false
+  vars_files:
+    - ../vars/configuration.yml
+  environment:
+    KUBECONFIG: "{{ kubeconfig_path }}"
+  vars:
+    validation_results: []
+  tasks:
+    - name: Read cluster name and base domain
+      shell: |
+        echo "$(oc get infrastructure cluster -o jsonpath='{.status.infrastructureName}' 2>/dev/null || echo unknown)"
+        echo "$(oc get dns cluster -o jsonpath='{.spec.baseDomain}' 2>/dev/null || echo unknown)"
+      register: cluster_identity
+      changed_when: false
+      tags: [always]
+
+    - name: Set cluster name and base domain
+      set_fact:
+        cluster_name: "{{ cluster_identity.stdout_lines[0] | default('unknown', true) }}"
+        base_domain: "{{ cluster_identity.stdout_lines[1] | default('unknown', true) }}"
+      tags: [always]
+
+    - name: Verify kubeconfig exists
+      stat:
+        path: "{{ item }}"
+      loop: "{{ kubeconfig_path.split(':') | select | list }}"
+      register: kubeconfig_stat
+      failed_when: not kubeconfig_stat.stat.exists
+      tags: [always]
+
+    - name: Show kubeconfig in use
+      debug:
+        msg: "Using KUBECONFIG={{ kubeconfig_path }}"
+      tags: [always]
+
+    # ========================================================================
+    # Node Feature Discovery (NFD)
+    # ========================================================================
+    - name: Validate NFD
+      block:
+        - name: Get NFD operator CSV
+          shell: oc get csv -n openshift-nfd -l operators.coreos.com/nfd.openshift-nfd -o jsonpath='{.items[0].spec.version}' 2>/dev/null || echo "Not installed"
+          register: nfd_version
+          changed_when: false
+          ignore_errors: true
+
+        - name: Get NFD operator status
+          shell: oc get csv -n openshift-nfd -l operators.coreos.com/nfd.openshift-nfd -o jsonpath='{.items[0].status.phase}' 2>/dev/null || echo "Not found"
+          register: nfd_status
+          changed_when: false
+          ignore_errors: true
+
+        - name: Get NFD instance status
+          shell: oc get nodefeaturediscovery -n openshift-nfd -o jsonpath='{.items[0].status.conditions[?(@.type=="Available")].status}' 2>/dev/null || echo "No instance"
+          register: nfd_instance
+          changed_when: false
+          ignore_errors: true
+
+        - name: Store NFD result
+          set_fact:
+            nfd_result:
+              component: "Node Feature Discovery"
+              version: "{{ nfd_version.stdout | default('N/A') }}"
+              status: "{{ nfd_status.stdout | default('Unknown') }}"
+              ready: "{{ 'Yes' if nfd_instance.stdout == 'True' else 'No' }}"
+      tags: [nfd, gpu, all]
+
+    # ========================================================================
+    # Kernel Module Management (KMM)
+    # ========================================================================
+    - name: Validate KMM
+      block:
+        - name: Get KMM operator CSV
+          shell: oc get csv -n openshift-kmm -l operators.coreos.com/kernel-module-management.openshift-kmm -o jsonpath='{.items[0].spec.version}' 2>/dev/null || echo "Not installed"
+          register: kmm_version
+          changed_when: false
+          ignore_errors: true
+
+        - name: Get KMM operator status
+          shell: oc get csv -n openshift-kmm -l operators.coreos.com/kernel-module-management.openshift-kmm -o jsonpath='{.items[0].status.phase}' 2>/dev/null || echo "Not found"
+          register: kmm_status
+          changed_when: false
+          ignore_errors: true
+
+        - name: Get KMM controller pod status
+          shell: oc get pods -n openshift-kmm -l app.kubernetes.io/component=kmm -o jsonpath='{.items[0].status.phase}' 2>/dev/null || echo "No pods"
+          register: kmm_pod
+          changed_when: false
+          ignore_errors: true
+
+        - name: Store KMM result
+          set_fact:
+            kmm_result:
+              component: "Kernel Module Management"
+              version: "{{ kmm_version.stdout | default('N/A') }}"
+              status: "{{ kmm_status.stdout | default('Unknown') }}"
+              ready: "{{ 'Yes' if kmm_pod.stdout == 'Running' else 'No' }}"
+      tags: [kmm, gpu, all]
+
+    # ========================================================================
+    # AMD GPU Operator (OLM - certified-operators)
+    # ========================================================================
+    - name: Validate AMD GPU Operator
+      block:
+        - name: Get AMD GPU Operator CSV version
+          shell: oc get csv -n openshift-amd-gpu -l operators.coreos.com/amd-gpu-operator.openshift-amd-gpu -o jsonpath='{.items[0].spec.version}' 2>/dev/null || echo "Not installed"
+          register: gpu_version
+          changed_when: false
+          ignore_errors: true
+
+        - name: Get AMD GPU Operator CSV status
+          shell: oc get csv -n openshift-amd-gpu -l operators.coreos.com/amd-gpu-operator.openshift-amd-gpu -o jsonpath='{.items[0].status.phase}' 2>/dev/null || echo "Not found"
+          register: gpu_csv_status
+          changed_when: false
+          ignore_errors: true
+
+        - name: Get AMD GPU Operator controller pod
+          shell: oc get pods -n openshift-amd-gpu -l app.kubernetes.io/name=amd-gpu-operator -o jsonpath='{.items[0].status.phase}' 2>/dev/null || echo "No pods"
+          register: gpu_pod
+          changed_when: false
+          ignore_errors: true
+
+        - name: Store GPU Operator result
+          set_fact:
+            gpu_operator_result:
+              component: "AMD GPU Operator"
+              version: "{{ gpu_version.stdout | default('N/A') }}"
+              status: "{{ gpu_csv_status.stdout | default('Unknown') }}"
+              ready: "{{ 'Yes' if gpu_csv_status.stdout == 'Succeeded' else 'No' }}"
+      tags: [gpu, gpu-operator, all]
+
+    # ========================================================================
+    # AMD GPU DeviceConfig and Driver
+    # ========================================================================
+    - name: Validate AMD GPU Driver
+      block:
+        - name: Get AMD GPU driver version
+          shell: oc get nodes -o jsonpath='{.items[0].metadata.labels.amd\.com/gpu\.driver-version}' 2>/dev/null || echo "N/A"
+          register: driver_version
+          changed_when: false
+          ignore_errors: true
+
+        - name: Get device plugin pod status
+          shell: oc get pods -n openshift-amd-gpu -l daemonset-name=test-cr -o jsonpath='{.items[0].status.phase}' 2>/dev/null || echo "No pods"
+          register: device_plugin_pod
+          changed_when: false
+          ignore_errors: true
+
+        - name: Get GPU count from node
+          shell: oc get nodes -o jsonpath='{.items[0].status.allocatable.amd\.com/gpu}' 2>/dev/null || echo "0"
+          register: gpu_count
+          changed_when: false
+          ignore_errors: true
+
+        - name: Store GPU Driver result
+          set_fact:
+            gpu_driver_result:
+              component: "AMD GPU Driver"
+              version: "{{ driver_version.stdout | default('N/A') }}"
+              status: "GPUs: {{ gpu_count.stdout | default('0') }}"
+              ready: "{{ 'Yes' if device_plugin_pod.stdout == 'Running' and (gpu_count.stdout | int > 0) else 'No' }}"
+      tags: [gpu, gpu-driver, all]
+      when: gpu_enabled | default(false) | bool
+
+    # ========================================================================
+    # Hardware Profile
+    # ========================================================================
+    - name: Validate Hardware Profile
+      block:
+        - name: Check if HardwareProfile exists
+          shell: oc get hardwareprofile -n redhat-ods-applications --no-headers 2>/dev/null | wc -l
+          register: hwprofile_count
+          changed_when: false
+          ignore_errors: true
+
+        - name: Get HardwareProfile name
+          shell: oc get hardwareprofile -n redhat-ods-applications -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || echo "N/A"
+          register: hwprofile_name
+          changed_when: false
+          ignore_errors: true
+          when: hwprofile_count.stdout | int > 0
+
+        - name: Get HardwareProfile display name
+          shell: oc get hardwareprofile -n redhat-ods-applications -o jsonpath='{.items[0].metadata.annotations.opendatahub\.io/display-name}' 2>/dev/null || echo "N/A"
+          register: hwprofile_display
+          changed_when: false
+          ignore_errors: true
+          when: hwprofile_count.stdout | int > 0
+
+        - name: Check if HardwareProfile is enabled
+          shell: oc get hardwareprofile -n redhat-ods-applications -o jsonpath='{.items[0].metadata.annotations.opendatahub\.io/disabled}' 2>/dev/null || echo "false"
+          register: hwprofile_disabled
+          changed_when: false
+          ignore_errors: true
+          when: hwprofile_count.stdout | int > 0
+
+        - name: Store HardwareProfile result
+          set_fact:
+            hwprofile_result:
+              component: "Hardware Profile"
+              version: "{{ hwprofile_display.stdout | default('N/A') }}"
+              status: "{{ hwprofile_name.stdout | default('Not Found') }}"
+              ready: "{{ 'Yes' if hwprofile_count.stdout | int > 0 and hwprofile_disabled.stdout | default('false') != 'true' else 'No' }}"
+      tags: [gpu, hardware-profile, all]
+      when: gpu_enabled | default(false) | bool
+
+    # ========================================================================
+    # OpenShift AI Dashboard Gateway
+    # RHOAI 3.x exposes the dashboard via a Gateway API gateway managed by
+    # OpenShift's built-in gateway controller (no Service Mesh/Serverless needed).
+    # ========================================================================
+    - name: Validate Dashboard Gateway
+      block:
+        - name: Get GatewayConfig ready status
+          shell: oc get gatewayconfig default-gateway -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || echo "Not found"
+          register: gatewayconfig_ready
+          changed_when: false
+          ignore_errors: true
+
+        - name: Get data-science-gateway programmed status
+          shell: oc get gateway data-science-gateway -n openshift-ingress -o jsonpath='{.status.conditions[?(@.type=="Programmed")].status}' 2>/dev/null || echo "Not found"
+          register: gateway_programmed
+          changed_when: false
+          ignore_errors: true
+
+        - name: Get gateway class controller
+          shell: oc get gateway data-science-gateway -n openshift-ingress -o jsonpath='{.spec.gatewayClassName}' 2>/dev/null || echo "N/A"
+          register: gateway_class
+          changed_when: false
+          ignore_errors: true
+
+        - name: Store Gateway result
+          set_fact:
+            gateway_result:
+              component: "Dashboard Gateway"
+              version: "{{ gateway_class.stdout | default('N/A') }}"
+              status: "{{ 'Programmed' if gateway_programmed.stdout == 'True' else 'Not Programmed' }}"
+              ready: "{{ 'Yes' if gateway_programmed.stdout == 'True' and gatewayconfig_ready.stdout == 'True' else 'No' }}"
+      tags: [gateway, openshift-ai, all]
+
+    # ========================================================================
+    # OpenShift AI (RHOAI)
+    # ========================================================================
+    - name: Validate OpenShift AI
+      block:
+        - name: Get RHOAI operator CSV
+          shell: oc get csv -n redhat-ods-operator -l operators.coreos.com/rhods-operator.redhat-ods-operator -o jsonpath='{.items[0].spec.version}' 2>/dev/null || echo "Not installed"
+          register: rhoai_version
+          changed_when: false
+          ignore_errors: true
+
+        - name: Get RHOAI operator status
+          shell: oc get csv -n redhat-ods-operator -l operators.coreos.com/rhods-operator.redhat-ods-operator -o jsonpath='{.items[0].status.phase}' 2>/dev/null || echo "Not found"
+          register: rhoai_status
+          changed_when: false
+          ignore_errors: true
+
+        - name: Get DSCI status
+          shell: oc get dsci -o jsonpath='{.items[0].status.phase}' 2>/dev/null || echo "No DSCI"
+          register: dsci_status
+          changed_when: false
+          ignore_errors: true
+
+        - name: Store RHOAI result
+          set_fact:
+            rhoai_result:
+              component: "OpenShift AI (RHOAI)"
+              version: "{{ rhoai_version.stdout | default('N/A') }}"
+              status: "{{ rhoai_status.stdout | default('Unknown') }}"
+              ready: "{{ 'Yes' if dsci_status.stdout == 'Ready' else 'No' }}"
+      tags: [openshift-ai, all]
+
+    # ========================================================================
+    # DataScienceCluster Components
+    # ========================================================================
+    - name: Validate DataScienceCluster
+      block:
+        - name: Get DSC overall status
+          shell: oc get datasciencecluster default-dsc -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || echo "No DSC"
+          register: dsc_ready
+          changed_when: false
+          ignore_errors: true
+
+        - name: Get KServe status
+          shell: oc get datasciencecluster default-dsc -o jsonpath='{.status.conditions[?(@.type=="KserveReady")].status}' 2>/dev/null || echo "Unknown"
+          register: kserve_status
+          changed_when: false
+          ignore_errors: true
+
+        - name: Get Dashboard status
+          shell: oc get datasciencecluster default-dsc -o jsonpath='{.status.conditions[?(@.type=="DashboardReady")].status}' 2>/dev/null || echo "Unknown"
+          register: dashboard_status
+          changed_when: false
+          ignore_errors: true
+
+        - name: Get ModelRegistry status
+          shell: oc get datasciencecluster default-dsc -o jsonpath='{.status.conditions[?(@.type=="ModelRegistryReady")].status}' 2>/dev/null || echo "Unknown"
+          register: modelregistry_status
+          changed_when: false
+          ignore_errors: true
+
+        - name: Get KServe deployment mode
+          shell: oc get configmap inferenceservice-config -n redhat-ods-applications -o jsonpath='{.data.deploy}' 2>/dev/null | jq -r '.defaultDeploymentMode // "Unknown"' 2>/dev/null || echo "Unknown"
+          register: kserve_mode
+          changed_when: false
+          ignore_errors: true
+
+        - name: Get KServe version (from DataScienceCluster status)
+          shell: oc get datasciencecluster default-dsc -o jsonpath='{.status.components.kserve.releases[?(@.name=="KServe")].version}' 2>/dev/null || echo "N/A"
+          register: kserve_version
+          changed_when: false
+          ignore_errors: true
+
+        - name: Store DSC results
+          set_fact:
+            dsc_result:
+              component: "  DataScienceCluster"
+              version: "{{ kserve_mode.stdout | default('N/A') }}"
+              status: "{{ 'Ready' if dsc_ready.stdout == 'True' else 'Not Ready' }}"
+              ready: "{{ 'Yes' if dsc_ready.stdout == 'True' else 'No' }}"
+            kserve_result:
+              component: "    KServe"
+              version: "{{ kserve_version.stdout | default('N/A') }}"
+              status: "{{ 'Ready' if kserve_status.stdout == 'True' else 'Not Ready' }}"
+              ready: "{{ 'Yes' if kserve_status.stdout == 'True' else 'No' }}"
+            dashboard_result:
+              component: "    Dashboard"
+              version: "-"
+              status: "{{ 'Ready' if dashboard_status.stdout == 'True' else 'Not Ready' }}"
+              ready: "{{ 'Yes' if dashboard_status.stdout == 'True' else 'No' }}"
+            modelregistry_result:
+              component: "    ModelRegistry"
+              version: "-"
+              status: "{{ 'Ready' if modelregistry_status.stdout == 'True' else 'Not Ready' }}"
+              ready: "{{ 'Yes' if modelregistry_status.stdout == 'True' else 'No' }}"
+      tags: [openshift-ai, kserve, all]
+
+    # ========================================================================
+    # Image Registry
+    # ========================================================================
+    - name: Validate Image Registry
+      block:
+        - name: Get Image Registry state
+          shell: oc get configs.imageregistry.operator.openshift.io/cluster -o jsonpath='{.spec.managementState}' 2>/dev/null || echo "Unknown"
+          register: registry_state
+          changed_when: false
+          ignore_errors: true
+
+        - name: Get Image Registry pod status
+          shell: oc get pods -n openshift-image-registry -l docker-registry=default -o jsonpath='{.items[0].status.phase}' 2>/dev/null || echo "No pods"
+          register: registry_pod
+          changed_when: false
+          ignore_errors: true
+
+        - name: Store Image Registry result
+          set_fact:
+            registry_result:
+              component: "Image Registry"
+              version: "-"
+              status: "{{ registry_state.stdout | default('Unknown') }}"
+              ready: "{{ 'Yes' if registry_pod.stdout == 'Running' else 'No' }}"
+      tags: [image-registry, gpu, all]
+
+    # ========================================================================
+    # Print Validation Summary
+    # ========================================================================
+    - name: Print infrastructure components
+      debug:
+        msg:
+          - "Infrastructure Components:"
+          - "  Node Feature Discovery: {{ nfd_result.version }} - {{ nfd_result.status }} ({{ nfd_result.ready }})"
+          - "  Kernel Module Management: {{ kmm_result.version }} - {{ kmm_result.status }} ({{ kmm_result.ready }})"
+          - "  Image Registry: {{ registry_result.status }} ({{ registry_result.ready }})"
+      tags: [always]
+
+    - name: Print GPU components
+      debug:
+        msg:
+          - "GPU Components:"
+          - "  AMD GPU Operator: {{ gpu_operator_result.version }} - {{ gpu_operator_result.status }} ({{ gpu_operator_result.ready }})"
+          - "  AMD GPU Driver: {{ gpu_driver_result.version | default('N/A') }} - {{ gpu_driver_result.status | default('N/A') }} ({{ gpu_driver_result.ready | default('No') }})"
+          - "  Hardware Profile: {{ hwprofile_result.version | default('N/A') }} - {{ hwprofile_result.status | default('Not Found') }} ({{ hwprofile_result.ready | default('No') }})"
+      tags: [always]
+
+    - name: Print dashboard gateway
+      debug:
+        msg:
+          - "Dashboard Gateway:"
+          - "  data-science-gateway: {{ gateway_result.version }} - {{ gateway_result.status }} ({{ gateway_result.ready }})"
+      tags: [always]
+
+    - name: Print OpenShift AI components
+      debug:
+        msg:
+          - "OpenShift AI (RHOAI):"
+          - "  RHOAI Operator: {{ rhoai_result.version }} - {{ rhoai_result.status }} ({{ rhoai_result.ready }})"
+          - "  DataScienceCluster: {{ dsc_result.version }} - {{ dsc_result.status }} ({{ dsc_result.ready }})"
+          - "  KServe: {{ kserve_result.version }} - {{ kserve_result.status }} ({{ kserve_result.ready }})"
+          - "  Dashboard: {{ dashboard_result.status }} ({{ dashboard_result.ready }})"
+          - "  ModelRegistry: {{ modelregistry_result.status }} ({{ modelregistry_result.ready }})"
+      tags: [always]
+
+    # ========================================================================
+    # Quick Health Check
+    # ========================================================================
+    - name: Count ready components
+      set_fact:
+        ready_count: "{{ ([nfd_result, kmm_result, registry_result, gpu_operator_result, gateway_result, rhoai_result, kserve_result, dashboard_result] + ([hwprofile_result] if hwprofile_result is defined else [])) | selectattr('ready', 'equalto', 'Yes') | list | length }}"
+        total_count: "{{ 8 + (1 if hwprofile_result is defined else 0) }}"
+      tags: [always]
+
+    - name: Print health status
+      debug:
+        msg:
+          - "Health Check: {{ ready_count }}/{{ total_count }} components ready"
+          - "{% if ready_count | int == total_count | int %}All components are healthy!{% else %}Some components need attention.{% endif %}"
+      tags: [always]
+
+    # ========================================================================
+    # Save Reports
+    # ========================================================================
+    - name: Set timestamp for report
+      set_fact:
+        report_timestamp: "{{ ansible_date_time.iso8601_basic_short }}"
+      tags: [always]
+
+    - name: Set overall health status
+      set_fact:
+        overall_health: "{{ 'HEALTHY' if ready_count | int == total_count | int else 'UNHEALTHY' }}"
+      tags: [always]
+
+    - name: Create reports directory locally
+      file:
+        path: "{{ playbook_dir }}/../reports"
+        state: directory
+        mode: '0755'
+      delegate_to: localhost
+      tags: [always]
+
+    - name: Save AI components summary as Markdown
+      delegate_to: localhost
+      copy:
+        dest: "{{ playbook_dir }}/../reports/ai-components-{{ report_timestamp }}.md"
+        mode: '0644'
+        content: |
+          # AI/GPU Components Validation Summary
+
+          **Generated:** {{ ansible_date_time.iso8601 }}
+          **Cluster:** {{ cluster_name }}.{{ base_domain }}
+
+          ## Health Status
+
+          **{{ ready_count }}/{{ total_count }} components ready** - {{ overall_health }}
+
+          ## Infrastructure Components
+
+          | Component | Version | Status | Ready |
+          |-----------|---------|--------|-------|
+          | Node Feature Discovery | {{ nfd_result.version }} | {{ nfd_result.status }} | {{ nfd_result.ready }} |
+          | Kernel Module Management | {{ kmm_result.version }} | {{ kmm_result.status }} | {{ kmm_result.ready }} |
+          | Image Registry | {{ registry_result.version }} | {{ registry_result.status }} | {{ registry_result.ready }} |
+
+          ## GPU Components
+
+          | Component | Version | Status | Ready |
+          |-----------|---------|--------|-------|
+          | AMD GPU Operator | {{ gpu_operator_result.version }} | {{ gpu_operator_result.status }} | {{ gpu_operator_result.ready }} |
+          {% if gpu_driver_result is defined %}
+          | AMD GPU Driver | {{ gpu_driver_result.version }} | {{ gpu_driver_result.status }} | {{ gpu_driver_result.ready }} |
+          {% endif %}
+          {% if hwprofile_result is defined %}
+          | Hardware Profile | {{ hwprofile_result.version }} | {{ hwprofile_result.status }} | {{ hwprofile_result.ready }} |
+          {% endif %}
+
+          ## Dashboard Gateway
+
+          | Component | Version | Status | Ready |
+          |-----------|---------|--------|-------|
+          | Dashboard Gateway | {{ gateway_result.version }} | {{ gateway_result.status }} | {{ gateway_result.ready }} |
+
+          ## OpenShift AI (RHOAI)
+
+          | Component | Version | Status | Ready |
+          |-----------|---------|--------|-------|
+          | OpenShift AI (RHOAI) | {{ rhoai_result.version }} | {{ rhoai_result.status }} | {{ rhoai_result.ready }} |
+          | DataScienceCluster | {{ dsc_result.version }} | {{ dsc_result.status }} | {{ dsc_result.ready }} |
+          | KServe | {{ kserve_result.version }} | {{ kserve_result.status }} | {{ kserve_result.ready }} |
+          | Dashboard | {{ dashboard_result.version }} | {{ dashboard_result.status }} | {{ dashboard_result.ready }} |
+          | ModelRegistry | {{ modelregistry_result.version }} | {{ modelregistry_result.status }} | {{ modelregistry_result.ready }} |
+
+          ## Quick Verification Commands
+
+          ```bash
+          # GPU status
+          oc describe node | grep -A5 'Allocatable:' | grep amd.com/gpu
+
+          # KServe CRDs
+          oc get crd | grep -E '(inferenceservice|servingruntime)'
+
+          # RHOAI Dashboard
+          oc get route -n openshift-ingress data-science-gateway -o jsonpath='{.spec.host}'
+          ```
+      tags: [always]
+
+    - name: Get GPU Operator subscription channel
+      shell: oc get subscription amd-gpu-operator -n openshift-amd-gpu -o jsonpath='{.spec.channel}' 2>/dev/null || echo "Not installed"
+      register: gpu_subscription_channel
+      changed_when: false
+      ignore_errors: true
+      tags: [always]
+
+    - name: Get GPU labels from node
+      shell: oc get nodes -o json 2>/dev/null | jq -r '.items[0].metadata.labels | to_entries | map(select(.key | startswith("amd.com/gpu"))) | from_entries' || echo "{}"
+      register: gpu_labels_json
+      changed_when: false
+      ignore_errors: true
+      tags: [always]
+
+    - name: Parse GPU labels
+      set_fact:
+        gpu_labels: "{{ gpu_labels_json.stdout | from_json }}"
+      when: gpu_labels_json.stdout != "{}"
+      tags: [always]
+
+    - name: Set empty GPU labels when not available
+      set_fact:
+        gpu_labels: {}
+      when: gpu_labels_json.stdout == "{}"
+      tags: [always]
+
+    - name: Get GPU device ID from AMD labels
+      shell: |
+        # Get device ID from amd.com/gpu.device-id label (set by AMD GPU operator)
+        oc get nodes -o jsonpath='{.items[0].metadata.labels.amd\.com/gpu\.device-id}' 2>/dev/null || echo "N/A"
+      register: gpu_device_id
+      changed_when: false
+      ignore_errors: true
+      tags: [always]
+
+    - name: Get GPU name from device ID
+      shell: |
+        # Map known AMD GPU device IDs to names
+        DEVICE_ID="{{ gpu_device_id.stdout }}"
+        if [ -z "$DEVICE_ID" ] || [ "$DEVICE_ID" = "N/A" ]; then
+          echo "AMD GPU"
+        else
+          case "$DEVICE_ID" in
+            # PCI device IDs (vendor 1002): same list as cluster-config/operators/nfd/nodefeaturediscovery.yaml
+            "75a3") echo "AMD Instinct MI355X" ;;
+            "75a0") echo "AMD Instinct MI350X" ;;
+            "75a8") echo "AMD Instinct MI350P" ;;
+            "74a5") echo "AMD Instinct MI325X" ;;
+            "74a1") echo "AMD Instinct MI300X" ;;
+            "74a9") echo "AMD Instinct MI300X HF" ;;
+            "74a2") echo "AMD Instinct MI308X" ;;
+            "74a0") echo "AMD Instinct MI300A" ;;
+            "7408") echo "AMD Instinct MI250X" ;;
+            "740c") echo "AMD Instinct MI250X/MI250" ;;
+            "740f") echo "AMD Instinct MI210" ;;
+            "738c") echo "AMD Instinct MI100" ;;
+            *) echo "AMD GPU (Device ID: $DEVICE_ID)" ;;
+          esac
+        fi
+      register: gpu_product_name
+      changed_when: false
+      tags: [always]
+
+    - name: Get GPU GFX version from device ID
+      shell: |
+        # Map device IDs to GFX architecture
+        DEVICE_ID="{{ gpu_device_id.stdout }}"
+        case "$DEVICE_ID" in
+          "75a3"|"75a0"|"75a8") echo "gfx950" ;;
+          "74a5"|"74a1"|"74a9"|"74a2"|"74a0") echo "gfx942" ;;
+          "7408"|"740c"|"740f") echo "gfx90a" ;;
+          "738c") echo "gfx908" ;;
+          *) echo "N/A" ;;
+        esac
+      register: gpu_gfx_version
+      changed_when: false
+      tags: [always]
+
+    - name: Build AI components list
+      set_fact:
+        ai_components:
+          - component: "Node Feature Discovery"
+            version: "{{ nfd_result.version | default('N/A') }}"
+            status: "{{ nfd_result.status | default('Unknown') }}"
+            remarks: "{{ 'Ready' if nfd_result.ready == 'Yes' else 'Not Ready' }}"
+          - component: "Kernel Module Management"
+            version: "{{ kmm_result.version | default('N/A') }}"
+            status: "{{ kmm_result.status | default('Unknown') }}"
+            remarks: "{{ 'Ready' if kmm_result.ready == 'Yes' else 'Not Ready' }}"
+          - component: "AMD GPU Operator"
+            version: "{{ gpu_operator_result.version | default('N/A') }}"
+            status: "{{ gpu_operator_result.status | default('Unknown') }}"
+            remarks: "OLM channel: {{ gpu_subscription_channel.stdout | default('Not installed') }}, namespace: openshift-amd-gpu"
+          - component: "AMD GPU Driver"
+            version: "{{ gpu_driver_result.version | default('N/A') }}"
+            status: "{{ gpu_driver_result.status | default('Unknown') }}"
+            remarks: "{{ 'Ready' if gpu_driver_result.ready | default('No') == 'Yes' else 'Not Ready' }}, GPU: {{ gpu_product_name.stdout | default('Unknown') }} ({{ gpu_gfx_version.stdout | default('Unknown') }})"
+          - component: "Dashboard Gateway"
+            version: "{{ gateway_result.version | default('N/A') }}"
+            status: "{{ gateway_result.status | default('Unknown') }}"
+            remarks: "{{ 'Ready' if gateway_result.ready | default('No') == 'Yes' else 'Not Ready' }}"
+          - component: "Red Hat OpenShift AI (RHOAI)"
+            version: "{{ rhoai_result.version | default('N/A') }}"
+            status: "{{ rhoai_result.status | default('Unknown') }}"
+            remarks: "{{ 'Ready' if rhoai_result.ready == 'Yes' else 'Not Ready' }}"
+          - component: "DataScienceCluster"
+            version: "{{ dsc_result.version | default('N/A') }}"
+            status: "{{ dsc_result.status | default('Unknown') }}"
+            remarks: "{{ 'Ready' if dsc_result.ready == 'Yes' else 'Not Ready' }}"
+          - component: "KServe"
+            version: "{{ kserve_result.version | default('N/A') }}"
+            status: "{{ kserve_result.status | default('Unknown') }}"
+            remarks: "{{ 'Ready' if kserve_result.ready == 'Yes' else 'Not Ready' }}"
+          - component: "Dashboard"
+            version: "{{ dashboard_result.version | default('N/A') }}"
+            status: "{{ dashboard_result.status | default('Unknown') }}"
+            remarks: "{{ 'Ready' if dashboard_result.ready == 'Yes' else 'Not Ready' }}"
+          - component: "ModelRegistry"
+            version: "{{ modelregistry_result.version | default('N/A') }}"
+            status: "{{ modelregistry_result.status | default('Unknown') }}"
+            remarks: "{{ 'Ready' if modelregistry_result.ready == 'Yes' else 'Not Ready' }}"
+          - component: "Image Registry"
+            version: "-"
+            status: "{{ registry_result.status | default('Unknown') }}"
+            remarks: "{{ 'Ready' if registry_result.ready == 'Yes' else 'Not Ready' }}"
+      tags: [always]
+
+    - name: Add Hardware Profile to components list
+      set_fact:
+        ai_components: "{{ ai_components[:4] + [{'component': 'Hardware Profile', 'version': hwprofile_result.version | default('N/A'), 'status': hwprofile_result.status | default('Not Found'), 'remarks': ('Ready' if hwprofile_result.ready | default('No') == 'Yes' else 'Not Ready')}] + ai_components[4:] }}"
+      when: hwprofile_result is defined
+      tags: [always]
+
+    - name: Save AI components summary as HTML
+      delegate_to: localhost
+      template:
+        src: ../templates/ai-components.html.j2
+        dest: "{{ playbook_dir }}/../reports/ai-components-{{ report_timestamp }}.html"
+        mode: '0644'
+      tags: [always]
+
+    - name: Save AI components status as JSON
+      delegate_to: localhost
+      copy:
+        dest: "{{ playbook_dir }}/../reports/ai-components.json"
+        mode: '0644'
+        content: "{{ {'timestamp': ansible_date_time.iso8601, 'cluster_name': cluster_name, 'base_domain': base_domain, 'health': overall_health, 'components': ai_components} | to_nice_json }}"
+      tags: [always]
+
+    - name: Display report location
+      debug:
+        msg: |
+          Reports saved to:
+            - JSON:     {{ playbook_dir }}/../reports/ai-components.json
+            - Markdown: {{ playbook_dir }}/../reports/ai-components-{{ report_timestamp }}.md
+            - HTML:     {{ playbook_dir }}/../reports/ai-components-{{ report_timestamp }}.html
+      tags: [always]

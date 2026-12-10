@@ -1,0 +1,25 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+---
+# PersistentVolumeClaim for the AI model cache, bound to the NFS PersistentVolume
+# from nfs-pv.yaml. Rendered by playbooks/04_setup_model_storage.yml.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: "{{ ai_model_cache_pvc_name }}"
+  namespace: "{{ ai_namespace }}"
+  labels:
+    purpose: ai-models
+spec:
+  # Empty storageClassName: bind only to the pre-created PV, never provision
+  storageClassName: ""
+  accessModes:
+    - ReadWriteMany
+  resources:
+    requests:
+      storage: "{{ model_cache_size }}"
+  selector:
+    matchLabels:
+      storage: nfs-ai-models

@@ -53,13 +53,15 @@ class CombinedPredictor:
 
     # ── Public API ────────────────────────────────────────────────────────────
 
-    def score(self, transaction: dict, mode: str = "xgb_ensemble") -> dict:
+    def score(self, transaction: dict, mode: str = "xgb_ensemble", record: bool = True) -> dict:
+        """Score one transaction. With *record* false the transaction is not added
+        to the velocity history or the GNN rolling graph."""
         if mode == "xgb_ensemble":
-            return self._score_xgb(transaction)
+            return self._score_xgb(transaction, record=record)
         elif mode == "graph":
-            return self._score_gnn_graph(transaction)
+            return self._score_gnn_graph(transaction, record=record)
         else:
-            return self._score_gnn(transaction)
+            return self._score_gnn(transaction, record=record)
 
     def reset(self) -> None:
         """Clear all stateful inference context so a restarted stream starts clean.
@@ -137,33 +139,38 @@ class CombinedPredictor:
 
     # ── Internal ──────────────────────────────────────────────────────────────
 
-    def _call_gnn(self, transactions: list[dict], mode: str) -> tuple[list[float], list[list[float]]]:
+    def _call_gnn(
+        self, transactions: list[dict], mode: str, record: bool = True
+    ) -> tuple[list[float], list[list[float]]]:
         """
         Call the GNN service. Returns (fraud_probs, embeddings).
 
         The GNN service applies softmax and returns fraud_probability directly.
-        Graph state (rolling neighbor context) is managed inside the GNN service.
+        Graph state (rolling neighbor context) is managed inside the GNN service;
+        *record* false reads that state without adding to it.
         """
         n = len(transactions)
         outputs = self._gnn_client.infer(
             [
                 {"name": "transactions", "shape": [n], "datatype": "BYTES", "data": transactions},
                 {"name": "mode", "shape": [1], "datatype": "BYTES", "data": [mode]},
+                {"name": "record", "shape": [1], "datatype": "BOOL", "data": [record]},
             ]
         )
         by_name = {o["name"]: o["data"] for o in outputs}
         return by_name["fraud_probability"], by_name["embedding"]
 
-    def _run_rules(self, tx: dict) -> tuple[list[dict], bool, str | None]:
+    def _run_rules(self, tx: dict, record: bool = True) -> tuple[list[dict], bool, str | None]:
         """
         Evaluate deterministic rules against *tx*, update velocity state, and
         return (serialized_matches, hard_blocked, worst_action).
 
-        Always calls record() so velocity state stays consistent regardless of
-        which scoring path is taken.
+        Calls record() so velocity state stays consistent regardless of which
+        scoring path is taken, unless *record* is false.
         """
         matches = self._rules_engine.evaluate(tx)
-        self._rules_engine.record(tx)
+        if record:
+            self._rules_engine.record(tx)
         serialized = [
             {
                 "rule_id": m.rule_id,
@@ -181,8 +188,8 @@ class CombinedPredictor:
             return "REVIEW"
         return ml_decision
 
-    def _score_xgb(self, tx: dict) -> dict:
-        rules_matched, blocked, worst = self._run_rules(tx)
+    def _score_xgb(self, tx: dict, record: bool = True) -> dict:
+        rules_matched, blocked, worst = self._run_rules(tx, record=record)
         if blocked:
             return {
                 "fraud_probability": 1.0,
@@ -193,7 +200,7 @@ class CombinedPredictor:
             }
         # Graph mode → neighbour-aggregated embedding (rolling buffer in the GNN
         # service), matching the inductive regime XGBoost was trained on.
-        _, emb = self._call_gnn([tx], "graph")
+        _, emb = self._call_gnn([tx], "graph", record=record)
         xgb_outputs = self._xgb_client.infer(
             [
                 {"name": "transactions", "shape": [1], "datatype": "BYTES", "data": [tx]},
@@ -209,8 +216,8 @@ class CombinedPredictor:
             "rules_matched": rules_matched,
         }
 
-    def _score_gnn(self, tx: dict) -> dict:
-        rules_matched, blocked, worst = self._run_rules(tx)
+    def _score_gnn(self, tx: dict, record: bool = True) -> dict:
+        rules_matched, blocked, worst = self._run_rules(tx, record=record)
         if blocked:
             return {
                 "fraud_probability": 1.0,
@@ -219,7 +226,7 @@ class CombinedPredictor:
                 "model_type": "gnn_only",
                 "rules_matched": rules_matched,
             }
-        probs, _ = self._call_gnn([tx], "isolated")
+        probs, _ = self._call_gnn([tx], "isolated", record=record)
         prob = probs[0]
         return {
             "fraud_probability": round(prob, 6),
@@ -229,8 +236,8 @@ class CombinedPredictor:
             "rules_matched": rules_matched,
         }
 
-    def _score_gnn_graph(self, tx: dict) -> dict:
-        rules_matched, blocked, worst = self._run_rules(tx)
+    def _score_gnn_graph(self, tx: dict, record: bool = True) -> dict:
+        rules_matched, blocked, worst = self._run_rules(tx, record=record)
         if blocked:
             return {
                 "fraud_probability": 1.0,
@@ -239,9 +246,7 @@ class CombinedPredictor:
                 "model_type": "graph",
                 "rules_matched": rules_matched,
             }
-        # Rolling graph state is managed inside the GNN service (single-tx
-        # score() updates it on every call in graph mode).
-        probs, _ = self._call_gnn([tx], "graph")
+        probs, _ = self._call_gnn([tx], "graph", record=record)
         prob = probs[0]
         return {
             "fraud_probability": round(prob, 6),

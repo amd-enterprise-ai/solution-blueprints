@@ -1,0 +1,26 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# Shared model cache for the KServe direct deployments in this folder.
+# Every ServingRuntime mounts this PVC at /workspace/model-cache, so model weights
+# are downloaded once and survive pod restarts. Without it the pods stay Pending.
+# (AIM Engine deployments do not need it: AIM Engine manages its own cache PVCs.)
+#
+# Apply before deploying any model (scripts/deploy-models.sh does this for you):
+#   kubectl apply -f model-cache-pvc.yaml
+#
+# Note: Uses the 'mlstorage' storage class (created by this infra blueprint)
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: model-cache
+  namespace: blueprints
+spec:
+  accessModes:
+    - ReadWriteMany
+  storageClassName: mlstorage
+  resources:
+    requests:
+      storage: 500Gi

@@ -1,0 +1,599 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+---
+# Setup LVMS (Logical Volume Manager Storage) operator for in-cluster storage
+# This is the recommended storage solution for Single-Node OpenShift (SNO)
+#
+# Usage:
+#   ansible-playbook playbooks/setup_lvms_storage.yml
+# Normally run through playbooks/04_setup_model_storage.yml (model_storage_backend: lvms).
+#
+# What this playbook does:
+#   1. Installs LVMS Operator via OLM
+#   2. Creates LVMCluster to manage local storage devices
+#   3. Creates PVC for AI model storage using LVMS StorageClass
+#   4. Verifies the setup with a test pod
+#
+# Prerequisites:
+#   - Single-Node OpenShift cluster
+#   - Available disk device (e.g., /dev/nvme1n1, /dev/sdb)
+#   - Disk must be unmounted and not in use
+
+- name: Setup LVMS Storage for AI Workloads
+  hosts: localhost
+  become: false
+  vars_files:
+    - ../vars/configuration.yml
+    - ../vars/versions.yml
+  environment:
+    KUBECONFIG: "{{ kubeconfig_path }}"
+
+  tasks:
+    - name: Display configuration
+      debug:
+        msg:
+          - "=============================================="
+          - "LVMS Storage Setup for AI Workloads"
+          - "=============================================="
+          - ""
+          - "LVMS Configuration:"
+          - "  Namespace: {{ lvms_namespace }}"
+          - "  Operator Channel: {{ lvms_operator_channel }}"
+          - "  Device Class: {{ lvms_device_class_name }}"
+          - "  Device Paths: {{ lvms_device_paths | join(', ') }}"
+          - "  Thin Pool Size: {{ lvms_thin_pool_size_percent }}%"
+          - ""
+          - "AI Model Cache:"
+          - "  Size: {{ model_cache_size }}"
+          - "  Namespace: {{ ai_namespace }}"
+          - ""
+          - "Kubeconfig: {{ kubeconfig_path }}"
+
+    # ========================================================================
+    # Step 1: Verify this is a Single-Node OpenShift cluster
+    # ========================================================================
+    - name: Get number of nodes
+      shell: oc get nodes --no-headers | wc -l
+      register: node_count
+      changed_when: false
+
+    - name: Display node count
+      debug:
+        msg: "Cluster has {{ node_count.stdout }} node(s)"
+
+    - name: Warn if not SNO
+      debug:
+        msg:
+          - "⚠️  WARNING: This cluster has {{ node_count.stdout }} nodes."
+          - "   LVMS provides ReadWriteOnce (RWO) storage only."
+          - "   For multi-node clusters, consider NFS or ODF for ReadWriteMany (RWX)."
+      when: node_count.stdout | int > 1
+
+    - name: Pause for multi-node warning
+      pause:
+        seconds: 10
+        prompt: |
+
+          ⚠️  This is a {{ node_count.stdout }}-node cluster.
+          LVMS storage is node-local and works best for Single-Node OpenShift.
+
+          Press Ctrl+C to abort, or wait 10 seconds to continue anyway...
+      when: node_count.stdout | int > 1
+
+    # ========================================================================
+    # Step 2: Check if PVC already exists (NFS conflict detection)
+    # ========================================================================
+    - name: Check if PVC already exists
+      shell: |
+        oc get pvc {{ ai_model_cache_pvc_name }} -n {{ ai_namespace }} \
+          -o jsonpath='{.spec.storageClassName}' 2>/dev/null || echo "__PVC_NOT_FOUND__"
+      register: existing_pvc_check
+      changed_when: false
+
+    - name: Set PVC existence facts
+      set_fact:
+        pvc_exists: "{{ existing_pvc_check.stdout != '__PVC_NOT_FOUND__' }}"
+        pvc_storage_class: "{{ '' if existing_pvc_check.stdout == '__PVC_NOT_FOUND__' else existing_pvc_check.stdout }}"
+
+    - name: Display PVC check result
+      debug:
+        msg: "{{ 'PVC ' + ai_model_cache_pvc_name + ' not found - will create new one' if not pvc_exists else 'PVC ' + ai_model_cache_pvc_name + ' exists with storageClass: ' + (pvc_storage_class | default('none')) }}"
+
+    - name: Fail if NFS PVC exists (no storageClassName)
+      fail:
+        msg: |
+          ❌ PVC '{{ ai_model_cache_pvc_name }}' already exists in namespace '{{ ai_namespace }}'.
+
+          This appears to be an NFS-backed PVC (no storageClassName).
+          You cannot have both NFS and LVMS PVCs with the same name.
+
+          Options:
+            1. MIGRATE from NFS to LVMS (preserves data):
+               ansible-playbook playbooks/migrate_nfs_to_lvms.yml
+
+            2. DELETE existing NFS PVC first (loses data):
+               oc delete pvc {{ ai_model_cache_pvc_name }} -n {{ ai_namespace }}
+               Then re-run this playbook.
+
+            3. Use a DIFFERENT PVC name for LVMS:
+               ansible-playbook playbooks/setup_lvms_storage.yml -e ai_model_cache_pvc_name=ai-model-cache-lvms
+      when: pvc_exists and pvc_storage_class == ""
+
+    - name: Skip if LVMS PVC already exists
+      debug:
+        msg: "✅ PVC '{{ ai_model_cache_pvc_name }}' already exists with storageClass '{{ pvc_storage_class }}' - will skip PVC creation"
+      when: pvc_exists and 'lvms' in pvc_storage_class
+
+    # ========================================================================
+    # Step 3: Check available disks on the node
+    # ========================================================================
+    - name: Get node name
+      shell: oc get nodes -o jsonpath='{.items[0].metadata.name}'
+      register: node_name
+      changed_when: false
+
+    - name: Check available block devices
+      shell: |
+        oc debug node/{{ node_name.stdout }} --image=registry.access.redhat.com/ubi9/ubi-minimal:latest -- \
+          chroot /host lsblk -d -n -o NAME,SIZE,TYPE,MOUNTPOINT 2>/dev/null | grep -E 'disk|part' || echo "No disks found"
+      register: available_disks
+      changed_when: false
+      ignore_errors: yes
+
+    - name: Display available disks
+      debug:
+        msg:
+          - "Available block devices on {{ node_name.stdout }}:"
+          - "{{ available_disks.stdout_lines }}"
+          - ""
+          - "⚠️  Configured device paths: {{ lvms_device_paths | join(', ') }}"
+          - "   Verify these match available disks above!"
+
+    # ========================================================================
+    # Step 4: Install LVMS Operator
+    # ========================================================================
+    - name: Create openshift-storage namespace
+      shell: |
+        cat <<EOF | oc apply -f -
+        apiVersion: v1
+        kind: Namespace
+        metadata:
+          name: {{ lvms_namespace }}
+          labels:
+            openshift.io/cluster-monitoring: "true"
+            pod-security.kubernetes.io/enforce: privileged
+            pod-security.kubernetes.io/audit: privileged
+            pod-security.kubernetes.io/warn: privileged
+        EOF
+      register: ns_result
+      changed_when: "'created' in ns_result.stdout or 'configured' in ns_result.stdout"
+
+    - name: Create OperatorGroup for LVMS
+      shell: |
+        cat <<EOF | oc apply -f -
+        apiVersion: operators.coreos.com/v1
+        kind: OperatorGroup
+        metadata:
+          name: openshift-storage-operatorgroup
+          namespace: {{ lvms_namespace }}
+        spec:
+          targetNamespaces:
+            - {{ lvms_namespace }}
+        EOF
+      register: og_result
+      changed_when: "'created' in og_result.stdout or 'configured' in og_result.stdout"
+
+    - name: Subscribe to LVMS Operator
+      shell: |
+        cat <<EOF | oc apply -f -
+        apiVersion: operators.coreos.com/v1alpha1
+        kind: Subscription
+        metadata:
+          name: lvms-operator
+          namespace: {{ lvms_namespace }}
+        spec:
+          channel: {{ lvms_operator_channel }}
+          installPlanApproval: Automatic
+          name: lvms-operator
+          source: redhat-operators
+          sourceNamespace: openshift-marketplace
+        EOF
+      register: sub_result
+      changed_when: "'created' in sub_result.stdout or 'configured' in sub_result.stdout"
+
+    - name: Wait for LVMS Operator CSV to be ready
+      shell: |
+        oc get csv -n {{ lvms_namespace }} \
+          -l operators.coreos.com/lvms-operator.{{ lvms_namespace }} \
+          -o jsonpath='{.items[0].status.phase}' 2>/dev/null || echo "NotFound"
+      register: csv_status
+      until: csv_status.stdout == "Succeeded"
+      retries: 60
+      delay: 5
+      changed_when: false
+
+    - name: Get LVMS Operator CSV name
+      shell: |
+        oc get csv -n {{ lvms_namespace }} \
+          -l operators.coreos.com/lvms-operator.{{ lvms_namespace }} \
+          -o jsonpath='{.items[0].metadata.name}'
+      register: csv_name
+      changed_when: false
+
+    - name: Display LVMS Operator status
+      debug:
+        msg:
+          - "✅ LVMS Operator installed successfully"
+          - "   CSV: {{ csv_name.stdout }}"
+          - "   Status: {{ csv_status.stdout }}"
+
+    - name: Wait for LVMS Operator pods to be ready
+      shell: |
+        oc get pods -n {{ lvms_namespace }} -l app.kubernetes.io/name=lvms-operator \
+          -o jsonpath='{.items[*].status.phase}' 2>/dev/null || echo "NotFound"
+      register: operator_pods
+      until: "'Running' in operator_pods.stdout"
+      retries: 30
+      delay: 5
+      changed_when: false
+
+    # ========================================================================
+    # Step 5: Create LVMCluster
+    # ========================================================================
+    - name: Check if LVMCluster already exists
+      shell: oc get lvmcluster -n {{ lvms_namespace }} -o name 2>/dev/null || echo ""
+      register: existing_lvmcluster
+      changed_when: false
+
+    - name: Display existing LVMCluster warning
+      debug:
+        msg:
+          - "⚠️  LVMCluster already exists: {{ existing_lvmcluster.stdout }}"
+          - "   Skipping LVMCluster creation. Delete it first if you want to recreate."
+      when: existing_lvmcluster.stdout != ""
+
+    - name: Create LVMCluster
+      shell: |
+        cat <<EOF | oc apply -f -
+        apiVersion: lvm.topolvm.io/v1alpha1
+        kind: LVMCluster
+        metadata:
+          name: lvms-cluster
+          namespace: {{ lvms_namespace }}
+        spec:
+          storage:
+            deviceClasses:
+              - name: {{ lvms_device_class_name }}
+                default: true
+                thinPoolConfig:
+                  name: thin-pool-1
+                  sizePercent: {{ lvms_thin_pool_size_percent }}
+                  overprovisionRatio: {{ lvms_overprovision_ratio }}
+                deviceSelector:
+                  paths:
+        {% for path in lvms_device_paths %}
+                    - {{ path }}
+        {% endfor %}
+        EOF
+      register: lvmcluster_result
+      changed_when: "'created' in lvmcluster_result.stdout or 'configured' in lvmcluster_result.stdout"
+      when: existing_lvmcluster.stdout == ""
+
+    - name: Wait for LVMCluster to be ready
+      shell: |
+        oc get lvmcluster lvms-cluster -n {{ lvms_namespace }} \
+          -o jsonpath='{.status.state}' 2>/dev/null || echo "NotFound"
+      register: lvmcluster_status
+      until: lvmcluster_status.stdout == "Ready"
+      retries: 60
+      delay: 5
+      changed_when: false
+
+    - name: Get LVMCluster details
+      shell: oc get lvmcluster lvms-cluster -n {{ lvms_namespace }} -o yaml
+      register: lvmcluster_details
+      changed_when: false
+
+    - name: Display LVMCluster status
+      debug:
+        msg:
+          - "✅ LVMCluster created successfully"
+          - "   Name: lvms-cluster"
+          - "   State: {{ lvmcluster_status.stdout }}"
+          - "   Device Class: {{ lvms_device_class_name }}"
+
+    # ========================================================================
+    # Step 6: Verify StorageClass created
+    # ========================================================================
+    - name: Wait for LVMS StorageClass to be created
+      shell: |
+        oc get storageclass lvms-{{ lvms_device_class_name }} \
+          -o jsonpath='{.metadata.name}' 2>/dev/null || echo "NotFound"
+      register: storageclass_check
+      until: storageclass_check.stdout == 'lvms-' + lvms_device_class_name
+      retries: 30
+      delay: 5
+      changed_when: false
+
+    - name: Get StorageClass details
+      shell: oc get storageclass lvms-{{ lvms_device_class_name }} -o yaml
+      register: storageclass_details
+      changed_when: false
+
+    - name: Display StorageClass
+      debug:
+        msg:
+          - "✅ StorageClass available"
+          - "   Name: lvms-{{ lvms_device_class_name }}"
+          - "   Provisioner: {{ (storageclass_details.stdout | from_yaml).provisioner }}"
+          - "   VolumeBindingMode: {{ (storageclass_details.stdout | from_yaml).volumeBindingMode }}"
+
+    # ========================================================================
+    # Step 7: Create ai-workloads namespace and PVC
+    # ========================================================================
+    - name: Create ai-workloads namespace
+      shell: |
+        cat <<EOF | oc apply -f -
+        apiVersion: v1
+        kind: Namespace
+        metadata:
+          name: {{ ai_namespace }}
+          labels:
+            opendatahub.io/dashboard: "true"
+        EOF
+      register: ai_ns_result
+      changed_when: "'created' in ai_ns_result.stdout or 'configured' in ai_ns_result.stdout"
+
+    - name: Create PersistentVolumeClaim for AI model cache
+      shell: |
+        cat <<EOF | oc apply -f -
+        apiVersion: v1
+        kind: PersistentVolumeClaim
+        metadata:
+          name: {{ ai_model_cache_pvc_name }}
+          namespace: {{ ai_namespace }}
+          labels:
+            purpose: ai-models
+        spec:
+          accessModes:
+            - ReadWriteOnce
+          storageClassName: lvms-{{ lvms_device_class_name }}
+          resources:
+            requests:
+              storage: {{ model_cache_size }}
+        EOF
+      register: pvc_result
+      changed_when: "'created' in pvc_result.stdout or 'configured' in pvc_result.stdout"
+      when: not (pvc_exists | default(false) and 'lvms' in (pvc_storage_class | default('')))
+
+    - name: Check PVC status
+      shell: |
+        oc get pvc {{ ai_model_cache_pvc_name }} -n {{ ai_namespace }} \
+          -o jsonpath='{.status.phase}' 2>/dev/null || echo "NotFound"
+      register: pvc_status
+      changed_when: false
+
+    - name: Display PVC initial status
+      debug:
+        msg:
+          - "PVC Status: {{ pvc_status.stdout }}"
+          - "Note: With WaitForFirstConsumer, PVC stays Pending until a pod uses it"
+      when: pvc_status.stdout == "Pending"
+
+    - name: Get PVC details
+      shell: oc get pvc {{ ai_model_cache_pvc_name }} -n {{ ai_namespace }}
+      register: pvc_info
+      changed_when: false
+
+    - name: Display PVC status
+      debug:
+        msg: "{{ pvc_info.stdout_lines }}"
+
+    # ========================================================================
+    # Step 8: Test LVMS storage with a pod
+    # ========================================================================
+    - name: Delete any existing test pod
+      command: oc delete pod lvms-test -n {{ ai_namespace }} --ignore-not-found
+      changed_when: false
+
+    - name: Wait for test pod cleanup
+      pause:
+        seconds: 5
+
+    - name: Create test pod
+      shell: |
+        cat <<EOF | oc apply -f -
+        apiVersion: v1
+        kind: Pod
+        metadata:
+          name: lvms-test
+          namespace: {{ ai_namespace }}
+        spec:
+          containers:
+          - name: lvms-test
+            image: busybox:latest
+            # Requests and limits for both CPU and memory, so a ResourceQuota
+            # that requires them does not reject the pod (vars/configuration.yml)
+            resources:
+              requests:
+                cpu: "{{ lvms_test_pod_cpu_request | default('10m') }}"
+                memory: "{{ lvms_test_pod_memory_request | default('16Mi') }}"
+              limits:
+                cpu: "{{ lvms_test_pod_cpu_limit | default('100m') }}"
+                memory: "{{ lvms_test_pod_memory_limit | default('64Mi') }}"
+            command:
+            - sh
+            - -c
+            - |
+              echo "=== Testing LVMS Storage ==="
+              echo "Writing test file..."
+              echo "LVMS_TEST_\$(date +%s)" > /mnt/test.txt
+              echo "Read back:"
+              cat /mnt/test.txt
+              echo ""
+              echo "Disk usage:"
+              df -h /mnt
+              echo ""
+              echo "Directory listing:"
+              ls -la /mnt/
+              echo ""
+              echo "=== LVMS Test Complete ==="
+              sleep 60
+            volumeMounts:
+            - name: models
+              mountPath: /mnt
+          volumes:
+          - name: models
+            persistentVolumeClaim:
+              claimName: {{ ai_model_cache_pvc_name }}
+          restartPolicy: Never
+        EOF
+      register: test_pod_result
+      changed_when: "'created' in test_pod_result.stdout"
+
+    # Ansible retries instead of a shell loop: the image pull alone can take longer
+    # than a few seconds, and the result must not depend on the shell.
+    - name: Wait for test pod to run
+      command: oc get pod lvms-test -n {{ ai_namespace }} -o jsonpath='{.status.phase}'
+      register: test_pod_wait
+      until: test_pod_wait.stdout in ['Running', 'Succeeded', 'Failed']
+      retries: 60
+      delay: 2
+      changed_when: false
+      failed_when: test_pod_wait.stdout not in ['Running', 'Succeeded']
+      ignore_errors: yes
+
+    - name: Get test pod logs
+      command: oc logs lvms-test -n {{ ai_namespace }}
+      register: test_pod_logs
+      until: "'LVMS Test Complete' in test_pod_logs.stdout"
+      retries: 10
+      delay: 2
+      changed_when: false
+      ignore_errors: yes
+      when: test_pod_wait is succeeded
+
+    - name: Display test pod logs
+      debug:
+        msg: "{{ test_pod_logs.stdout_lines }}"
+      when: test_pod_logs.stdout_lines | default([]) | length > 0
+
+    - name: Get pod events on failure
+      shell: |
+        oc describe pod lvms-test -n {{ ai_namespace }} | grep -A 20 "Events:"
+      register: pod_events
+      when: test_pod_wait is failed
+      changed_when: false
+
+    - name: Display pod events on failure
+      debug:
+        msg: "{{ pod_events.stdout_lines }}"
+      when: pod_events.stdout_lines is defined
+
+    - name: Set test result
+      set_fact:
+        lvms_test_passed: "{{ test_pod_wait is succeeded and 'LVMS_TEST' in (test_pod_logs.stdout | default('')) }}"
+
+    - name: Verify PVC is now Bound
+      shell: |
+        oc get pvc {{ ai_model_cache_pvc_name }} -n {{ ai_namespace }} \
+          -o jsonpath='{.status.phase}'
+      register: pvc_final_status
+      changed_when: false
+
+    - name: Get PV name after binding
+      shell: |
+        oc get pvc {{ ai_model_cache_pvc_name }} -n {{ ai_namespace }} \
+          -o jsonpath='{.spec.volumeName}'
+      register: pv_name
+      changed_when: false
+      when: pvc_final_status.stdout == "Bound"
+
+    - name: Display PVC binding result
+      debug:
+        msg:
+          - "✅ PVC bound successfully"
+          - "   PVC: {{ ai_model_cache_pvc_name }}"
+          - "   PV: {{ pv_name.stdout | default('N/A') }}"
+          - "   StorageClass: lvms-{{ lvms_device_class_name }}"
+      when: pvc_final_status.stdout == "Bound"
+
+    - name: Warn if PVC not bound
+      debug:
+        msg:
+          - "⚠️  PVC Status: {{ pvc_final_status.stdout }}"
+          - "   This may indicate a provisioning issue"
+      when: pvc_final_status.stdout != "Bound"
+
+    - name: Cleanup test pod
+      command: oc delete pod lvms-test -n {{ ai_namespace }} --ignore-not-found
+      changed_when: false
+
+    # ========================================================================
+    # Step 9: Get LVMS volume group info
+    # ========================================================================
+    - name: Get LVM volume group details
+      shell: |
+        oc debug node/{{ node_name.stdout }} --image=registry.access.redhat.com/ubi9/ubi-minimal:latest -- \
+          chroot /host vgs 2>/dev/null || echo "Could not get VG info"
+      register: vgs_info
+      changed_when: false
+      ignore_errors: yes
+
+    - name: Display volume group info
+      debug:
+        msg: "{{ vgs_info.stdout_lines }}"
+      when: "'Could not get VG info' not in vgs_info.stdout"
+
+    # ========================================================================
+    # Summary
+    # ========================================================================
+    - name: Display summary
+      debug:
+        msg:
+          - ""
+          - "=============================================="
+          - "LVMS Storage Setup Summary"
+          - "=============================================="
+          - ""
+          - "LVMS Operator:"
+          - "  Namespace: {{ lvms_namespace }}"
+          - "  CSV: {{ csv_name.stdout }}"
+          - "  Status: {{ csv_status.stdout }}"
+          - ""
+          - "LVMCluster:"
+          - "  Name: lvms-cluster"
+          - "  State: {{ lvmcluster_status.stdout }}"
+          - "  Device Class: {{ lvms_device_class_name }}"
+          - "  Devices: {{ lvms_device_paths | join(', ') }}"
+          - ""
+          - "StorageClass:"
+          - "  Name: lvms-{{ lvms_device_class_name }}"
+          - "  Access Mode: ReadWriteOnce (RWO)"
+          - ""
+          - "AI Model Storage:"
+          - "  Namespace: {{ ai_namespace }}"
+          - "  PVC: {{ ai_model_cache_pvc_name }} ({{ pvc_status.stdout }})"
+          - "  Size: {{ model_cache_size }}"
+          - "  PV: {{ pv_name.stdout }}"
+          - ""
+          - "LVMS Storage Test: {{ '✅ PASSED' if lvms_test_passed else '❌ FAILED' }}"
+          - ""
+          - "{{ 'Usage in AI workload pods:' if lvms_test_passed else '⚠️  LVMS test failed. Check the errors above.' }}"
+          - "{{ '  volumes:' if lvms_test_passed else '' }}"
+          - "{{ '    - name: models' if lvms_test_passed else '' }}"
+          - "{{ '      persistentVolumeClaim:' if lvms_test_passed else '' }}"
+          - "{{ '        claimName: ' + ai_model_cache_pvc_name if lvms_test_passed else '' }}"
+          - "{{ '  volumeMounts:' if lvms_test_passed else '' }}"
+          - "{{ '    - name: models' if lvms_test_passed else '' }}"
+          - "{{ '      mountPath: /workspace/model-cache' if lvms_test_passed else '' }}"
+          - ""
+          - "{{ 'Performance Advantage:' if lvms_test_passed else '' }}"
+          - "{{ '  - Local NVMe/SSD storage (vs network NFS)' if lvms_test_passed else '' }}"
+          - "{{ '  - 2-3x faster model loading' if lvms_test_passed else '' }}"
+          - "{{ '  - No external dependencies' if lvms_test_passed else '' }}"
+          - ""
+          - "{{ 'Note: LVMS provides ReadWriteOnce (RWO) which is sufficient for SNO' if lvms_test_passed else '' }}"
+          - "{{ '      since all pods run on the same node and can share the volume.' if lvms_test_passed else '' }}"

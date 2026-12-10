@@ -1,0 +1,220 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+---
+# Step 4: Model cache storage (the "ai-model-cache" PVC that every model mounts)
+#
+# Backend selected by model_storage_backend in vars/configuration.yml:
+#   lvms         - LVMS Operator on a free local disk (setup_lvms_storage.yml)
+#   nfs          - PersistentVolume + PVC for an existing NFS export
+#   storageclass - PVC from an existing StorageClass
+#   none         - nothing is created (bring your own PVC)
+#
+# Usage:
+#   ansible-playbook playbooks/04_setup_model_storage.yml
+
+- name: Validate model storage settings
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - ../vars/configuration.yml
+  tasks:
+    - name: Check model_storage_backend
+      ansible.builtin.assert:
+        that: model_storage_backend in ['lvms', 'nfs', 'storageclass', 'none']
+        fail_msg: "model_storage_backend must be lvms, nfs, storageclass or none (is '{{ model_storage_backend }}')"
+
+    - name: Check NFS settings
+      ansible.builtin.assert:
+        that:
+          - nfs_server | default('') | length > 0
+          - nfs_path | default('') | length > 0
+        fail_msg: "model_storage_backend: nfs needs nfs_server and nfs_path in vars/configuration.yml"
+      when: model_storage_backend == 'nfs'
+
+    - name: Check StorageClass settings
+      ansible.builtin.assert:
+        that: model_cache_storage_class | default('') | length > 0
+        fail_msg: "model_storage_backend: storageclass needs model_cache_storage_class in vars/configuration.yml"
+      when: model_storage_backend == 'storageclass'
+
+- name: Model cache on LVMS
+  import_playbook: setup_lvms_storage.yml
+  when: model_storage_backend == 'lvms'
+
+- name: Model cache on NFS or an existing StorageClass
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - ../vars/configuration.yml
+  environment:
+    KUBECONFIG: "{{ kubeconfig_path }}"
+  tasks:
+    - name: Create or update PVC
+      when: model_storage_backend in ['nfs', 'storageclass']
+      block:
+        - name: Create work directory
+          ansible.builtin.file:
+            path: "{{ work_dir }}"
+            state: directory
+            mode: '0700'
+
+        - name: Ensure the {{ ai_namespace }} project exists
+          ansible.builtin.command: oc apply -f {{ playbook_dir }}/../cluster-config/applications/ai-workloads/namespace.yaml
+          register: ns_apply
+          changed_when: "'unchanged' not in ns_apply.stdout"
+
+        # Read before the PVC is created, so a misspelled class fails here
+        # instead of leaving a PVC that stays Pending forever.
+        - name: Read binding mode of StorageClass {{ model_cache_storage_class }}
+          ansible.builtin.command: >
+            oc get storageclass {{ model_cache_storage_class }} -o jsonpath='{.volumeBindingMode}'
+          register: sc_binding_mode
+          changed_when: false
+          when: model_storage_backend == 'storageclass'
+
+        # WaitForFirstConsumer classes bind only when a pod mounts the PVC, and
+        # this play creates none, so waiting for Bound would always time out.
+        # The NFS PVC binds to its pre-created PV right away.
+        - name: Decide whether to wait for the PVC to bind
+          ansible.builtin.set_fact:
+            pvc_binds_on_first_consumer: >-
+              {{ model_storage_backend == 'storageclass'
+                 and sc_binding_mode.stdout | trim == 'WaitForFirstConsumer' }}
+
+        - name: Render storage manifests
+          ansible.builtin.template:
+            src: "{{ playbook_dir }}/../cluster-config/storage/{{ item }}"
+            dest: "{{ work_dir }}/{{ item }}"
+            mode: '0644'
+          loop: "{{ ['nfs-pv.yaml', 'nfs-pvc.yaml'] if model_storage_backend == 'nfs' else ['storageclass-pvc.yaml'] }}"
+
+        - name: Apply storage manifests
+          ansible.builtin.command: oc apply -f {{ work_dir }}/{{ item }}
+          loop: "{{ ['nfs-pv.yaml', 'nfs-pvc.yaml'] if model_storage_backend == 'nfs' else ['storageclass-pvc.yaml'] }}"
+          register: storage_apply
+          changed_when: "'unchanged' not in storage_apply.stdout"
+
+        # NFS and Immediate-binding classes: wait for Bound (not fatal, so a slow
+        # provisioner does not abort the run; the status is reported below).
+        - name: Wait for the PVC to bind
+          ansible.builtin.command: >
+            oc get pvc {{ ai_model_cache_pvc_name }} -n {{ ai_namespace }} -o jsonpath='{.status.phase}'
+          register: pvc_phase
+          until: pvc_phase.stdout == 'Bound'
+          retries: 12
+          delay: 5
+          changed_when: false
+          failed_when: false
+          when: not pvc_binds_on_first_consumer | bool
+
+        - name: Show PVC status
+          ansible.builtin.debug:
+            msg: >-
+              {{ ('PVC ' ~ ai_namespace ~ '/' ~ ai_model_cache_pvc_name ~ ' created. StorageClass '
+                  ~ model_cache_storage_class ~ ' uses WaitForFirstConsumer, so it stays Pending'
+                  ~ ' until the first model pod mounts it.')
+                 if pvc_binds_on_first_consumer | bool else
+                 ('PVC ' ~ ai_namespace ~ '/' ~ ai_model_cache_pvc_name ~ ' is ' ~ (pvc_phase.stdout | default('unknown') or 'unknown')
+                  ~ ('' if pvc_phase.stdout | default('') == 'Bound' else
+                     ' - not Bound after ' ~ (12 * 5) ~ 's; check: oc describe pvc ' ~ ai_model_cache_pvc_name ~ ' -n ' ~ ai_namespace)) }}
+
+    - name: No PVC created
+      ansible.builtin.debug:
+        msg: "model_storage_backend: none - create PVC {{ ai_namespace }}/{{ ai_model_cache_pvc_name }} yourself before deploying models"
+      when: model_storage_backend == 'none'
+
+# AMD Solution Blueprints request the StorageClass "mlstorage" by default. Create it as a
+# copy of the model cache's StorageClass, read from the cluster, so it always matches the
+# real one (provisioner, parameters, binding mode). StorageClass fields are immutable, so a
+# changed source is applied with "replace --force"; existing volumes are not affected.
+- name: Extra StorageClass for AMD Solution Blueprints
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - ../vars/configuration.yml
+  environment:
+    KUBECONFIG: "{{ kubeconfig_path }}"
+  vars:
+    managed_by_label: redhat-openshiftai-blueprint
+    source_storage_class: >-
+      {{ ('lvms-' + lvms_device_class_name) if model_storage_backend == 'lvms' else model_cache_storage_class }}
+  tasks:
+    - name: Skip the extra StorageClass
+      ansible.builtin.debug:
+        msg: >-
+          No extra StorageClass: {{ 'extra_storage_class is empty' if not (extra_storage_class | default(''))
+          else 'model_storage_backend ' + model_storage_backend + ' has no provisioner to copy' }}
+      when: not (extra_storage_class | default('')) or model_storage_backend not in ['lvms', 'storageclass']
+
+    - name: Create StorageClass {{ extra_storage_class }}
+      when:
+        - extra_storage_class | default('') | length > 0
+        - model_storage_backend in ['lvms', 'storageclass']
+        - extra_storage_class != source_storage_class
+      block:
+        - name: Read source StorageClass {{ source_storage_class }}
+          ansible.builtin.command: oc get storageclass {{ source_storage_class }} -o json
+          register: source_sc_raw
+          changed_when: false
+
+        - name: Read existing StorageClass {{ extra_storage_class }}
+          ansible.builtin.command: oc get storageclass {{ extra_storage_class }} -o json --ignore-not-found
+          register: extra_sc_raw
+          changed_when: false
+
+        - name: Build the StorageClass from the source
+          ansible.builtin.set_fact:
+            source_sc: "{{ source_sc_raw.stdout | from_json }}"
+            existing_sc: "{{ extra_sc_raw.stdout | from_json if extra_sc_raw.stdout | length > 0 else {} }}"
+            extra_sc_spec:
+              provisioner: "{{ (source_sc_raw.stdout | from_json).provisioner }}"
+              parameters: "{{ (source_sc_raw.stdout | from_json).parameters | default({}) }}"
+              reclaimPolicy: "{{ (source_sc_raw.stdout | from_json).reclaimPolicy | default('Delete') }}"
+              volumeBindingMode: "{{ (source_sc_raw.stdout | from_json).volumeBindingMode | default('Immediate') }}"
+              allowVolumeExpansion: "{{ (source_sc_raw.stdout | from_json).allowVolumeExpansion | default(false) }}"
+              mountOptions: "{{ (source_sc_raw.stdout | from_json).mountOptions | default([]) }}"
+              # Zone / storage-node restrictions; without them the copy could
+              # provision where the source class is not allowed to
+              allowedTopologies: "{{ (source_sc_raw.stdout | from_json).allowedTopologies | default([]) }}"
+
+        - name: Leave a StorageClass that this blueprint did not create
+          ansible.builtin.debug:
+            msg: >-
+              StorageClass {{ extra_storage_class }} already exists and was not created by this blueprint
+              (provisioner {{ existing_sc.provisioner }}) - left unchanged
+          when:
+            - existing_sc | length > 0
+            - (existing_sc.metadata.labels | default({}))['app.kubernetes.io/managed-by'] | default('') != managed_by_label
+
+        # Empty lists/maps (no mountOptions, allowedTopologies or parameters) are left
+        # out: the API server does not store them, so keeping them would make every
+        # re-run see a difference and recreate the StorageClass.
+        - name: Apply StorageClass {{ extra_storage_class }}
+          ansible.builtin.command:
+            cmd: "oc {{ 'replace --force' if extra_sc_differs else 'apply' }} -f -"
+            stdin: "{{ extra_sc_manifest | to_json }}"
+          vars:
+            extra_sc_differs: >-
+              {{ existing_sc | length > 0 and
+                 (existing_sc | dict2items | selectattr('key', 'in', extra_sc_spec.keys() | list) | items2dict)
+                 != (extra_sc_spec | dict2items | rejectattr('value', 'in', [[], {}]) | items2dict) }}
+            extra_sc_manifest: >-
+              {{ {'apiVersion': 'storage.k8s.io/v1', 'kind': 'StorageClass',
+                  'metadata': {'name': extra_storage_class,
+                               'labels': {'app.kubernetes.io/managed-by': managed_by_label},
+                               'annotations': {'description': 'Copy of ' + source_storage_class + ' for AMD Solution Blueprints'}}}
+                 | combine(extra_sc_spec | dict2items | rejectattr('value', 'in', [[], {}]) | items2dict) }}
+          register: extra_sc_apply
+          changed_when: "'unchanged' not in extra_sc_apply.stdout"
+          when: >-
+            existing_sc | length == 0 or
+            (existing_sc.metadata.labels | default({}))['app.kubernetes.io/managed-by'] | default('') == managed_by_label
+
+        - name: Show StorageClass {{ extra_storage_class }}
+          ansible.builtin.debug:
+            msg: >-
+              StorageClass {{ extra_storage_class }}: copy of {{ source_storage_class }}
+              (provisioner {{ extra_sc_spec.provisioner }}), for AMD Solution Blueprints
+          when: extra_sc_apply is not skipped

@@ -1,0 +1,91 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# The HTTPRoute backend is derived from the same helper as ui-service.yaml. The
+# suite renders both and pins the same name and port on each side, so a rename
+# on one side fails the build instead of leaving the route with no backend.
+suite: ui httproute
+templates:
+  - templates/ui-httproute.yaml
+  - templates/ui-service.yaml
+  - templates/agent-deployment.yaml
+  - templates/configmap-mcp.yaml  # included by the agent deployment checksum
+release:
+  name: rel
+tests:
+  - it: should render no route by default
+    asserts:
+      - hasDocuments:
+          count: 0
+        template: templates/ui-httproute.yaml
+
+  - it: should render a route to the default gateway when enabled
+    set:
+      http_route.enabled: true
+    asserts:
+      - isKind:
+          of: HTTPRoute
+        template: templates/ui-httproute.yaml
+      - equal:
+          path: spec.parentRefs[0].kind
+          value: Gateway
+        template: templates/ui-httproute.yaml
+      - equal:
+          path: spec.parentRefs[0].name
+          value: https
+        template: templates/ui-httproute.yaml
+      - equal:
+          path: spec.parentRefs[0].namespace
+          value: envoy-gateway-system
+        template: templates/ui-httproute.yaml
+      - equal:
+          path: spec.rules[0].timeouts.backendRequest
+          value: 3600s
+        template: templates/ui-httproute.yaml
+      - notExists:
+          path: spec.hostnames
+        template: templates/ui-httproute.yaml
+
+  - it: should back the route with the ui service name and port
+    set:
+      http_route.enabled: true
+    asserts:
+      - equal:
+          path: metadata.name
+          value: aimsb-cofolding-agent-rel-ui
+        template: templates/ui-service.yaml
+      - contains:
+          path: spec.ports
+          content:
+            name: http
+            port: 80
+            targetPort: 8080
+        template: templates/ui-service.yaml
+      - equal:
+          path: spec.rules[0].backendRefs[0].name
+          value: aimsb-cofolding-agent-rel-ui
+        template: templates/ui-httproute.yaml
+      - equal:
+          path: spec.rules[0].backendRefs[0].port
+          value: 80
+        template: templates/ui-httproute.yaml
+
+  - it: should render no route when the ui is disabled
+    set:
+      http_route.enabled: true
+      ui.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+        template: templates/ui-httproute.yaml
+
+  - it: should set the hostname when one is given
+    set:
+      http_route.enabled: true
+      http_route.hostname: cofolding.example.com
+    asserts:
+      - equal:
+          path: spec.hostnames[0]
+          value: cofolding.example.com
+        template: templates/ui-httproute.yaml

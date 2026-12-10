@@ -1,0 +1,92 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+---
+# =============================================================================
+# Red Hat OpenShift AI Infra Blueprint - Configuration
+# =============================================================================
+# Component versions and operator channels are in vars/versions.yml.
+# Secrets (Hugging Face token, registry credentials) are in vars/secrets.yml.
+#
+# The blueprint installs onto an EXISTING OpenShift cluster. The playbooks run on
+# the machine where you start them and talk to the cluster with `oc`.
+
+# -----------------------------------------------------------------------------
+# Cluster access
+# -----------------------------------------------------------------------------
+# Kubeconfig of a cluster-admin user. Defaults to $KUBECONFIG, then ~/.kube/config.
+kubeconfig_path: "{{ lookup('env', 'KUBECONFIG') | default(lookup('env', 'HOME') ~ '/.kube/config', true) }}"
+
+# Scratch directory for rendered manifests (subscriptions, DeviceConfig, ...)
+work_dir: "/tmp/redhat-openshiftai-blueprint"
+
+# -----------------------------------------------------------------------------
+# AMD GPU stack
+# -----------------------------------------------------------------------------
+# Install KMM, the internal image registry, the amdgpu blacklist and the AMD GPU
+# Operator. Set false for a cluster without AMD Instinct GPUs (OpenShift AI only).
+gpu_enabled: true
+
+# MachineConfigPool of the GPU nodes. The amdgpu blacklist MachineConfig is
+# applied to this pool, which REBOOTS its nodes.
+#   auto   - "master" on Single-Node OpenShift (one node), otherwise "worker"
+#   master - Single-Node OpenShift or compact clusters with GPUs on control-plane nodes
+#   worker - GPU worker nodes
+gpu_machineconfig_pool: auto
+
+# -----------------------------------------------------------------------------
+# OpenShift AI
+# -----------------------------------------------------------------------------
+# Domain of the RHOAI dashboard gateway (GatewayConfig). Empty = the cluster's
+# apps domain, read from ingresses.config.openshift.io/cluster.
+gateway_domain: ""
+
+# Project the example models and dashboard deployments use. The manifests in
+# cluster-config/ and examples/ use "ai-workloads"; change all of them together.
+ai_namespace: "ai-workloads"
+
+# -----------------------------------------------------------------------------
+# Model cache storage (PVC shared by all model deployments)
+# -----------------------------------------------------------------------------
+# Backend for the model cache PVC:
+#   lvms         - LVMS Operator on a free local disk (recommended for Single-Node OpenShift)
+#   nfs          - an existing NFS export (set nfs_server and nfs_path)
+#   storageclass - a PVC from an existing StorageClass (set model_cache_storage_class)
+#   none         - do not create a PVC (bring your own "ai-model-cache" PVC)
+model_storage_backend: "lvms"
+ai_model_cache_pvc_name: "ai-model-cache"
+model_cache_size: "500Gi"
+
+# Extra StorageClass for AMD Solution Blueprints, which request "mlstorage" by default.
+# Created as a copy of the model cache's StorageClass (same provisioner and parameters):
+#   lvms -> lvms-<lvms_device_class_name>, storageclass -> model_cache_storage_class.
+# Not created for nfs and none (no provisioner to copy). A class of this name that
+# this blueprint did not create is left untouched. Set to "" to skip.
+extra_storage_class: "mlstorage"
+
+# LVMS (model_storage_backend: lvms). The device must exist on the node and be unused.
+# List disks with: oc debug node/<node> -- chroot /host lsblk
+lvms_namespace: "openshift-storage"
+lvms_device_class_name: "vg1"
+lvms_device_paths:
+  - "/dev/nvme1n1"
+lvms_thin_pool_size_percent: 90
+lvms_overprovision_ratio: 10
+# Resources of the short-lived lvms-test pod that verifies the PVC can be mounted
+# and written. Requests and limits are always set, so a ResourceQuota on the
+# ai-workloads project that requires them admits the pod; raise them if a
+# LimitRange there enforces higher minimums.
+lvms_test_pod_cpu_request: "10m"
+lvms_test_pod_cpu_limit: "100m"
+lvms_test_pod_memory_request: "16Mi"
+lvms_test_pod_memory_limit: "64Mi"
+
+# NFS (model_storage_backend: nfs). The export must allow read-write access from the nodes.
+nfs_server: ""          # e.g. "192.168.1.100"
+nfs_path: ""            # e.g. "/exports/ai-models"
+
+# Existing StorageClass (model_storage_backend: storageclass). Needs ReadWriteMany
+# for more than one model replica, ReadWriteOnce is enough on a single node.
+model_cache_storage_class: ""
+model_cache_access_mode: "ReadWriteOnce"

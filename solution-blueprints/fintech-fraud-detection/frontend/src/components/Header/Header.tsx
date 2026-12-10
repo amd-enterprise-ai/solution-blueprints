@@ -3,10 +3,12 @@
 // SPDX-License-Identifier: MIT
 
 import styles from "./Header.module.css";
+import amdLogo from "../../assets/amd-logo.png";
 import { StreamControls } from "../StreamControls/StreamControls";
 import type { StreamState, TabId } from "../../types/api";
 
 interface HeaderProps {
+  appTitle: string;
   streamState: StreamState;
   connected: boolean;
   systemReady: boolean;
@@ -15,6 +17,7 @@ interface HeaderProps {
   onStart: () => void;
   onPause: () => void;
   onStop: () => void;
+  onOpenAbout: () => void;
 }
 
 const TABS: { id: TabId; label: string }[] = [
@@ -23,6 +26,7 @@ const TABS: { id: TabId; label: string }[] = [
 ];
 
 export function Header({
+  appTitle,
   streamState,
   connected,
   systemReady,
@@ -31,6 +35,7 @@ export function Header({
   onStart,
   onPause,
   onStop,
+  onOpenAbout,
 }: HeaderProps) {
   let badgeClass = styles.badgeReady;
   let badgeText = "System ready";
@@ -51,10 +56,15 @@ export function Header({
   return (
     <header className={styles.header}>
       <div className={styles.brand}>
-        <div className={styles.logo}>
-          FRAUD<em>LENS</em>
+        <div className={styles.amdBlock}>
+          <img src={amdLogo} alt='AMD' className={styles.amdLogo} />
+          <span className={styles.amdCaption}>Solution Blueprints</span>
         </div>
-        <div className={styles.tagline}>Real-time fraud scoring</div>
+        <div className={styles.divider} />
+        <div className={styles.titleBlock}>
+          <div className={styles.logo}>{appTitle}</div>
+          <div className={styles.tagline}>Real-time fraud scoring</div>
+        </div>
       </div>
 
       <nav className={styles.tabs}>
@@ -71,6 +81,9 @@ export function Header({
       </nav>
 
       <div className={styles.right}>
+        <button type='button' className={styles.about} onClick={onOpenAbout}>
+          How this works
+        </button>
         {activeTab === "live" && (
           <StreamControls
             state={streamState}

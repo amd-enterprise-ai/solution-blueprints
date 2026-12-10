@@ -1,0 +1,116 @@
+/*
+Copyright © Advanced Micro Devices, Inc., or its affiliates.
+
+SPDX-License-Identifier: MIT
+*/
+
+.wrap {
+  padding: 8px 40px 0;
+}
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 14px 18px 16px;
+}
+
+.head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.title {
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--text);
+}
+.sub {
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.buttons {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 8px;
+}
+
+.preset {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  text-align: left;
+  background: var(--surface2);
+  border: 1px solid var(--border-b);
+  border-radius: 8px;
+  padding: 9px 12px;
+  cursor: pointer;
+  color: var(--text);
+}
+.preset:hover:not(:disabled) {
+  border-color: var(--text-dim);
+}
+.preset:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.presetLabel {
+  font-size: 13px;
+  font-weight: 600;
+}
+.presetNote {
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--text-dim);
+}
+
+.error {
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--red);
+}
+
+.presetActive {
+  border-color: var(--blue);
+  background: var(--blue-dim);
+}
+.presetActive .presetLabel {
+  color: var(--blue-bright);
+}
+.presetActive:hover:not(:disabled) {
+  border-color: var(--blue-bright);
+}
+
+.slot {
+  position: relative;
+  display: flex;
+}
+.slot .preset {
+  flex: 1;
+  padding-right: 34px;
+}
+
+.tip {
+  position: absolute;
+  top: 7px;
+  right: 9px;
+  z-index: 1;
+}
+
+.whyList {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.look {
+  margin: 10px 0 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  color: var(--text-dim);
+}

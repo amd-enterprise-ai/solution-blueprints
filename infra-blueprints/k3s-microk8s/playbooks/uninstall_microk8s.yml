@@ -1,0 +1,142 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+---
+# Uninstall MicroK8s
+#
+# Removes MicroK8s cluster and cleans up configuration:
+#   - Removes MicroK8s snap package
+#   - Cleans up KUBECONFIG environment variables (~/.kube is left untouched)
+#   - Removes user from microk8s group
+#
+# Usage:
+#   ansible-playbook playbooks/uninstall_microk8s.yml --ask-become-pass
+#
+# Options:
+#   -e skip_confirmation=true    # Skip confirmation prompt
+
+- name: Uninstall MicroK8s
+  hosts: gpu_nodes
+  become: yes
+  gather_facts: yes
+  vars_files:
+    - ../vars/configuration.yml
+  vars:
+    skip_confirmation: false
+
+  tasks:
+    - name: Check if MicroK8s is installed
+      shell: snap list microk8s 2>/dev/null
+      register: microk8s_installed
+      changed_when: false
+      failed_when: false
+
+    - name: Display uninstall plan
+      debug:
+        msg:
+          - "MicroK8s Uninstall Plan:"
+          - "  - Remove MicroK8s snap package"
+          - "  - Clean up KUBECONFIG env/bashrc entries (~/.kube is left untouched)"
+          - "  - Remove user from microk8s group"
+      when: microk8s_installed.rc == 0
+
+    - name: Skip if MicroK8s not installed
+      debug:
+        msg: "MicroK8s is not installed, nothing to uninstall"
+      when: microk8s_installed.rc != 0
+
+    - name: Pause for confirmation
+      pause:
+        prompt: "Press ENTER to continue with MicroK8s uninstall, or Ctrl+C to abort"
+      when:
+        - not ansible_check_mode
+        - not (skip_confirmation | default(false) | bool)
+        - microk8s_installed.rc == 0
+
+    - name: Uninstall MicroK8s
+      block:
+        - name: Unmount all NFS volumes from kubelet pods directory
+          shell: |
+            # Find and lazy-unmount all NFS mounts under kubelet pods directory
+            # This prevents stale mounts that block kubelite on reinstall
+            for mount in $(mount | grep '/var/snap/microk8s/.*kubernetes.io~nfs' | awk '{print $3}'); do
+              echo "Unmounting: $mount"
+              umount -l "$mount" 2>/dev/null || true
+            done
+          register: nfs_unmount
+          changed_when: "'Unmounting:' in nfs_unmount.stdout"
+          ignore_errors: yes
+
+        - name: Stop MicroK8s
+          shell: microk8s stop
+          ignore_errors: yes
+
+        - name: Remove MicroK8s snap
+          shell: snap remove microk8s --purge
+          register: snap_remove
+          failed_when: snap_remove.rc != 0 and 'not installed' not in snap_remove.stderr
+
+        - name: Stop and disable cluster route rules unit (removes the ip rules)
+          systemd:
+            name: microk8s-cluster-routes.service
+            state: stopped
+            enabled: false
+          failed_when: false
+
+        - name: Remove cluster route rules unit and script
+          file:
+            path: "{{ item }}"
+            state: absent
+          loop:
+            - /etc/systemd/system/microk8s-cluster-routes.service
+            - /usr/local/sbin/microk8s-cluster-routes.sh
+
+        - name: Reload systemd after removing cluster route rules unit
+          systemd:
+            daemon_reload: true
+
+        - name: Remove user from microk8s group
+          shell: gpasswd -d {{ ansible_user }} microk8s || true
+          ignore_errors: yes
+
+        - name: Remove KUBECONFIG from user's bashrc
+          lineinfile:
+            path: "/home/{{ ansible_user }}/.bashrc"
+            regexp: '^export KUBECONFIG='
+            state: absent
+          ignore_errors: yes
+
+        - name: Remove kubectl alias from user's bashrc
+          lineinfile:
+            path: "/home/{{ ansible_user }}/.bashrc"
+            regexp: '^alias kubectl='
+            state: absent
+          ignore_errors: yes
+
+        - name: Clean up Helm repositories
+          shell: |
+            helm repo remove jetstack || true
+            helm repo remove rocm || true
+            helm repo remove nfs-ganesha-server-and-external-provisioner || true
+          ignore_errors: yes
+
+        - name: Remove leftover MicroK8s directories
+          file:
+            path: "{{ item }}"
+            state: absent
+          loop:
+            - /var/snap/microk8s
+            - /root/snap/microk8s
+          ignore_errors: yes
+
+      when: microk8s_installed.rc == 0
+
+    - name: Display uninstall summary
+      debug:
+        msg:
+          - "MicroK8s uninstall complete"
+          - ""
+          - "To reinstall:"
+          - "  ansible-playbook playbooks/03_install_microk8s.yml --ask-become-pass"
+      when: microk8s_installed.rc == 0

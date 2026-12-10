@@ -1,0 +1,29 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# The agent model id and the AIM image must name the same model, or every LLM
+# call fails with "model not found".
+suite: default llm
+templates:
+  - templates/agent-deployment.yaml
+  - templates/configmap-mcp.yaml  # included by the agent deployment checksum
+  - charts/llm/templates/deployment.yml
+release:
+  name: rel
+tests:
+  - it: should send the Gemma 4 31B id from the agent
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: REINVENT4_AGENT_MODEL
+            value: google/gemma-4-31B-it
+        template: templates/agent-deployment.yaml
+
+  - it: should deploy the Gemma 4 31B AIM image
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: docker.io/amdenterpriseai/aim-google-gemma-4-31b-it:0.13.0-preview
+        template: charts/llm/templates/deployment.yml

@@ -63,7 +63,7 @@ silhouette:
 
 - The **front side** is rendered with field labels the blueprint's OCR understands
   (`LN`, `FN`, `DOB`, `SEX`), and your photo is placed in the photo box as input to
-  so face detection (YuNet) and embedding (SFace).
+  face detection (YuNet) and embedding (SFace).
 - The **back side** carries a PDF417 barcode (generated locally with `pdf417gen` — no data is
   sent externally) whose payload matches the front-side data in the field format
   the blueprint's barcode parser reads.

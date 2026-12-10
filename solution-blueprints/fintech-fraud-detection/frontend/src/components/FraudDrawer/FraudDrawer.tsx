@@ -2,17 +2,20 @@
 //
 // SPDX-License-Identifier: MIT
 
+import { createPortal } from "react-dom";
 import styles from "./FraudDrawer.module.css";
 import type { ScoredTransaction, FraudDetail } from "../../types/api";
 import { fmtDT } from "../../utils/format";
+import { band } from "../../utils/computeMetrics";
 
 interface FraudDrawerProps {
   transaction: ScoredTransaction | null;
+  reviewThreshold: number;
   fraudThreshold: number;
   onClose: () => void;
 }
 
-function buildDetail(txn: ScoredTransaction, fraudThreshold: number): FraudDetail {
+function buildDetail(txn: ScoredTransaction, reviewThreshold: number, fraudThreshold: number): FraudDetail {
   const gtKnown = txn.is_fraud_gt !== null;
   const gtLabel = gtKnown
     ? `${txn.is_fraud_gt === 1 ? "fraud" : "clean"} · ${txn.ground_truth_match ? "match" : "mismatch"}`
@@ -28,7 +31,9 @@ function buildDetail(txn: ScoredTransaction, fraudThreshold: number): FraudDetai
     card_label: txn.card_label,
     latency_ms: txn.latency_ms,
     score: txn.score,
-    decision: txn.decision,
+    decision: ({ BLOCK: "FRAUD", REVIEW: "REVIEW", APPROVE: "NOT_FRAUD" } as const)[
+      band(txn.score, reviewThreshold, fraudThreshold)
+    ],
     ground_truth: gtLabel,
     fraud_threshold: fraudThreshold,
     product: txn.product ?? "—",
@@ -67,17 +72,22 @@ function scoreCardClass(d: FraudDetail["decision"]): string {
   return styles.scoreCardClean;
 }
 
-export function FraudDrawer({ transaction, fraudThreshold, onClose }: FraudDrawerProps) {
+export function FraudDrawer({ transaction, reviewThreshold, fraudThreshold, onClose }: FraudDrawerProps) {
   if (!transaction) return null;
-  const d = buildDetail(transaction, fraudThreshold);
+  const d = buildDetail(transaction, reviewThreshold, fraudThreshold);
   const fmtAmount = `$${d.amount.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-  return (
+  const isTest = transaction.source === "test";
+
+  return createPortal(
     <>
       <div className={styles.backdrop} onClick={onClose} />
       <aside className={styles.drawer} role='dialog' aria-label='Fraud detail'>
         <div className={styles.header}>
-          <h2 className={styles.title}>Fraud Detail</h2>
+          <h2 className={styles.title}>
+            Fraud Detail
+            {isTest && <span className={styles.testBadge}>Test</span>}
+          </h2>
           <button className={styles.close} onClick={onClose} aria-label='Close'>
             ✕
           </button>
@@ -86,7 +96,7 @@ export function FraudDrawer({ transaction, fraudThreshold, onClose }: FraudDrawe
         <div className={styles.body}>
           <section className={styles.section}>
             <h3 className={styles.sectionTitle}>Transaction</h3>
-            <Row label='ID' value={`TXN-${d.transaction_id}`} />
+            <Row label='ID' value={isTest ? `TEST-${d.transaction_id}` : `TXN-${d.transaction_id}`} />
             <Row label='Timestamp' value={d.timestamp} />
             <Row label='Amount' value={fmtAmount} />
             <Row label='Product' value={d.product} />
@@ -106,10 +116,10 @@ export function FraudDrawer({ transaction, fraudThreshold, onClose }: FraudDrawe
             <div className={`${styles.scoreCard} ${scoreCardClass(d.decision)}`}>
               <div className={styles.scoreLabel}>Score</div>
               <div className={styles.scoreRow}>
-                <span className={styles.scoreVal}>{d.score.toFixed(2)}</span>
+                <span className={styles.scoreVal}>{d.score.toFixed(3)}</span>
                 <span className={`${styles.pill} ${decisionPillClass(d.decision)}`}>{decisionLabel(d.decision)}</span>
               </div>
-              <div className={styles.scoreThreshold}>Threshold: Fraud ≥ {d.fraud_threshold.toFixed(2)}</div>
+              <div className={styles.scoreThreshold}>Review ≥ {reviewThreshold.toFixed(2)} · Fraud ≥ {d.fraud_threshold.toFixed(2)}</div>
             </div>
           </section>
 
@@ -138,6 +148,7 @@ export function FraudDrawer({ transaction, fraudThreshold, onClose }: FraudDrawe
           </section>
         </div>
       </aside>
-    </>
+    </>,
+    document.body,
   );
 }

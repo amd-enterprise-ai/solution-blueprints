@@ -1,0 +1,211 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+---
+# =============================================================================
+# AI Stack Deployment Configuration (K3S / MicroK8s)
+# =============================================================================
+# Component versions are in vars/versions.yml
+# Secrets (tokens, credentials) are in vars/secrets.yml
+
+# =============================================================================
+# Installation Flags
+# =============================================================================
+# Core AI components (GPU Operator, KServe, AIM Engine) are always installed.
+# Use Ansible tags to skip specific steps if needed:
+#   ansible-playbook site.yml --skip-tags gpu-operator --ask-become-pass
+#
+install_kubernetes: true       # Set to false to use existing Kubernetes cluster
+install_nfs_storage: true      # Set to false if using existing storage class
+
+# Namespaces prepared for Solution Blueprints. The hf-token and (optional)
+# registry secrets are created in each of these, so blueprints can be deployed
+# straight away, e.g.:
+#   helm template my-release oci://registry-1.docker.io/amdenterpriseai/<chart> \
+#     | kubectl apply -f - -n blueprints
+blueprint_namespaces:
+  - blueprints
+
+# =============================================================================
+# Kubernetes Distribution Configuration
+# =============================================================================
+# kubernetes_distribution: Choose which Kubernetes to install
+#   "k3s"      - Lightweight K3S (default)
+#   "microk8s" - Canonical MicroK8s
+#   "external" - Existing cluster not installed by this blueprint. Set
+#                kubeconfig_paths.external below to its kubeconfig on the node,
+#                have that cluster's kubectl on the node's PATH, and run with
+#                --skip-tags k3s,microk8s
+#
+kubernetes_distribution: "k3s"  # Options: k3s, microk8s, external
+
+
+# Kubeconfig path - auto-configured based on kubernetes_distribution
+# Override only if using custom path
+kubeconfig_path: "{{ kubeconfig_paths[kubernetes_distribution] | default('/etc/rancher/k3s/k3s.yaml') }}"
+
+kubeconfig_paths:
+  k3s: "/etc/rancher/k3s/k3s.yaml"
+  microk8s: "/var/snap/microk8s/current/credentials/client.config"
+  external: "/etc/kubernetes/admin.conf"  # Set to your existing cluster's kubeconfig on the node
+
+# K3S Installation Settings (only used when kubernetes_distribution: "k3s")
+k3s_install_script_url: "https://get.k3s.io"
+k3s_install_options: ""  # e.g., "--disable traefik --disable servicelb"
+k3s_cluster_cidr: "10.42.0.0/16"  # Pod network CIDR (--cluster-cidr)
+k3s_service_cidr: "10.43.0.0/16"  # Service network CIDR (--service-cidr)
+
+# =============================================================================
+# MicroK8s Installation Settings (only used when kubernetes_distribution: "microk8s")
+# =============================================================================
+# NOTE: microk8s_channel (snap channel) is defined in versions.yml
+microk8s_addons:  # Addons to enable after installation
+  - dns
+  - hostpath-storage
+  - ingress  # Traefik ingress controller (replaces deprecated 'traefik' community addon)
+microk8s_cluster_cidr: "10.1.0.0/16"      # Pod network CIDR (default)
+microk8s_service_cidr: "10.152.183.0/24"  # Service network CIDR (default)
+
+# Calico IP Autodetection (for multi-NIC servers)
+# MicroK8s ONLY: this setting is not used when kubernetes_distribution: "k3s"
+# (K3S uses Flannel; use --node-ip / --flannel-iface via k3s_install_options instead).
+# Reference: https://docs.tigera.io/calico/latest/networking/ipam/ip-autodetection
+# Options:
+#   "first-found"              - Default, uses first valid interface (may pick wrong one on multi-NIC)
+#   "interface=eth0"           - Use specific interface name (supports regex: interface=eth.*)
+#   "cidr=192.168.100.0/24"    - Use interface with IP in this CIDR range
+#   "can-reach=192.168.100.1"  - Use interface that can reach this IP (e.g., gateway)
+#   "skip-interface=backend.*" - Skip interfaces matching pattern, use first of remaining
+#
+# For multi-NIC servers, set to match your management/cluster network interface.
+# When set to non-default, the playbook also configures Felix deviceRouteSourceAddress
+# to use the node's InternalIP as source on pod routes (fixes kubelet liveness probes
+# on systems with policy routing).
+calico_ip_autodetection: "first-found"
+# Reference lab / existing test cluster (192.168.100.0/24 management network):
+# calico_ip_autodetection: "cidr=192.168.100.0/24"
+
+# Cluster route rules (MicroK8s ONLY) for hosts with per-NIC policy routing
+# (ip rules like "from 10.0.100.75 lookup backend0"). Without these, the API server
+# cannot reach admission webhooks via ClusterIP (cert-manager, KMM, KServe time out
+# with "context deadline exceeded"). Adds "to <pod/service CIDR> lookup main" rules,
+# persisted via systemd unit microk8s-cluster-routes.service.
+#   "auto"  - apply only if source-based ip rules are detected (default)
+#   true    - always apply
+#   false   - never apply
+microk8s_cluster_route_rules: "auto"
+microk8s_cluster_route_rule_priority: 50  # must be lower than the host's per-NIC rule priorities
+
+# MetalLB LoadBalancer (required for Traefik external access)
+# Set to node IP for single-node, or IP range for multi-node
+# Example: "192.168.1.200-192.168.1.210" or single IP "192.168.1.200-192.168.1.200"
+microk8s_metallb_range: ""  # Leave empty to skip MetalLB, or set to IP range
+
+# KServe Ingress (applies to both K3S and MicroK8s)
+# KServe creates one Traefik Ingress per InferenceService, so no manual Service/Ingress
+# is needed. Traefik is the only supported ingress controller (K3S built-in, MicroK8s
+# 'ingress' addon). Hostnames:
+#   AIM Engine (AIMService "google-gemma-3-27b")      -> google-gemma-3-27b.<domain>
+#   KServe direct (ISVC "mistral-small-3-2-24b" in ns "blueprints")
+#                                                     -> mistral-small-3-2-24b-blueprints.<domain>
+# Clients must resolve these names to the node IP (DNS or /etc/hosts).
+kserve_ingress_domain: "local"  # Hostname suffix, e.g. "local" or "models.example.org"
+
+# Local kubectl setup (runs on the machine executing Ansible)
+# When true:
+#   - Installs kubectl if not present
+#   - Copies kubeconfig to ~/.kube/<distribution>-aim-config (with remote server URL)
+#     K3S: ~/.kube/k3s-aim-config, MicroK8s: ~/.kube/microk8s-aim-config
+#   - Creates ~/.kube/config if it doesn't exist
+setup_local_kubectl: true
+
+# =============================================================================
+# ROCm / GPU Driver Configuration
+# =============================================================================
+# Reference: https://instinct.docs.amd.com/projects/gpu-operator/en/latest/installation/kubernetes-helm.html
+#
+# rocm_install_method controls how GPU Operator manages drivers:
+#
+# "direct" - Pre-installed/Inbox Drivers
+#            - Install amdgpu driver via DKMS on host (requires reboot)
+#            - GPU Operator sets driver.enable=false in DeviceConfig
+#            - Operator only deploys device plugin, node labeller, metrics exporter
+#            - Best for: stable environments, existing driver installations
+#
+# "gpu-operator" - Out-of-tree Managed Drivers
+#                  - GPU Operator installs driver via KMM (Kernel Module Management)
+#                  - Blacklists inbox/pre-installed driver
+#                  - Operator sets driver.enable=true in DeviceConfig
+#                  - Best for: cloud-native, immutable OS, driver lifecycle management
+#                  - Note: Driver build takes 5-15 minutes
+#
+rocm_install_method: "gpu-operator"
+
+# Ubuntu codename mapping for repository URLs
+ubuntu_codenames:
+  "22.04": "jammy"
+  "24.04": "noble"
+
+# Supported Ubuntu versions
+supported_ubuntu_versions:
+  - "22.04"
+  - "24.04"
+
+# ROCm GPU architecture
+# Reference: https://rocm.docs.amd.com/en/latest/install/rocm.html
+# Values:
+#   gfx942  - MI300X, MI300A, MI325X (CDNA 3)
+#   gfx950  - MI350P, MI350X, MI355X (CDNA 4)
+rocm_gfx_arch: "gfx950"  # MI350P/MI350X/MI355X
+
+rocm_reboot_required: true  # Reboot after driver installation
+reboot_timeout: 600  # Seconds to wait for system to reboot
+
+# =============================================================================
+# GPU Operator DeviceConfig
+# =============================================================================
+# Reference: https://instinct.docs.amd.com/projects/gpu-operator/en/latest/installation/kubernetes-helm.html
+#
+# Most DeviceConfig settings use sensible defaults in the template.
+# Only uncomment/modify if you need to override.
+
+# Private registry for driver images (only when rocm_install_method: "gpu-operator")
+# driver_image: "docker.io/username/amdgpu-driver"  # DO NOT include tag
+# driver_registry_secret: "my-registry-secret"
+
+# Expose GPU metrics externally (default: ClusterIP)
+# metrics_exporter_service_type: "NodePort"
+# metrics_exporter_node_port: 32500
+
+# =============================================================================
+# Storage Configuration
+# =============================================================================
+# StorageClass name expected by the Solution Blueprints (their default
+# storageClassName is "mlstorage"). Do not change unless you also override
+# storageClassName in every blueprint you deploy.
+storage_class_name: "mlstorage"
+
+# Option A: Deploy in-cluster NFS server (default when install_nfs_storage: true)
+nfs_storage_size: "500Gi"
+nfs_storage_path: "/scratch/"  # Custom host path for NFS data (e.g. "/mnt/disk0/nfs"); empty = distribution default provisioner
+
+# Option B: Use existing external NFS server
+# Set install_nfs_storage: false and configure these:
+# external_nfs_server: "192.168.1.100"    # NFS server IP or hostname
+# external_nfs_path: "/exports/k3s"       # NFS export path
+# external_nfs_storage_class: "mlstorage" # StorageClass name to create (defaults to storage_class_name)
+
+# =============================================================================
+# Local Container Registry (for KMM driver images)
+# =============================================================================
+# Auto-deployed when rocm_install_method="gpu-operator" to store KMM-built driver images.
+# Similar to OpenShift's internal registry. Uses sensible defaults.
+#
+# Override only if needed:
+# registry_storage_size: "50Gi"           # Default storage size
+# registry_service_type: "NodePort"       # Default: ClusterIP
+# registry_node_port: 30500               # Required if NodePort
+
+# driver_image is auto-configured when install_local_registry=true:
+#   driver_image: "registry.registry.svc.cluster.local:5000/amdgpu-driver"

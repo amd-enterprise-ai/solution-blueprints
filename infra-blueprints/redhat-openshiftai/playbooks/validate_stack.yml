@@ -1,0 +1,100 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+---
+# Validate Full AI Stack - Cluster, AI Components, and AIM Deployments
+# Runs all validation playbooks and creates a consolidated HTML report from JSON outputs
+#
+# Run validation:
+#   ansible-playbook playbooks/validate_stack.yml
+
+- name: Validate Cluster
+  import_playbook: validate_cluster.yml
+
+- name: Validate AI Components
+  import_playbook: validate_ai_components.yml
+
+- name: Validate AIM Deployments
+  import_playbook: validate_aim_deployment.yml
+
+- name: Generate Consolidated Stack Report
+  hosts: localhost
+  become: false
+  vars_files:
+    - ../vars/configuration.yml
+  tasks:
+    - name: Set timestamp for consolidated report
+      set_fact:
+        stack_report_timestamp: "{{ ansible_date_time.iso8601_basic_short }}"
+
+    - name: Read cluster status JSON
+      slurp:
+        src: "{{ playbook_dir }}/../reports/cluster-status.json"
+      register: cluster_json_raw
+      delegate_to: localhost
+
+    - name: Read AI components JSON
+      slurp:
+        src: "{{ playbook_dir }}/../reports/ai-components.json"
+      register: ai_json_raw
+      delegate_to: localhost
+
+    - name: Read AIM deployment JSON
+      slurp:
+        src: "{{ playbook_dir }}/../reports/aim-deployment.json"
+      register: aim_json_raw
+      delegate_to: localhost
+
+    - name: Parse JSON data
+      set_fact:
+        cluster_data: "{{ cluster_json_raw.content | b64decode | from_json }}"
+        ai_data: "{{ ai_json_raw.content | b64decode | from_json }}"
+        aim_data: "{{ aim_json_raw.content | b64decode | from_json }}"
+
+    - name: Calculate overall health
+      set_fact:
+        # All three reports must be healthy, including the AIM model deployments
+        overall_healthy: "{{ cluster_data.health == 'HEALTHY' and ai_data.health == 'HEALTHY' and (aim_data.health | default('NEEDS ATTENTION')) == 'HEALTHY' }}"
+
+    - name: Generate consolidated HTML report
+      delegate_to: localhost
+      template:
+        src: ../templates/stack-validation.html.j2
+        dest: "{{ playbook_dir }}/../reports/stack-validation-{{ stack_report_timestamp }}.html"
+        mode: '0644'
+
+    - name: Generate consolidated JSON report
+      delegate_to: localhost
+      copy:
+        dest: "{{ playbook_dir }}/../reports/stack-validation-{{ stack_report_timestamp }}.json"
+        mode: '0644'
+        content: |
+          {
+            "timestamp": "{{ ansible_date_time.iso8601 }}",
+            "overall_health": "{{ 'HEALTHY' if overall_healthy else 'NEEDS ATTENTION' }}",
+            "cluster": {{ cluster_data | to_nice_json }},
+            "ai_components": {{ ai_data | to_nice_json }},
+            "aim_deployments": {{ aim_data | to_nice_json }}
+          }
+
+    - name: Print Stack Validation Summary
+      debug:
+        msg:
+          - "Full Stack Validation Complete"
+          - "Cluster: {{ cluster_data.cluster_name }}.{{ cluster_data.base_domain }}"
+          - "Status: {{ 'HEALTHY' if overall_healthy else 'NEEDS ATTENTION' }}"
+          - ""
+          - "Component Status:"
+          - "  Cluster: {{ cluster_data.health }} ({{ cluster_data.components | length }} components)"
+          - "  AI Components: {{ ai_data.health }} ({{ ai_data.components | length }} components)"
+          - "  AIM Deployments: {{ aim_data.health }} ({{ aim_data.components | length }} components)"
+          - ""
+          - "Consolidated reports saved to:"
+          - "  HTML: {{ playbook_dir }}/../reports/stack-validation-{{ stack_report_timestamp }}.html"
+          - "  JSON: {{ playbook_dir }}/../reports/stack-validation-{{ stack_report_timestamp }}.json"
+          - ""
+          - "Individual JSON files:"
+          - "  {{ playbook_dir }}/../reports/cluster-status.json"
+          - "  {{ playbook_dir }}/../reports/ai-components.json"
+          - "  {{ playbook_dir }}/../reports/aim-deployment.json"

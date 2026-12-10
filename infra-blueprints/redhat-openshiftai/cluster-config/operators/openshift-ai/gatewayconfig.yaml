@@ -1,0 +1,25 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+apiVersion: services.platform.opendatahub.io/v1alpha1
+kind: GatewayConfig
+metadata:
+  name: default-gateway
+  # Applied by playbooks/02_install_ai_components.yml after the DataScienceCluster.
+  # RHOAI creates the data-science-gateway (dashboard ingress) using OpenShift's
+  # built-in Gateway API controller (openshift.io/gateway-controller) — no
+  # separately installed Service Mesh/Istio control plane is needed.
+spec:
+  # Rendered by playbooks/02_install_ai_components.yml: the cluster's apps domain
+  # (or gateway_domain from vars/configuration.yml)
+  domain: "{{ rhoai_gateway_domain }}"
+  authProxyTimeout: 5s
+  certificate:
+    secretName: data-science-gatewayconfig-tls
+    type: OpenshiftDefaultIngress
+  cookie:
+    expire: 24h0m0s
+    refresh: 1h0m0s
+  enableK8sTokenValidation: true
+  verifyProviderCertificate: true

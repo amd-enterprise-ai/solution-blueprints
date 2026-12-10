@@ -1,0 +1,209 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+{{/*
+The agent: REINVENT4, the MCP server and the agent itself in one container.
+
+How you drive it depends on ui.enabled:
+
+  ui.enabled=false  The container runs the idle command and listens on nothing.
+                    There is no Service. Attach to the pod instead:
+                      kubectl exec -it deploy/<name> -- dd-agent
+
+  ui.enabled=true   The container runs `dd-web`, which serves the same agent
+                    over HTTP and a WebSocket on cofolding.containerPort. The
+                    Service in agent-service.yaml points at that port and the
+                    UI pod proxies to it. `kubectl exec ... -- dd-agent` still
+                    works and opens a SEPARATE conversation with its own MCP
+                    server, which shares the job store on the PVC.
+*/}}
+{{- define "cofolding.agent.deployment" -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "cofolding.componentName" (dict "root" . "component" "agent") }}
+  labels:
+    {{- include "cofolding.labels" (dict "root" . "component" "agent") | nindent 4 }}
+spec:
+  replicas: 1
+  # Recreate, not RollingUpdate: the pod holds a ReadWriteOnce state volume and a
+  # GPU, so a second pod could never start while the old one is still running.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "cofolding.selectorLabels" (dict "root" . "component" "agent") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "cofolding.labels" (dict "root" . "component" "agent") | nindent 8 }}
+      annotations:
+        # Roll the pod whenever the MCP configuration changes.
+        checksum/mcp-config: {{ include (print $.Template.BasePath "/configmap-mcp.yaml") . | sha256sum }}
+    spec:
+      terminationGracePeriodSeconds: 30
+      {{- include "cofolding.imagePullSecrets" . | nindent 6 }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      {{- if .Values.storage.bootstrap.enabled }}
+      initContainers:
+        # busybox, not the multi-GB application image: this only makes directories.
+        - name: bootstrap
+          image: {{ .Values.storage.bootstrap.image | quote }}
+          imagePullPolicy: {{ .Values.storage.bootstrap.pullPolicy | quote }}
+          command: ["/bin/sh", "/bootstrap/bootstrap.sh"]
+          resources:
+            {{- toYaml .Values.storage.bootstrap.resources | nindent 12 }}
+          volumeMounts:
+            - name: bootstrap
+              mountPath: /bootstrap
+            - name: shared
+              mountPath: /shared
+            - name: agent-state
+              mountPath: /state
+      {{- end }}
+      containers:
+        - name: agent
+          image: {{ include "cofolding.image" (dict "root" . "repository" .Values.agent.repository) | quote }}
+          imagePullPolicy: {{ .Values.images.pullPolicy | quote }}
+          command:
+            {{- if .Values.ui.enabled }}
+            {{- toYaml .Values.agent.webCommand | nindent 12 }}
+            {{- else }}
+            {{- toYaml .Values.agent.idleCommand | nindent 12 }}
+            {{- end }}
+          {{- if .Values.ui.enabled }}
+          ports:
+            - name: http
+              containerPort: {{ include "cofolding.containerPort" (dict "component" "agent") }}
+          {{- end }}
+          env:
+            {{- include "cofolding.agentEnv" . | nindent 12 }}
+            {{- if .Values.ui.enabled }}
+            - name: APP_TITLE
+              value: {{ index .Chart.Annotations "com.amd.aim.title" | quote }}
+            - name: REINVENT4_WEB_PORT
+              value: {{ include "cofolding.containerPort" (dict "component" "agent") | quote }}
+            - name: REINVENT4_SHARED_DIR
+              value: "/shared"
+            - name: REINVENT4_JOBS_DIR
+              value: {{ .Values.jobs.workingDir | quote }}
+            - name: REINVENT4_WEB_ALLOWED_ORIGINS
+              value: {{ .Values.agent.web.allowedOrigins | quote }}
+            {{- if .Values.agent.web.tokenSecretRef.name }}
+            - name: REINVENT4_WEB_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.agent.web.tokenSecretRef.name }}
+                  key: {{ required "agent.web.tokenSecretRef.key is required with a name" .Values.agent.web.tokenSecretRef.key }}
+            {{- end }}
+            {{- end }}
+          resources:
+            {{- include "cofolding.resources" .Values.agent | nindent 12 }}
+          {{- if .Values.agent.readinessProbe.enabled }}
+          {{- $urls := list -}}
+          {{- if .Values.boltz.enabled }}
+          {{- $urls = append $urls (printf "%s/health" (include "cofolding.serviceUrl" (dict "root" . "component" "boltz"))) -}}
+          {{- end }}
+          {{- if .Values.posebusters.enabled }}
+          {{- $urls = append $urls (printf "%s/health" (include "cofolding.serviceUrl" (dict "root" . "component" "posebusters"))) -}}
+          {{- end }}
+          {{- if .Values.interactionProfiler.enabled }}
+          {{- $urls = append $urls (printf "%s/health" (include "cofolding.serviceUrl" (dict "root" . "component" "interaction-profiler"))) -}}
+          {{- end }}
+          {{- if .Values.admet.enabled }}
+          {{- $urls = append $urls (printf "%s/health" (include "cofolding.serviceUrl" (dict "root" . "component" "admet"))) -}}
+          {{- end }}
+          {{- if .Values.retrodmta.enabled }}
+          {{- $urls = append $urls (printf "%s/health" (include "cofolding.serviceUrl" (dict "root" . "component" "retrodmta"))) -}}
+          {{- end }}
+          # The pod is ready only when every enabled scorer answers /health. The
+          # base image is rocm/pytorch py3.12, so `python3` is always present but
+          # `curl` may not be - hence urllib instead of a shell HTTP client.
+          readinessProbe:
+            exec:
+              command:
+                - python3
+                - -c
+                - |
+                  import sys, urllib.request
+                  for url in {{ $urls | toJson }}:
+                      try:
+                          urllib.request.urlopen(url, timeout=5).read()
+                      except Exception as exc:
+                          print(f"{url}: {exc}")
+                          sys.exit(1)
+            initialDelaySeconds: {{ .Values.agent.readinessProbe.initialDelaySeconds }}
+            periodSeconds: {{ .Values.agent.readinessProbe.periodSeconds }}
+            timeoutSeconds: {{ .Values.agent.readinessProbe.timeoutSeconds }}
+            failureThreshold: {{ .Values.agent.readinessProbe.failureThreshold }}
+          {{- end }}
+          # No livenessProbe on purpose. This container holds an interactive
+          # session that a scientist works in, and a long RL job that would be
+          # lost on restart. A failing probe must not kill that work.
+          volumeMounts:
+            - name: shared
+              mountPath: /shared
+            - name: agent-state
+              mountPath: /root/.reinvent4_mcp/ttps
+              subPath: ttps
+            - name: agent-state
+              mountPath: /data/reinvent4_mcp/jobs
+              subPath: jobs
+            - name: agent-state
+              mountPath: /data/reinvent4_mcp/logs
+              subPath: logs
+            - name: agent-state
+              mountPath: /data/reinvent4_mcp/tb_logs
+              subPath: tb-logs
+            - name: agent-state
+              mountPath: /logs
+              subPath: agent-logs
+            - name: mcp-config
+              mountPath: /app/config
+              readOnly: true
+            - name: dshm
+              mountPath: /dev/shm
+      volumes:
+        - name: shared
+          persistentVolumeClaim:
+            claimName: {{ include "cofolding.claimName" (dict "root" . "key" "shared" "suffix" "shared") }}
+        - name: agent-state
+          persistentVolumeClaim:
+            claimName: {{ include "cofolding.claimName" (dict "root" . "key" "agentState" "suffix" "agent-state") }}
+        - name: mcp-config
+          configMap:
+            name: {{ include "cofolding.componentName" (dict "root" . "component" "mcp-config") }}
+            items:
+              - key: reinvent4_mcp_config.yaml
+                path: reinvent4_mcp_config.yaml
+        {{- if .Values.storage.bootstrap.enabled }}
+        - name: bootstrap
+          configMap:
+            name: {{ include "cofolding.componentName" (dict "root" . "component" "bootstrap") }}
+            defaultMode: 0755
+        {{- end }}
+        - name: dshm
+          emptyDir:
+            medium: Memory
+            sizeLimit: {{ .Values.agent.dshm.sizeLimit }}
+{{- end -}}
+
+{{- define "cofolding.agent.kaiwoservice" -}}
+apiVersion: kaiwo.silogen.ai/v1alpha1
+kind: KaiwoService
+metadata:
+  name: {{ include "cofolding.componentName" (dict "root" . "component" "agent") }}
+  labels:
+    {{- include "cofolding.labels" (dict "root" . "component" "agent") | nindent 4 }}
+spec:
+  deployment:
+    {{- include "cofolding.agent.deployment" . | nindent 4 }}
+{{- end -}}
+
+{{- if .Values.kaiwo.enabled -}}
+{{ include "cofolding.agent.kaiwoservice" . }}
+{{- else -}}
+{{ include "cofolding.agent.deployment" . }}
+{{- end -}}

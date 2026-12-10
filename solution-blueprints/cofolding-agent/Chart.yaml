@@ -1,0 +1,29 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+apiVersion: v2
+name: aimsb-cofolding-agent
+description: LLM-driven de novo drug design agent with Boltz-2 cofolding, pose validation and interaction profiling on AMD Instinct.
+type: application
+maintainers:
+- name: AMD
+  url: https://www.amd.com/
+version: 0.3.15
+# The agent always needs an OpenAI-compatible endpoint, so the LLM subchart has no
+# `condition:`. To point the agent at an LLM that already runs in the cluster, set
+# `llm.existingService` instead of disabling the subchart. The `aimchart-llm.url`
+# helper resolves that case on its own.
+dependencies:
+- name: aimchart-llm
+  version: 0.3.1
+  repository: oci://registry-1.docker.io/amdenterpriseai
+  alias: llm
+annotations:
+  org.opencontainers.image.vendor: AMD
+  com.amd.aim.description.full: "An LLM-driven de novo drug design agent that runs on AMD Instinct GPUs: the language model itself, REINVENT4 reinforcement-learning molecule generation, and protein-ligand cofolding. A medicinal chemist states a design objective in plain language, and the agent generates candidate molecules and scores each one against a Boltz-2 cofolding service, PoseBusters pose validation and a protein-ligand interaction profiler. The agent exposes its capabilities as tools over a Model Context Protocol server, so you can watch the optimization run end to end in your own cluster. A web user interface puts a chat beside a 3D structure viewer, and an interactive terminal session does the same work at a command line."
+  com.amd.aim.description.short: "AI drug design agent: LLM-driven de novo design with Boltz-2 cofolding, pose validation and interaction profiling on AMD Instinct."
+  com.amd.aim.hfToken.required: "not-applicable"
+  com.amd.aim.title: "Cofolding Agent"
+  com.amd.aim.tags: "agentic, cofolding, drug-discovery, drug-design, protein-folding, mcp"
+  com.amd.aim.verticals: "healthcare-and-life-sciences"

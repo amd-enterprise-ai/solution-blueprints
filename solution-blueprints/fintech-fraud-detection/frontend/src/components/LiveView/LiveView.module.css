@@ -17,7 +17,7 @@ SPDX-License-Identifier: MIT
   grid-template-columns: 4fr 3fr;
   gap: 20px;
   flex: 1;
-  min-height: 0;
+  min-height: 420px;
   padding: 20px 40px 0;
 }
 
@@ -40,10 +40,23 @@ SPDX-License-Identifier: MIT
   flex-shrink: 0;
 }
 
+.paneHeadText {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
 .paneTitle {
   font-size: 15px;
   font-weight: 500;
   color: var(--text);
+}
+
+.paneSub {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-dim);
 }
 
 .pillCount {

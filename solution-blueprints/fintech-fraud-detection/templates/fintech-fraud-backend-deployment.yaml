@@ -32,9 +32,9 @@ spec:
             - name: PORT
               value: {{ .Values.ports.backend | quote }}
             - name: GNN_MODEL_URL
-              value: {{ .Values.env_vars.backend.GNN_MODEL_URL | default (include "fintech.gnnUrl" .) | quote }}
+              value: {{ .Values.env_vars.backend.GNN_MODEL_URL | default (include "fintech.modelsUrl" .) | quote }}
             - name: XGB_MODEL_URL
-              value: {{ .Values.env_vars.backend.XGB_MODEL_URL | default (include "fintech.xgbUrl" .) | quote }}
+              value: {{ .Values.env_vars.backend.XGB_MODEL_URL | default (include "fintech.modelsUrl" .) | quote }}
             {{- range $key, $value := .Values.env_vars.backend }}
             {{- if and (ne $key "GNN_MODEL_URL") (ne $key "XGB_MODEL_URL") }}
             - name: {{ $key }}

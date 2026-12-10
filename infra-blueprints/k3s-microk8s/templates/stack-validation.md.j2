@@ -1,0 +1,209 @@
+{#
+Copyright © Advanced Micro Devices, Inc., or its affiliates.
+
+SPDX-License-Identifier: MIT
+#}
+# Kubernetes AIM Stack Validation Report
+
+**Generated:** {{ ansible_date_time.iso8601 }}
+**Distribution:** {{ cluster_data.kubernetes_distribution | default('k3s') | upper }}
+**Status:** {{ '✅ HEALTHY' if overall_healthy else '⚠️ NEEDS ATTENTION' }}
+
+---
+
+## Executive Summary
+
+| Component | Status | Health |
+|-----------|--------|--------|
+| **{{ cluster_data.kubernetes_distribution | default('k3s') | upper }} Cluster** | {{ cluster_data.distribution_version | default(cluster_data.kubernetes_version) }} | {{ '✅' if cluster_data.health == 'HEALTHY' else '⚠️' }} {{ cluster_data.health }} |
+| **AI Components** | {{ ai_data.components | length }} installed | {{ '✅' if ai_data.health == 'HEALTHY' else '⚠️' }} {{ ai_data.health }} |
+| **AIM Deployments** | {{ aim_data.summary.aimservices | default(0) }} services | {{ '✅' if aim_data.health == 'HEALTHY' else ('📭' if aim_data.health == 'NO_DEPLOYMENTS' else '⚠️') }} {{ aim_data.health }} |
+
+---
+
+## Cluster Information
+
+### Node Details
+- **Name:** {{ cluster_data.node.name }}
+- **Status:** {{ cluster_data.node.status }}
+- **OS:** {{ cluster_data.node.os_image }}
+- **Kernel:** {{ cluster_data.node.kernel_version }}
+- **Container Runtime:** {{ cluster_data.node.container_runtime }}
+
+### Resources
+- **CPU:** {{ cluster_data.resources.cpu_capacity }}
+- **Memory:** {{ cluster_data.resources.memory_capacity }}
+- **Storage:** {{ cluster_data.resources.storage_capacity }}
+
+### Pod Statistics
+- **Total Pods:** {{ cluster_data.pods.total }}
+- **Running:** {{ cluster_data.pods.running }}
+- **Failed:** {{ cluster_data.pods.failed }}
+
+### Cluster Components
+
+| Component | Version | Status | Health |
+|-----------|---------|--------|--------|
+{% for component in cluster_data.components %}
+| {{ component.component }} | {{ component.version }} | {{ component.status }} | {{ '✅' if component.health == 'HEALTHY' else '⚠️' }} {{ component.health }} |
+{% endfor %}
+
+---
+
+## AI/GPU Components
+
+### GPU Information
+- **Count:** {{ ai_data.gpu_info.count }}
+- **Model:** {{ ai_data.gpu_info.model }}
+- **ROCm Version:** {{ ai_data.gpu_info.rocm_version }}
+
+### Component Status
+
+| Component | Version | Status | Health | Details |
+|-----------|---------|--------|--------|---------|
+{% for component in ai_data.components %}
+| {{ component.component }} | {{ component.version }} | {{ component.status }} | {{ '✅' if component.health == 'HEALTHY' else '⚠️' }} {{ component.health }} | {{ component.details | default('N/A') }} |
+{% endfor %}
+
+---
+
+## AIM Deployments
+
+### Summary
+- **AIMModels:** {{ aim_data.summary.aimmodels }}
+- **AIMServices:** {{ aim_data.summary.aimservices }}
+- **InferenceServices:** {{ aim_data.summary.inferenceservices }}
+- **Predictor Pods:** {{ aim_data.summary.predictor_running }}/{{ aim_data.summary.predictor_pods }} Running
+
+{% if aim_data.aimmodels | length > 0 %}
+### AIMModels
+
+| Name | Namespace | Model ID | Ready | Reason |
+|------|-----------|----------|-------|--------|
+{% for model in aim_data.aimmodels %}
+| {{ model.name }} | {{ model.namespace }} | {{ model.model_id }} | {{ '✅' if model.ready == 'True' else '❌' }} {{ model.ready }} | {{ model.reason }} |
+{% endfor %}
+{% endif %}
+
+{% if aim_data.aimservices | length > 0 %}
+### AIMServices
+
+| Name | Namespace | Model | GPUs | URL | Ready |
+|------|-----------|-------|------|-----|-------|
+{% for service in aim_data.aimservices %}
+| {{ service.name }} | {{ service.namespace }} | {{ service.model_ref }} | {{ service.gpu_count }} | {{ service.url }} | {{ '✅' if service.ready == 'True' else '❌' }} {{ service.ready }} |
+{% endfor %}
+{% endif %}
+
+{% if aim_data.inferenceservices | length > 0 %}
+### InferenceServices
+
+| Name | Namespace | Predictor Ready | URL | Status |
+|------|-----------|-----------------|-----|--------|
+{% for isvc in aim_data.inferenceservices %}
+| {{ isvc.name }} | {{ isvc.namespace }} | {{ isvc.predictor_ready }} | {{ isvc.url }} | {{ '✅' if isvc.ready == 'True' else '❌' }} {{ isvc.ready }} |
+{% endfor %}
+{% endif %}
+
+{% if aim_data.components | length > 0 %}
+### Deployment Components
+
+| Component | Version | Status | Details |
+|-----------|---------|--------|---------|
+{% for component in aim_data.components %}
+| {{ component.component | default(component.name) }} | {{ component.version | default('-') }} | {{ '✅' if component.health == 'HEALTHY' else '⚠️' }} {{ component.status }} | {{ component.details | default('N/A') }} |
+{% endfor %}
+{% endif %}
+
+{% if aim_data.summary.aimservices == 0 and aim_data.summary.aimmodels == 0 %}
+### No Deployments Found
+
+No AIM models or services are currently deployed.
+
+To deploy a model, see the examples directory:
+```bash
+kubectl apply -f examples/aim-engine-model-deployments/openai-gpt-oss-20b.yaml
+```
+{% endif %}
+
+---
+
+## Recommendations
+
+{% if cluster_data.health != 'HEALTHY' %}
+### ⚠️ Cluster Issues
+- Review cluster components showing NEEDS_ATTENTION status
+- Check failed pods: `kubectl get pods -A --field-selector=status.phase=Failed`
+{% if cluster_data.kubernetes_distribution | default('k3s') == 'k3s' %}
+- Verify K3S service: `systemctl status k3s`
+{% elif cluster_data.kubernetes_distribution == 'microk8s' %}
+- Verify MicroK8s status: `microk8s status`
+{% else %}
+- Verify cluster connectivity: `kubectl cluster-info`
+{% endif %}
+{% endif %}
+
+{% if ai_data.health != 'HEALTHY' %}
+### ⚠️ AI Component Issues
+- Check GPU Operator logs: `kubectl logs -n kube-amd-gpu -l app.kubernetes.io/name=gpu-operator-charts`
+- Verify GPU detection: `rocm-smi --showproductname`
+- Review component logs for components in NEEDS_ATTENTION state
+{% endif %}
+
+{% if aim_data.health == 'NEEDS_ATTENTION' %}
+### ⚠️ AIM Deployment Issues
+- Check AIM controller logs: `kubectl logs -n aim-system -l control-plane=controller-manager`
+- Review service status: `kubectl describe aimservice <service-name>`
+- Check predictor pods: `kubectl get pods -A -l component=predictor`
+{% endif %}
+
+{% if overall_healthy %}
+### ✅ System Healthy
+All components are operating normally. The stack is ready for AI workloads.
+
+**Next Steps:**
+- Deploy AI models from the examples directory
+- Monitor resource utilization
+- Review application logs periodically
+{% endif %}
+
+---
+
+## Validation Commands
+
+### Cluster Health
+```bash
+kubectl get nodes
+kubectl get pods -A
+kubectl describe node | grep amd.com/gpu
+```
+
+### AI Components
+```bash
+# GPU Operator
+kubectl get pods -n kube-amd-gpu
+rocm-smi --showproductname
+
+# KServe
+kubectl get pods -n kserve
+
+# AIM Engine
+kubectl get pods -n aim-system
+kubectl get crd | grep aim.eai.amd.com
+```
+
+### AIM Deployments
+```bash
+kubectl get aimmodel -A
+kubectl get aimservice -A
+kubectl get inferenceservice -A
+kubectl get pods -A -l component=predictor
+```
+
+---
+
+**Report Files:**
+- JSON: `reports/stack-validation-{{ stack_report_timestamp }}.json`
+- Cluster: `reports/cluster-status.json`
+- AI Components: `reports/ai-components.json`
+- AIM Deployments: `reports/aim-deployment.json`

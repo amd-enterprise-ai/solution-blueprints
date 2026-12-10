@@ -247,6 +247,10 @@ Production quality depends on model capability and prompt behavior. If you switc
 models or ASR providers, validate transcription quality and generated SOAP consultation output in
 your target domain.
 
+## Disclaimer
+
+The models and workloads described are intended for research and development use. AMD does not represent them as medical devices or intend them for diagnosis, treatment, or other clinical decision-making unless the applicable developer and regulatory authorities separately authorize such use. GD-258.
+
 ## Third-party Components
 
 This Solution Blueprint utilizes multiple components. For third-party license information, refer to each component's documentation. Key third-party components are listed below.

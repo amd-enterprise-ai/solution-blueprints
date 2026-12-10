@@ -1,0 +1,131 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Cofolding agent UI — nginx reverse proxy
+#
+# Topology:
+#   browser → nginx:8080
+#     /              → the built single-page app
+#     /api/chat      → agent gateway WebSocket
+#     /api/...       → agent gateway REST (health, session, artifacts)
+#
+# The nginx entrypoint substitutes two environment variables at start-up:
+#   AGENT_UPSTREAM  host and port of the agent gateway (never hard-coded here).
+#   AGENT_TOKEN     gateway access token, sent as X-DD-Token. Empty sends no header.
+# ─────────────────────────────────────────────────────────────────────────────
+
+upstream agent_upstream {
+    server ${AGENT_UPSTREAM};
+    keepalive 4;
+}
+
+gzip on;
+gzip_vary on;
+gzip_proxied any;
+gzip_comp_level 5;
+gzip_min_length 1024;
+gzip_types
+    text/css
+    text/plain
+    text/javascript
+    application/json
+    application/javascript
+    image/svg+xml
+    chemical/x-pdb
+    chemical/x-cif;
+
+server {
+    listen 8080;
+    server_name _;
+
+    # ── security headers ──────────────────────────────────────────────────
+    # nginx drops server-level add_header in a location that sets its own
+    # add_header, so every such location includes this file again.
+    include /etc/nginx/snippets/security-headers.conf;
+
+    root  /usr/share/nginx/html;
+    index index.html;
+
+    # An upload may be 20 MiB (MAX_UPLOAD_BYTES in the gateway). The limit here
+    # is a little higher, so the gateway's own error message reaches the user.
+    client_max_body_size 21m;
+
+    location = / {
+        try_files /index.html =404;
+        include /etc/nginx/snippets/security-headers.conf;
+        add_header Cache-Control "no-store";
+    }
+
+    # ── nginx own health (container health-check and readiness probe) ─────
+    location = /nginx-health {
+        access_log off;
+        default_type text/plain;
+        return 200 "ok\n";
+    }
+
+    # ── the chat WebSocket ────────────────────────────────────────────────
+    # A design campaign runs for minutes with no traffic between events, so
+    # the read timeout is long: a shorter one would drop the socket in the
+    # middle of a Boltz job and lose the turn.
+    location = /api/chat {
+        proxy_pass         http://agent_upstream;
+        proxy_http_version 1.1;
+        proxy_set_header   Upgrade           $http_upgrade;
+        proxy_set_header   Connection        "upgrade";
+        # The client's own Host, with its port: the gateway checks the Host and
+        # compares it with the Origin.
+        proxy_set_header   Host              $http_host;
+        proxy_set_header   X-DD-Token        "${AGENT_TOKEN}";
+        proxy_set_header   X-Real-IP         $remote_addr;
+        proxy_set_header   X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header   X-Forwarded-Proto $scheme;
+
+        proxy_connect_timeout  10s;
+        proxy_send_timeout     3600s;
+        proxy_read_timeout     3600s;
+        proxy_buffering        off;
+    }
+
+    # ── the rest of the gateway API ───────────────────────────────────────
+    location /api/ {
+        proxy_pass         http://agent_upstream;
+        proxy_http_version 1.1;
+        proxy_set_header   Connection        "";
+        # The client's own Host, with its port: the gateway checks the Host and
+        # compares it with the Origin.
+        proxy_set_header   Host              $http_host;
+        proxy_set_header   X-DD-Token        "${AGENT_TOKEN}";
+        proxy_set_header   X-Real-IP         $remote_addr;
+        proxy_set_header   X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header   X-Forwarded-Proto $scheme;
+
+        proxy_connect_timeout  10s;
+        proxy_send_timeout     300s;
+        proxy_read_timeout     300s;
+        proxy_buffering        off;
+    }
+
+    # ── Vite hashed bundles: content-addressed, safe to cache forever ─────
+    location /assets/ {
+        try_files $uri =404;
+        include /etc/nginx/snippets/security-headers.conf;
+        add_header Cache-Control "public, max-age=31536000, immutable";
+    }
+
+    # ── single-page app fallback ──────────────────────────────────────────
+    location / {
+        try_files $uri $uri/ /index.html;
+        include /etc/nginx/snippets/security-headers.conf;
+        add_header Cache-Control "public, max-age=3600";
+    }
+
+    # ── the gateway is down ───────────────────────────────────────────────
+    error_page 502 503 504 =503 /50x.json;
+    location = /50x.json {
+        internal;
+        default_type application/json;
+        return 503 '{"error":"The agent gateway is unavailable. Check the agent pod."}';
+    }
+}

@@ -138,7 +138,7 @@ helm template $name oci://registry-1.docker.io/amdenterpriseai/aimsb-preventativ
 
 ## Disclaimer
 
-This tool is for research and educational use only. It is not intended for clinical diagnosis or treatment.
+The models and workloads described are intended for research and development use. AMD does not represent them as medical devices or intend them for diagnosis, treatment, or other clinical decision-making unless the applicable developer and regulatory authorities separately authorize such use. GD-258.
 
 ## Third-Party Components
 

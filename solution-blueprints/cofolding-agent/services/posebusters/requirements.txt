@@ -1,0 +1,9 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+fastapi==0.141.1
+pandas==2.3.3
+posebusters==0.6.5
+rdkit==2026.3.6
+uvicorn==0.53.0

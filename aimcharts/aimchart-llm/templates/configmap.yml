@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MIT
 
-{{- $pv := include "aimchart-llm.platformValues" . | fromYaml -}}
+{{ $pv := include "aimchart-llm.platformValues" . | fromYaml -}}
 {{- $ctx := merge (dict "Values" $pv) (omit . "Values") -}}
 {{- with $ctx -}}
 

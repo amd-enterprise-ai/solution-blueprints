@@ -1,0 +1,631 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# Default values for aimsb-cofolding-agent.
+# This is a YAML-formatted file.
+#
+# The blueprint deploys one interactive agent plus a set of independent scoring
+# services. Every component is its own Deployment, so each one is scheduled,
+# scaled and restarted on its own:
+#
+#   agent                 REINVENT4 + MCP server + agent (GPU). It has a Service only
+#                         when ui.enabled is true
+#   boltz                 Boltz-2 cofolding and affinity prediction: the Boltz2 AIM
+#                         (GPU) plus an adapter container
+#   posebusters           physical pose validation (CPU)
+#   interaction-profiler  protein-ligand interaction profiling (CPU)
+#   admet                 optional general ADMET predictor (CPU, off by default)
+#   retrodmta             optional project-endpoint predictor (CPU, off by default)
+#   ui                    optional web UI (CPU, on by default)
+#
+# With ui.enabled true (the default), the agent serves an HTTP gateway and the ui
+# pod serves the web app. With ui.enabled false, the agent has no HTTP server and
+# no Service. In both cases you can attach to the running pod:
+#
+#   kubectl exec -it deploy/aimsb-cofolding-agent-<release>-agent -- dd-agent
+#
+metadata:
+  labels: {}
+
+global:
+  # Hardware platform the blueprint targets. Selects the matching entry from
+  # llm.platformDefaults below.
+  #
+  # Instinct only. Both the agent and the Boltz2 AIM container require an AMD GPU,
+  # so a CPU-only (epyc) target renders an unschedulable deployment. The values
+  # schema therefore accepts no other value.
+  platform: instinct
+
+# Pull secrets for the pods that this chart builds: the agent, the UI, Boltz-2
+# (both containers), PoseBusters, the interaction profiler, ADMET and RetroDMTA.
+# The AIM LLM pod comes from the aimchart-llm subchart and does not get them.
+# To give that pod a pull secret, set llm.imagePullSecrets separately. Set them
+# only when your registry needs credentials. There is no default.
+# Example:
+# imagePullSecrets:
+#   - name: my-registry-secret
+imagePullSecrets: []
+
+images:
+  # Registry prefix shared by all images this blueprint builds. It must end in
+  # a slash. Each component's `repository` below is the full image name and is
+  # appended verbatim.
+  registry: "registry-1.docker.io/amdenterpriseai/"
+  pullPolicy: Always
+  # Tag used for all built images. Empty means "use the chart version",
+  # which is what the release pipeline publishes.
+  tag: ""
+
+# kaiwo settings. When enabled the agent Deployment is wrapped in a KaiwoService
+# so the kaiwo operator can queue and manage the GPU workload.
+#
+# Note: kaiwo wraps the agent Deployment ONLY, not Boltz-2. On a queue-managed
+# cluster the two GPU workloads are therefore admitted independently.
+kaiwo:
+  enabled: false
+
+# Applied to every pod. fsGroup makes the shared ReadWriteMany volume writable by
+# the non-root users inside the service images.
+podSecurityContext:
+  fsGroup: 1000
+  fsGroupChangePolicy: OnRootMismatch
+
+# ---------------------------------------------------------------------------
+# Components
+# ---------------------------------------------------------------------------
+
+agent:
+  # Image name appended to images.registry.
+  repository: image-aimsb-cofolding-agent-agent
+  # The agent runs REINVENT4 reinforcement learning locally, so it needs a GPU.
+  gpus: 1
+  resources:
+    requests:
+      cpu: "4"
+      memory: 32Gi
+    limits:
+      cpu: "8"
+      memory: 128Gi
+  # Used when ui.enabled is false. The container holds itself open and does no
+  # work until you attach to it. Replace this only if you want the pod to run a
+  # scripted session unattended.
+  idleCommand:
+  - sleep
+  - infinity
+  # Used when ui.enabled is true. Serves the same agent over HTTP and a
+  # WebSocket so the browser can drive it. `kubectl exec ... -- dd-agent` keeps
+  # working either way.
+  webCommand:
+  - dd-web
+  # Shared memory for the PyTorch dataloaders inside the RL loop.
+  dshm:
+    sizeLimit: 128Gi
+  # LLM backend wiring. `backend: openai` talks to any OpenAI-compatible endpoint,
+  # which is what the aimchart-llm subchart provides.
+  backend: openai
+  model: "google/gemma-4-31B-it"
+  multiAgent: true
+  noVerifySSL: "false"
+  # Directory inside the container for the agent session transcripts.
+  logDir: /logs
+  # Optional override of the API key for the LLM endpoint. Set the key in
+  # llm.apiKey or llm.apiKeySecretRef, the normal place; set these only when the
+  # agent needs a different key. Order: agent.apiKeySecretRef, agent.apiKey,
+  # llm.apiKeySecretRef, llm.apiKey. A plain apiKey makes the chart create a
+  # Secret. Prefer a SecretRef in production.
+  apiKey: ""
+  apiKeySecretRef: {}
+  # apiKeySecretRef:
+  #   name: my-llm-secret
+  #   key: api-key
+  # Extra environment variables for the agent container. String values are passed
+  # through; a { name, key } mapping reads from a Secret.
+  extraEnv: {}
+  # Settings of the web gateway (`dd-web`). Used when ui.enabled is true.
+  web:
+    # Browser origins that may open the chat socket or change data, besides the
+    # origin with the same host name and port as the request's Host. The UI pod
+    # passes the client's Host on, so a port-forward and an Ingress need no entry.
+    # Use comma-separated full origins, for example "https://cofolding.example.com".
+    # Do not write a default port (80, 443).
+    allowedOrigins: ""
+    # Optional access token for the gateway, as a { name, key } reference to an
+    # existing Secret. When it is set, the gateway refuses every request that
+    # lacks the token, so nothing else in the cluster can call the agent Service
+    # directly. The UI pod adds the token to the requests it proxies. Use letters
+    # and digits only.
+    tokenSecretRef: {}
+    # tokenSecretRef:
+    #   name: my-gateway-secret
+    #   key: token
+  readinessProbe:
+    # Checks that every enabled scoring service answers /health before the agent
+    # pod is marked ready. Turn this off if you start the scorers separately.
+    enabled: true
+    initialDelaySeconds: 20
+    periodSeconds: 30
+    timeoutSeconds: 15
+    failureThreshold: 10
+  # There is deliberately no livenessProbe for the agent. See agent-deployment.yaml.
+
+# Web user interface: a chat beside a 3D structure viewer.
+#
+# When this is enabled the agent container runs `dd-web` instead of idling, a
+# Service is created for it, and this nginx pod serves the app and proxies the
+# gateway. When it is disabled the blueprint behaves exactly as before: a
+# terminal application you reach with `kubectl exec`.
+ui:
+  enabled: true
+  repository: image-aimsb-cofolding-agent-ui
+  replicaCount: 1
+  gpus: 0
+  resources:
+    requests:
+      cpu: "100m"
+      memory: 128Mi
+    limits:
+      cpu: "1"
+      memory: 512Mi
+  service:
+    # ClusterIP by default. Reach it with `kubectl port-forward`, or set
+    # NodePort / LoadBalancer, or switch on the Ingress below.
+    type: ClusterIP
+    nodePort: null
+    annotations: {}
+  # Off by default: the chat carries drug design work, so publishing it outside
+  # the cluster is the operator's decision.
+  ingress:
+    enabled: false
+    className: ""
+    # The chat is a WebSocket. Most controllers need a long read timeout, or
+    # they close the socket in the middle of a Boltz job. For ingress-nginx:
+    #   nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    #   nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+    annotations: {}
+    hosts:
+      - host: cofolding.local
+        paths:
+          - path: /
+            pathType: Prefix
+    tls: []
+
+# Off by default. Routes the web UI through a Gateway API gateway. The gateway
+# must exist already. To claim a specific external host name, set hostname.
+# Without it the route answers only to Hosts that start with the UI Service
+# name and a dot.
+http_route:
+  enabled: false
+  hostname: ""
+  gateway:
+    name: https
+    namespace: envoy-gateway-system
+
+boltz:
+  enabled: true
+  # Image name of the adapter, appended to images.registry.
+  repository: image-aimsb-cofolding-agent-boltz
+  # GPUs, resources and shared memory of the `aim` container.
+  gpus: 1
+  resources:
+    requests:
+      cpu: "8"
+      memory: 64Gi
+    limits:
+      cpu: "8"
+      memory: 64Gi
+  dshm:
+    sizeLimit: 32Gi
+  # Concurrent /score batches per replica. One GPU fits one at a time.
+  maxConcurrency: 1
+  # The Boltz2 AIM container.
+  aim:
+    # Full image reference, including registry and tag. Use a pinned tag.
+    image: docker.io/amdenterpriseai/aim-instinct-model-mit-boltz2:2026.24.0-preview
+    # The first start downloads the model files and compiles the model.
+    startupProbe:
+      httpGet:
+        path: /healthz
+        port: aim
+      periodSeconds: 10
+      timeoutSeconds: 5
+      failureThreshold: 360
+    # Extra environment variables for the AIM, for example
+    # AIM_ACCELERATOR_MODEL: MI300X on MI325X nodes. Values are strings.
+    extraEnv: {}
+    # No readiness probe here: the adapter /health follows the AIM and decides
+    # when the pod is Ready.
+    # One prediction can run up to 1800 s. The probe allows slightly more, in case
+    # /healthz answers late while the GPU is busy.
+    livenessProbe:
+      httpGet:
+        path: /healthz
+        port: aim
+      periodSeconds: 30
+      timeoutSeconds: 5
+      failureThreshold: 62
+  # The adapter container: /score and /health in front of the AIM. It has no GPU.
+  adapter:
+    gpus: 0
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        cpu: "1"
+        memory: 2Gi
+    # /livez never calls the AIM, so a slow AIM start cannot restart the adapter.
+    # /health answers 503 until the AIM is ready, which keeps the pod out of the
+    # Service and makes the agent wait.
+    startupProbe:
+      httpGet:
+        path: /livez
+        port: http
+      periodSeconds: 5
+      failureThreshold: 12
+    readinessProbe:
+      httpGet:
+        path: /health
+        port: http
+      periodSeconds: 10
+      timeoutSeconds: 5
+    livenessProbe:
+      httpGet:
+        path: /livez
+        port: http
+      periodSeconds: 30
+      timeoutSeconds: 5
+
+posebusters:
+  enabled: true
+  repository: image-aimsb-cofolding-agent-posebusters
+  gpus: 0
+  resources:
+    requests:
+      cpu: "500m"
+      memory: 1Gi
+    limits:
+      cpu: "2"
+      memory: 4Gi
+  startupProbe:
+    httpGet:
+      path: /health
+      port: http
+    periodSeconds: 10
+    failureThreshold: 30
+  readinessProbe:
+    httpGet:
+      path: /health
+      port: http
+    periodSeconds: 10
+    timeoutSeconds: 5
+  livenessProbe:
+    httpGet:
+      path: /health
+      port: http
+    periodSeconds: 30
+    timeoutSeconds: 5
+
+interactionProfiler:
+  enabled: true
+  repository: image-aimsb-cofolding-agent-interaction-profiler
+  gpus: 0
+  # The image is built on a micromamba base whose ENTRYPOINT activates the conda
+  # environment. These are passed as `args` only, never as `command`.
+  #
+  # Do NOT add `--port` here. The chart appends it from the same constant that
+  # sets containerPort and the Service targetPort (cofolding.containerPort in
+  # templates/_helpers.tpl), so the port uvicorn binds and the port the cluster
+  # routes to cannot drift apart.
+  args:
+  - uvicorn
+  - app:app
+  - --host
+  - 0.0.0.0
+  resources:
+    requests:
+      cpu: "1"
+      memory: 2Gi
+    limits:
+      cpu: "4"
+      memory: 8Gi
+  startupProbe:
+    httpGet:
+      path: /health
+      port: http
+    periodSeconds: 10
+    failureThreshold: 30
+  readinessProbe:
+    httpGet:
+      path: /health
+      port: http
+    periodSeconds: 10
+    timeoutSeconds: 5
+  livenessProbe:
+    httpGet:
+      path: /health
+      port: http
+    periodSeconds: 30
+    timeoutSeconds: 5
+
+# ADMET and RetroDMTA are OFF by default. AMD does not publish images for them
+# because the model weights they carry are not redistributable. To use them:
+#
+#   1. Build the images yourself from packages/admet-predictor and
+#      packages/retrodmta-predictor with your own licensed weights.
+#   2. Push them to a registry your cluster can pull from.
+#   3. Install with:
+#        --set admet.enabled=true --set admet.image=my-registry/admet:1.0
+#
+# The values schema rejects `enabled: true` with an empty `image`, so a typo here
+# fails at install time instead of leaving a pod in ImagePullBackOff.
+admet:
+  enabled: false
+  # Full image reference, including registry and tag. No default exists.
+  image: ""
+  gpus: 0
+  resources:
+    requests:
+      cpu: "1"
+      memory: 2Gi
+    limits:
+      cpu: "4"
+      memory: 8Gi
+  startupProbe:
+    httpGet:
+      path: /health
+      port: http
+    periodSeconds: 10
+    failureThreshold: 12
+  readinessProbe:
+    httpGet:
+      path: /health
+      port: http
+    periodSeconds: 10
+    timeoutSeconds: 5
+  livenessProbe:
+    httpGet:
+      path: /health
+      port: http
+    periodSeconds: 30
+    timeoutSeconds: 5
+
+retrodmta:
+  enabled: false
+  # Full image reference, including registry and tag. No default exists.
+  image: ""
+  gpus: 0
+  # Default model and temporal window used when a TTP objective omits them.
+  method: ensemble
+  window: latest
+  resources:
+    requests:
+      cpu: "1"
+      memory: 2Gi
+    limits:
+      cpu: "4"
+      memory: 8Gi
+  startupProbe:
+    httpGet:
+      path: /health
+      port: http
+    periodSeconds: 10
+    failureThreshold: 12
+  readinessProbe:
+    httpGet:
+      path: /health
+      port: http
+    periodSeconds: 10
+    timeoutSeconds: 5
+  livenessProbe:
+    httpGet:
+      path: /health
+      port: http
+    periodSeconds: 30
+    timeoutSeconds: 5
+
+# ---------------------------------------------------------------------------
+# reinvent4_mcp_config.yaml
+#
+# Everything below is rendered into the MCP server configuration ConfigMap.
+# The field names and defaults follow packages/reinvent4_mcp/config.py. A change
+# to any of these values rolls the agent pod through a checksum annotation.
+# ---------------------------------------------------------------------------
+
+# REINVENT4 reinforcement-learning defaults. A TTP or an explicit
+# run_optimization call can override them per run.
+reinvent:
+  device: "cuda:0"
+  # Molecules generated per RL step. This is the main cost knob: every molecule
+  # in a step is cofolded by Boltz.
+  batchSize: 16
+  # Reward sharpness of the DAP loss.
+  sigma: 128
+  learningRate: 0.0001
+  uniqueSequences: true
+  randomizeSmiles: true
+  # Prior model registry key, or a path to a prior checkpoint file.
+  defaultModel: ".reinvent"
+  # Penalises repeated scaffolds so the run keeps exploring chemical space.
+  diversityFilter:
+    # One of: IdenticalMurckoScaffold, IdenticalTopologicalScaffold,
+    # ScaffoldSimilarity, NoFilter.
+    type: "IdenticalMurckoScaffold"
+    bucketSize: 25
+    minscore: 0.4
+
+scoring:
+  # How the component scores are combined. geometric_mean punishes a single bad
+  # component harder than arithmetic_mean does.
+  aggregation: "geometric_mean"
+  # Score emitted when an external scoring service fails, instead of NaN. Set to
+  # 0.0 so a broken objective cannot look like a perfect score. Leave null to
+  # keep the original NaN behaviour.
+  externalFailureScore: null
+  # Fast RDKit descriptors computed for every molecule before the expensive
+  # external scorers run.
+  preScoring:
+    enabled: true
+    components:
+      qed: true
+      molecularWeight: true
+      hbondDonors: true
+      hbondAcceptors: true
+      slogp: true
+      numRotBond: true
+  boltz:
+    recyclingSteps: 3
+    diffusionSamples: 1
+    samplingStepsAffinity: 200
+    # pred_value gives log10(IC50 uM); probability_binary gives a 0-1 binder
+    # probability.
+    affinityMode: "pred_value"
+    # Model cache of the AIM, on the boltz-cache volume. It matches the AIM's
+    # AIM_CACHE_PATH in templates/boltz-deployment.yaml and only goes into the
+    # agent config. Leave it.
+    cacheDir: "/cache"
+    # Use the public ColabFold MSA server instead of pre-computed alignments.
+    # Leave false on air-gapped clusters.
+    useMsaServer: false
+    msaServerUrl: "https://api.colabfold.com"
+    # Generate an MSA automatically when none is supplied or cached.
+    autoMsaFallback: true
+    # Last resort: run single-sequence mode when no MSA is available and the MSA
+    # server cannot be reached. Confidence and affinity are reduced.
+    msaFreeFallback: true
+    # MSA cache on the shared volume. This path is hardcoded in the Boltz
+    # adapter today (services/boltz/app.py sets
+    # MSA_CACHE_DIR = SHARED_DIR / "msa_cache"); there is no env var to override
+    # it. The agent reads this value in packages/reinvent4_mcp/ttp/mapper.py, so
+    # changing it here desynchronises the agent from the service. Leave it.
+    msaCacheDir: "/shared/msa_cache"
+  posebusters:
+    # One of: dock, redock, mol, gen.
+    mode: "dock"
+  interactionProfiler:
+    # Interaction family counted by /score, for example hbond, ionic or all.
+    interactionType: "all"
+    # Pocket crop radius in Angstrom.
+    radius: 8.0
+    # Protonation pH.
+    ph: 7.4
+
+jobs:
+  # Root for the RL job working directories, on the agent-state volume.
+  workingDir: "/data/reinvent4_mcp/jobs"
+  maxConcurrentJobs: 2
+  checkpointOnStop: true
+
+ttp:
+  # Versioned Therapeutic Target Profile JSON files, on the agent-state volume.
+  storageDir: "/root/.reinvent4_mcp/ttps"
+
+logging:
+  # One of: debug, info, warning, error, critical.
+  level: "info"
+  # These two settings currently affect little: a REINVENT4 job run writes its
+  # TensorBoard output under its own job directory
+  # (jobs.workingDir/job_<id>/tb_logs) whatever tbLogdir says. Keep the values
+  # and the matching mounts so the directories exist.
+  tbLogdir: "/data/reinvent4_mcp/tb_logs"
+  logDir: "/data/reinvent4_mcp/logs"
+
+# ---------------------------------------------------------------------------
+# Storage
+# ---------------------------------------------------------------------------
+
+storage:
+  # Structures, batches and the MSA cache. Every component reads and writes this
+  # volume.
+  #
+  # The agent and the scoring services are separate Deployments, so they can land
+  # on different nodes. ReadWriteMany lets them mount the volume on any node; it
+  # needs a StorageClass that supports it. With [ReadWriteOnce] the boltz,
+  # posebusters and interaction-profiler pods are scheduled onto the node of the
+  # agent pod so they can mount the volume too, and stay Pending until the agent
+  # pod is scheduled. Use ReadWriteOnce on a single-node cluster.
+  # Leave storageClassName empty to use the cluster default StorageClass.
+  shared:
+    size: 200Gi
+    accessModes:
+    - ReadWriteMany
+    storageClassName: ""
+    # Reuse a claim you created yourself. When set, no PVC is created here.
+    existingClaim: ""
+  # TTPs, job working directories, logs and TensorBoard runs. Only the agent
+  # mounts this, so ReadWriteOnce is enough.
+  agentState:
+    size: 100Gi
+    accessModes:
+    - ReadWriteOnce
+    storageClassName: ""
+    existingClaim: ""
+  # Model files of the Boltz2 AIM. Only the Boltz pod mounts this.
+  boltzCache:
+    size: 50Gi
+    accessModes:
+    - ReadWriteOnce
+    storageClassName: ""
+    existingClaim: ""
+  # Init container that creates the directory layout on the volumes above and
+  # opens up the permissions before the agent starts.
+  bootstrap:
+    enabled: true
+    image: busybox:1.36
+    pullPolicy: IfNotPresent
+    # mkdir, chown and chmod only. The recursive pass on a large volume needs
+    # CPU, not memory.
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        cpu: 500m
+        memory: 128Mi
+
+# ---------------------------------------------------------------------------
+# aimchart-llm dependency (aliased as `llm`)
+# ---------------------------------------------------------------------------
+
+llm:
+  storage:
+    ephemeral:
+      storageClassName: mlstorage
+      # Holds the ~62 GB of bf16 weights plus runtime caches, with about 2x headroom.
+      quantity: 120Gi
+  # Use an existing external AIM/LLM service instead of deploying one.
+  # Set to a Service name or full URL to reuse a deployment.
+  existingService: null
+  # API key for an external LLM service. The agent uses it unless agent.apiKey or
+  # agent.apiKeySecretRef is set. A plain apiKey makes the chart create a Secret.
+  apiKey: ""
+  apiKeySecretRef: {}
+  # You may alternatively provide an API key that's stored in a Secret called `my-secretname` in the key `api-key` by adding:
+  # apiKeySecretRef:
+  #   name: my-secretname
+  #   key: api-key
+  # Instinct only, to match global.platform. The model name here must stay in
+  # step with agent.model above.
+  #
+  # GPU count: the aimchart-llm subchart default of 1 GPU is kept. An MI300X has
+  # 192 GiB of HBM, which holds the ~62 GB of bf16 weights of the 31B model with
+  # room left for the KV cache.
+  platformDefaults:
+    instinct:
+      image: "docker.io/amdenterpriseai/aim-google-gemma-4-31b-it:0.13.0-preview"
+  # Engine arguments for the AIM: a context window of 131072 tokens and prefix
+  # caching. The stock profile has a 32768-token window, too small for the system
+  # prompt and tool schemas of the agent (roughly 20000 tokens, and the agent
+  # itself plans with a conservative estimate of about 23000) plus a
+  # conversation. Prefix caching reuses the shared prompt between requests. The
+  # AIM merges these arguments over the profile it selects for the GPU it finds.
+  # `no-enable-prefix-caching: false` removes the flag the stock profile sets.
+  # The value must be a JSON string; a YAML map renders as Go map text and the
+  # AIM ignores it.
+  # AIM_ALLOW_UNOPTIMIZED lets the AIM use unoptimized profiles. It does so only
+  # when no auto-selectable profile matched, so it covers GPUs whose profiles are
+  # all manual_selection_only (MI325X) and changes nothing where an optimized
+  # profile exists (MI300X). Set AIM_PROFILE_ID to choose a profile yourself.
+  env_vars:
+    AIM_ENGINE_ARGS: '{"max-model-len": 131072, "no-enable-prefix-caching": false, "enable-prefix-caching": null}'
+    AIM_ALLOW_UNOPTIMIZED: "true"

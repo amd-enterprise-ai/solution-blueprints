@@ -1,0 +1,38 @@
+{#
+Copyright © Advanced Micro Devices, Inc., or its affiliates.
+
+SPDX-License-Identifier: MIT
+#}
+apiVersion: amd.com/v1alpha1
+kind: DeviceConfig
+metadata:
+  name: test-cr
+  namespace: openshift-amd-gpu
+spec:
+  driver:
+    enable: true
+    # Build the driver from source code image inside of the KMM workflow
+    # Do NOT set driverType when using useSourceImage (creates conflict)
+    useSourceImage: true
+    # The image will be built and stored in OpenShift's internal registry
+    # MOD_NAMESPACE is replaced with the actual namespace: openshift-amd-gpu
+    image: image-registry.openshift-image-registry.svc:5000/openshift-amd-gpu/amdgpu_kmod
+    # NOTE: Starting from ROCm 7.1 the amdgpu version is using new versioning schema
+    # please refer to https://rocm.docs.amd.com/projects/install-on-linux/en/latest/reference/user-kernel-space-compat-matrix.html
+    # AMD GPU Operator auto-detects CoreOS version and pulls:
+    # docker.io/rocm/amdgpu-driver:coreos-<auto-detected>-{{ amd_kmm_driver_version }}
+    version: "{{ amd_kmm_driver_version }}"
+  devicePlugin:
+    enableDevicePlugin: true
+    enableNodeLabeller: true
+  metricsExporter:
+    enable: true
+    image: docker.io/rocm/device-metrics-exporter:v1.5.0-beta.0
+    prometheus:
+      serviceMonitor:
+        enable: true
+        interval: "60s"
+        attachMetadata:
+          node: true
+  selector:
+    "feature.node.kubernetes.io/amd-gpu": "true"

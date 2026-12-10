@@ -24,12 +24,13 @@ Design notes
   product_risk_score, *_freq / *_log_freq) are computed here exactly as in
   ``graph_builder.preprocess`` — keep the two in sync.
 
-This file is intentionally duplicated verbatim across the (independently
-deployed, self-contained) services. Keep all copies in sync:
-  * gxfd/pipeline/featurize.py                            (training repo)
-  * fintech-fraud-detection/backend/gnn/featurize_gnn.py  (GNN service)
-  * fintech-fraud-detection/backend/xgb/featurize_xgb.py  (XGBoost service)
-When you change one, change the others.
+This file is intentionally duplicated between training and serving.
+Keep the two copies in sync:
+  * train/pipeline/featurize.py      (training — authoritative)
+  * backend/gnn/featurize_gnn.py     (this file)
+The model service image copies this file to /app/featurize.py, where both the
+GNN and the XGBoost predictor import it.
+When you change one, change the other.
 """
 
 from __future__ import annotations

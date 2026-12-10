@@ -14,6 +14,8 @@ SPDX-License-Identifier: MIT
 A lightweight **KYC (Know Your Customer)** prototype for face-based identity verification.
 This service compares a live face captured via webcam with a face extracted from an uploaded ID document.
 
+FinTech KYC Onboarding was previously published as FinTech Onboarding (chart `aimsb-fintech-onboarding`).
+
 It uses [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet)
 for face detection and [SFace](https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface) for face recognition and embedding extraction, both from [opencv_zoo](https://github.com/opencv/opencv_zoo).
 

@@ -1,0 +1,626 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+---
+# Step 2: Install the AMD GPU stack and Red Hat OpenShift AI on an existing cluster
+#
+# Based on AMD's OpenShift installation guide:
+# https://instinct.docs.amd.com/projects/gpu-operator/en/latest/installation/openshift-olm.html
+#
+# Install everything:
+#   ansible-playbook playbooks/02_install_ai_components.yml
+#
+# Install specific components:
+#   ansible-playbook playbooks/02_install_ai_components.yml --tags nfd
+#   ansible-playbook playbooks/02_install_ai_components.yml --tags gpu
+#   ansible-playbook playbooks/02_install_ai_components.yml --tags openshift-ai
+#
+# KMM, the image registry, the amdgpu blacklist and the AMD GPU Operator only run
+# when gpu_enabled: true (vars/configuration.yml).
+#
+# WARNING: the amdgpu blacklist MachineConfig reboots the nodes of the GPU
+# MachineConfigPool (gpu_machineconfig_pool).
+#
+# ============================================================================
+# NAMESPACES CREATED/USED BY THIS PLAYBOOK
+# ============================================================================
+# Component            | Namespace(s)                                    | Purpose
+# ---------------------|-------------------------------------------------|---------------------------
+# Image Registry       | openshift-image-registry                        | Internal registry for GPU driver builds
+# NFD                  | openshift-nfd                                   | GPU hardware detection
+# KMM                  | openshift-kmm                                   | Kernel module management
+# AMD GPU Operator     | openshift-amd-gpu                               | GPU driver & management
+# OpenShift AI         | redhat-ods-operator, redhat-ods-applications    | AI/ML platform
+# ============================================================================
+
+- name: Install AI and GPU components
+  hosts: localhost
+  become: false
+  gather_facts: false
+  vars_files:
+    - ../vars/configuration.yml
+    - ../vars/versions.yml
+  environment:
+    KUBECONFIG: "{{ kubeconfig_path }}"
+  tasks:
+    - name: Verify kubeconfig exists
+      stat:
+        path: "{{ item }}"
+      loop: "{{ kubeconfig_path.split(':') | select | list }}"
+      register: kubeconfig_stat
+      failed_when: not kubeconfig_stat.stat.exists
+      tags: [always]
+
+    - name: Show kubeconfig in use
+      debug:
+        msg: "Using KUBECONFIG={{ kubeconfig_path }}"
+      tags: [always]
+
+    - name: Create work directory for rendered manifests
+      file:
+        path: "{{ work_dir }}"
+        state: directory
+        mode: '0700'
+      tags: [always]
+
+    # GPU MachineConfigPool: master on Single-Node OpenShift, worker otherwise
+    - name: Count cluster nodes
+      shell: oc get nodes --no-headers | wc -l
+      register: node_count
+      changed_when: false
+      tags: [always]
+
+    - name: Set GPU MachineConfigPool
+      set_fact:
+        gpu_mcp: >-
+          {{ (('master' if (node_count.stdout | int) == 1 else 'worker')
+              if gpu_machineconfig_pool == 'auto' else gpu_machineconfig_pool) | trim }}
+      tags: [always]
+
+    # ========================================================================
+    # cert-manager is NOT a prerequisite of NFD, KMM or the AMD GPU Operator:
+    # their webhook/metrics certificates come from OLM and the OpenShift Service
+    # CA Operator (the certificate component AMD's OLM guide lists), and KServe
+    # Standard mode also uses the Service CA.
+    # ========================================================================
+
+    # ========================================================================
+    # Node Feature Discovery (NFD) - Required for AMD GPU detection
+    # Per AMD OpenShift guide: Use Red Hat's NFD Operator, not bundled version
+    # https://instinct.docs.amd.com/projects/gpu-operator/en/latest/installation/openshift-olm.html
+    # ========================================================================
+    - name: Install Node Feature Discovery operator
+      block:
+        - name: Create NFD namespace
+          command: oc apply -f {{ playbook_dir }}/../cluster-config/operators/nfd/namespace.yaml
+
+        - name: Create NFD OperatorGroup
+          command: oc apply -f {{ playbook_dir }}/../cluster-config/operators/nfd/operatorgroup.yaml
+
+        - name: Template NFD subscription
+          template:
+            src: "{{ playbook_dir }}/../cluster-config/operators/nfd/subscription.yaml"
+            dest: "{{ work_dir }}/nfd-subscription.yaml"
+
+        - name: Subscribe to NFD operator (channel={{ nfd_channel }})
+          command: oc apply -f {{ work_dir }}/nfd-subscription.yaml
+
+        - name: Wait for NFD operator to be ready
+          command: >
+            oc wait csv
+            -n openshift-nfd
+            -l operators.coreos.com/nfd.openshift-nfd
+            --for=jsonpath='{.status.phase}'=Succeeded
+            --timeout=300s
+          retries: 5
+          delay: 30
+          register: nfd_csv
+          until: nfd_csv.rc == 0
+
+        - name: Create NFD instance
+          command: oc apply -f {{ playbook_dir }}/../cluster-config/operators/nfd/nodefeaturediscovery.yaml
+
+        - debug:
+            msg: "✅ Node Feature Discovery installed (Red Hat OpenShift NFD Operator)"
+      tags: [nfd, gpu]
+
+    # ========================================================================
+    # KMM (Kernel Module Management) Operator - Red Hat supported
+    # Required for out-of-tree kernel module management
+    # ========================================================================
+    - name: Install Kernel Module Management operator
+      block:
+        - name: Create KMM namespace
+          command: oc apply -f {{ playbook_dir }}/../cluster-config/operators/kmm/namespace.yaml
+
+        - name: Create KMM OperatorGroup
+          command: oc apply -f {{ playbook_dir }}/../cluster-config/operators/kmm/operatorgroup.yaml
+
+        - name: Template KMM subscription
+          template:
+            src: "{{ playbook_dir }}/../cluster-config/operators/kmm/subscription.yaml"
+            dest: "{{ work_dir }}/kmm-subscription.yaml"
+
+        - name: Subscribe to KMM operator (channel={{ kmm_channel }})
+          command: oc apply -f {{ work_dir }}/kmm-subscription.yaml
+
+        - name: Wait for KMM operator to be ready
+          command: >
+            oc wait csv
+            -n openshift-kmm
+            -l operators.coreos.com/kernel-module-management.openshift-kmm
+            --for=jsonpath='{.status.phase}'=Succeeded
+            --timeout=600s
+          retries: 5
+          delay: 30
+          register: kmm_csv
+          until: kmm_csv.rc == 0
+
+        - name: Verify KMM pods are running
+          command: oc get pods -n openshift-kmm
+          register: kmm_pods
+          changed_when: false
+
+        - name: Show KMM pods status
+          debug:
+            var: kmm_pods.stdout_lines
+
+        - debug:
+            msg: "✅ Kernel Module Management operator installed"
+      tags: [kmm, gpu]
+      when: gpu_enabled | default(false) | bool
+
+    # ========================================================================
+    # OpenShift Internal Image Registry - Required for GPU driver builds
+    # GPU operator builds driver images and pushes to internal registry
+    # ========================================================================
+    - name: Enable OpenShift internal image registry
+      block:
+        - name: Check if image registry is enabled
+          command: >
+            oc get configs.imageregistry.operator.openshift.io/cluster
+            -o jsonpath='{.spec.managementState}'
+          register: registry_state
+          changed_when: false
+          ignore_errors: true
+
+        - name: Show current registry state
+          debug:
+            msg: "Image registry current state: {{ registry_state.stdout | default('Unknown') }}"
+
+        - name: Enable image registry with emptyDir storage
+          command: >
+            oc patch configs.imageregistry.operator.openshift.io/cluster
+            --type merge
+            --patch '{"spec":{"managementState":"Managed","storage":{"emptyDir":{}}}}'
+          when: registry_state.stdout != "Managed"
+          register: registry_patch
+
+        - name: Wait for image registry deployment to be created
+          pause:
+            seconds: 30
+          when: registry_patch is changed
+
+        - name: Wait for image registry pods to be ready
+          command: >
+            oc wait pod
+            -n openshift-image-registry
+            -l docker-registry=default
+            --for=condition=Ready
+            --timeout=300s
+          retries: 3
+          delay: 20
+          register: registry_pods
+          until: registry_pods.rc == 0
+          ignore_errors: true
+
+        - name: Verify image registry service
+          command: oc get service -n openshift-image-registry image-registry
+          register: registry_service
+          changed_when: false
+          ignore_errors: true
+
+        - name: Show registry service
+          debug:
+            var: registry_service.stdout_lines
+
+        - debug:
+            msg:
+              - "✅ OpenShift internal image registry enabled"
+              - "Storage: emptyDir (non-persistent, suitable for testing)"
+              - "For production, configure persistent storage"
+      tags: [image-registry, gpu]
+      when: gpu_enabled | default(false) | bool
+
+    # ========================================================================
+    # Out-of-tree kernel module preparation
+    # Blacklist in-kernel amdgpu driver so GPU Operator can install its own
+    # ========================================================================
+    - name: Configure out-of-tree kernel module
+      block:
+        - name: Render amdgpu blacklist MachineConfig for the {{ gpu_mcp }} pool
+          template:
+            src: "{{ playbook_dir }}/../cluster-config/operators/amd-gpu-operator/amdgpu-blacklist.yaml"
+            dest: "{{ work_dir }}/amdgpu-blacklist.yaml"
+            mode: '0644'
+
+        - name: Apply MachineConfig to blacklist amdgpu kernel module (pool {{ gpu_mcp }})
+          command: oc apply -f {{ work_dir }}/amdgpu-blacklist.yaml
+          register: blacklist_result
+          changed_when: "'unchanged' not in blacklist_result.stdout"
+
+        - name: Show blacklist creation result
+          debug:
+            var: blacklist_result
+
+        - name: Wait for MachineConfigPool to start updating
+          pause:
+            seconds: 30
+            prompt: "Waiting for MachineConfigPool to detect configuration change..."
+
+        - name: Wait for API server to be reachable (node may reboot)
+          command: oc get nodes
+          register: api_check
+          retries: 60
+          delay: 30
+          until: api_check.rc == 0
+          ignore_errors: true
+
+        - name: Wait for node to be Ready
+          command: oc wait node --all --for=condition=Ready --timeout=600s
+          register: node_ready
+          retries: 5
+          delay: 60
+          until: node_ready.rc == 0
+          ignore_errors: true
+
+        - name: Wait for MachineConfigPool to complete update
+          shell: |
+            oc get mcp {{ gpu_mcp }} -o jsonpath='{.status.conditions[?(@.type=="Updated")].status}'
+          register: mcp_status
+          retries: 30
+          delay: 30
+          until: mcp_status.stdout == "True"
+          ignore_errors: true
+
+        - name: Verify amdgpu module is blacklisted
+          shell: |
+            node=$(oc get nodes -l node-role.kubernetes.io/{{ gpu_mcp }} -o jsonpath='{.items[0].metadata.name}')
+            oc debug node/"$node" -- chroot /host cat /etc/modprobe.d/amdgpu-blacklist.conf
+          register: blacklist_verify
+          ignore_errors: true
+
+        - name: Show blacklist verification
+          debug:
+            var: blacklist_verify.stdout_lines
+
+        - debug:
+            msg:
+              - "✅ amdgpu kernel module blacklisted (out-of-tree mode)"
+              - "Node has been rebooted with updated configuration"
+      tags: [gpu, gpu-blacklist]
+      when: gpu_enabled | default(false) | bool
+
+    # ========================================================================
+    # AMD GPU Operator - OLM Installation
+    # ========================================================================
+    # Following AMD's official OpenShift installation guide:
+    # https://instinct.docs.amd.com/projects/gpu-operator/en/latest/installation/openshift-olm.html
+    #
+    # Prerequisites (installed above):
+    #   - Red Hat NFD operator (for GPU detection)
+    #   - Red Hat KMM operator (for kernel module management)
+    #   - OpenShift internal image registry (for driver builds)
+    # ========================================================================
+    - name: Install AMD GPU operator via OLM (certified-operators)
+      block:
+        - name: Create AMD GPU namespace
+          command: oc apply -f {{ playbook_dir }}/../cluster-config/operators/amd-gpu-operator/namespace.yaml
+
+        - name: Wait for AMD GPU namespace to be ready
+          command: oc get namespace openshift-amd-gpu
+          register: namespace_check
+          retries: 10
+          delay: 5
+          until: namespace_check.rc == 0
+
+        - name: Create AMD GPU OperatorGroup
+          command: oc apply -f {{ playbook_dir }}/../cluster-config/operators/amd-gpu-operator/operatorgroup.yaml
+
+        - name: Enable cluster monitoring for AMD GPU namespace
+          command: oc label namespace openshift-amd-gpu openshift.io/cluster-monitoring="true" --overwrite
+          ignore_errors: true
+
+        - name: Template AMD GPU subscription
+          template:
+            src: "{{ playbook_dir }}/../cluster-config/operators/amd-gpu-operator/subscription.yaml"
+            dest: "{{ work_dir }}/amd-gpu-subscription.yaml"
+
+        - name: Subscribe to AMD GPU operator (channel={{ amd_gpu_operator_channel }})
+          command: oc apply -f {{ work_dir }}/amd-gpu-subscription.yaml
+
+        - name: Wait for AMD GPU operator CSV to be ready
+          command: >
+            oc wait csv
+            -n openshift-amd-gpu
+            -l operators.coreos.com/amd-gpu-operator.openshift-amd-gpu
+            --for=jsonpath='{.status.phase}'=Succeeded
+            --timeout=600s
+          retries: 5
+          delay: 30
+          register: gpu_csv
+          until: gpu_csv.rc == 0
+
+        - name: Wait for DeviceConfig CRD to be available
+          command: oc get crd deviceconfigs.amd.com
+          register: deviceconfig_crd
+          retries: 10
+          delay: 10
+          until: deviceconfig_crd.rc == 0
+
+        # KMM builds the driver image as the 'builder' ServiceAccount and pushes
+        # it to the internal registry. OpenShift attaches the registry push
+        # credentials (builder-dockercfg-*) only if they exist when the Build is
+        # created. In a new namespace (and right after the amdgpu-blacklist node
+        # reboot) they can take minutes to appear; a Build created earlier fails
+        # with PushImageToRegistryFailed / "authentication required".
+        - name: Wait for builder ServiceAccount registry credentials
+          shell: >
+            oc get sa builder -n openshift-amd-gpu
+            -o jsonpath='{.imagePullSecrets[*].name}' 2>/dev/null
+          register: builder_sa_secrets
+          until: "'dockercfg' in builder_sa_secrets.stdout"
+          retries: 30
+          delay: 10
+          changed_when: false
+
+        - name: Generate AMD GPU DeviceConfig from template
+          template:
+            src: ../templates/deviceconfig.yaml.j2
+            dest: "{{ work_dir }}/deviceconfig.yaml"
+            mode: '0644'
+
+        # Recovery for a previous run whose driver build failed (for example the
+        # race above): an unchanged DeviceConfig does not trigger a new build, so
+        # remove it and the failed Builds and let KMM start over. Only done when
+        # NO node exposes amd.com/gpu, so a working GPU driver is never touched.
+        - name: Check for failed driver builds and GPU capacity
+          shell: |
+            set -o pipefail
+            failed=$(oc get builds -n openshift-amd-gpu -o json \
+              | jq '[.items[] | select(.status.phase == "Failed" or .status.phase == "Error")] | length')
+            gpus=$(oc get nodes -o json \
+              | jq '[.items[].status.capacity["amd.com/gpu"] // "0" | tonumber] | add // 0')
+            echo "$failed $gpus"
+          args:
+            executable: /bin/bash
+          register: driver_build_state
+          changed_when: false
+
+        - name: Remove failed driver build so KMM rebuilds it
+          when:
+            - driver_build_state.stdout.split()[0] | int > 0
+            - driver_build_state.stdout.split()[1] | int == 0
+          block:
+            - name: Show recovery notice
+              debug:
+                msg: "Found {{ driver_build_state.stdout.split()[0] }} failed driver build(s) and no amd.com/gpu capacity: recreating the DeviceConfig to rebuild the driver"
+
+            - name: Delete existing DeviceConfig (KMM removes its Module and build config)
+              command: oc delete -f {{ work_dir }}/deviceconfig.yaml --ignore-not-found=true --wait=true --timeout=300s
+
+            - name: Delete failed driver builds
+              shell: |
+                set -o pipefail
+                oc get builds -n openshift-amd-gpu -o json \
+                  | jq -r '.items[] | select(.status.phase == "Failed" or .status.phase == "Error") | .metadata.name' \
+                  | xargs -r oc delete build -n openshift-amd-gpu
+              args:
+                executable: /bin/bash
+
+        - name: Create AMD GPU DeviceConfig (with device plugin and metrics exporter enabled)
+          command: oc apply -f {{ work_dir }}/deviceconfig.yaml
+          register: deviceconfig_result
+          ignore_errors: true
+
+        - name: Show DeviceConfig creation result
+          debug:
+            var: deviceconfig_result
+
+        # The driver is ready when the device plugin advertises amd.com/gpu on
+        # the node: KMM built (or pulled) the driver image, loaded the amdgpu
+        # module, and the device plugin started. A first build takes ~5-15 min.
+        - name: Wait for the AMD GPU driver to load (amd.com/gpu on the node)
+          shell: |
+            set -o pipefail
+            oc get nodes -o json \
+              | jq '[.items[].status.capacity["amd.com/gpu"] // "0" | tonumber] | add // 0'
+          args:
+            executable: /bin/bash
+          register: gpu_capacity
+          until: gpu_capacity.stdout | int > 0
+          retries: 90
+          delay: 20
+          changed_when: false
+          ignore_errors: true
+
+        - name: Fail if the GPU driver did not load
+          fail:
+            msg:
+              - "No node advertises amd.com/gpu after ~30 minutes: the AMD GPU driver is not loaded."
+              - "Check the driver build:   oc get builds -n openshift-amd-gpu"
+              - "Build log:                oc logs -n openshift-amd-gpu build/<build-name>"
+              - "Build/module status:      oc get modulebuildsignconfig,module -n openshift-amd-gpu -o yaml"
+              - "After fixing the cause, re-run: ansible-playbook playbooks/02_install_ai_components.yml --tags gpu-operator"
+              - "(a failed build is detected and rebuilt automatically on the re-run)"
+          when: gpu_capacity.stdout | default('0') | int == 0
+
+        - name: Show GPU capacity
+          debug:
+            msg: "✅ AMD GPU driver loaded: {{ gpu_capacity.stdout }} amd.com/gpu available"
+
+        - name: Check if metrics exporter pods exist
+          shell: oc get pods -n openshift-amd-gpu -l app=amd-gpu-metrics-exporter --no-headers 2>/dev/null | wc -l
+          register: metrics_pod_count
+          changed_when: false
+          ignore_errors: true
+
+        - name: Wait for metrics exporter pod to be ready (optional)
+          command: >
+            oc wait pod
+            -n openshift-amd-gpu
+            -l app=amd-gpu-metrics-exporter
+            --for=condition=Ready
+            --timeout=300s
+          register: metrics_pod
+          when: metrics_pod_count.stdout | int > 0
+          ignore_errors: true
+
+        - name: Verify ServiceMonitor was created
+          command: oc get servicemonitor -n openshift-amd-gpu
+          register: servicemonitor_check
+          changed_when: false
+          ignore_errors: true
+
+        - name: Show ServiceMonitor status
+          debug:
+            var: servicemonitor_check.stdout_lines
+
+        - debug:
+            msg:
+              - "✅ AMD GPU Operator installed via OLM (certified-operators)"
+              - "Using: Red Hat NFD + Red Hat KMM + AMD GPU Operator from certified catalog"
+              - "Cluster monitoring enabled for GPU metrics (60s scrape interval)"
+      tags: [gpu, gpu-operator]
+      when: gpu_enabled | default(false) | bool
+
+    # ========================================================================
+    # OpenShift AI (RHOAI)
+    # KServe runs in Standard (RawDeployment) mode — the only mode in RHOAI 3.x.
+    # OpenShift Serverless (Knative) and OpenShift Service Mesh are NOT required:
+    # models are served via plain Deployments + Routes, and the dashboard gateway
+    # uses OpenShift's built-in Gateway API controller.
+    # ========================================================================
+    - name: Install OpenShift AI
+      block:
+        - name: Create OpenShift AI namespace
+          command: oc apply -f {{ playbook_dir }}/../cluster-config/operators/openshift-ai/namespace.yaml
+
+        - name: Create OpenShift AI OperatorGroup
+          command: oc apply -f {{ playbook_dir }}/../cluster-config/operators/openshift-ai/operatorgroup.yaml
+
+        - name: Template OpenShift AI subscription
+          template:
+            src: "{{ playbook_dir }}/../cluster-config/operators/openshift-ai/subscription.yaml"
+            dest: "{{ work_dir }}/openshift-ai-subscription.yaml"
+
+        - name: Subscribe to OpenShift AI operator (channel={{ rhoai_channel }})
+          command: oc apply -f {{ work_dir }}/openshift-ai-subscription.yaml
+
+        - name: Wait for OpenShift AI operator to be ready
+          command: >
+            oc wait csv
+            -n redhat-ods-operator
+            -l operators.coreos.com/rhods-operator.redhat-ods-operator
+            --for=jsonpath='{.status.phase}'=Succeeded
+            --timeout=600s
+          retries: 5
+          delay: 60
+          register: ai_csv
+          until: ai_csv.rc == 0
+
+        - name: Create DataScienceCluster initialization
+          command: oc apply -f {{ playbook_dir }}/../cluster-config/operators/openshift-ai/dsci.yaml
+
+        - name: Wait for DSCI to be ready
+          pause:
+            seconds: 30
+
+        - name: Create DataScienceCluster
+          command: oc apply -f {{ playbook_dir }}/../cluster-config/operators/openshift-ai/datasciencecluster.yaml
+
+        - name: Wait for DataScienceCluster components to reconcile
+          pause:
+            seconds: 60
+            prompt: "Waiting for DataScienceCluster to reconcile components..."
+
+        - name: Read the cluster apps domain
+          command: oc get ingresses.config.openshift.io cluster -o jsonpath='{.spec.domain}'
+          register: apps_domain
+          changed_when: false
+
+        - name: Render GatewayConfig (domain {{ gateway_domain | default('', true) or apps_domain.stdout }})
+          template:
+            src: "{{ playbook_dir }}/../cluster-config/operators/openshift-ai/gatewayconfig.yaml"
+            dest: "{{ work_dir }}/gatewayconfig.yaml"
+            mode: '0644'
+          vars:
+            rhoai_gateway_domain: "{{ gateway_domain | default('', true) or apps_domain.stdout }}"
+
+        - name: Apply GatewayConfig (dashboard gateway via OpenShift Gateway API)
+          command: oc apply -f {{ work_dir }}/gatewayconfig.yaml
+
+        - name: Wait for GatewayConfig to be ready
+          command: >
+            oc wait gatewayconfig default-gateway
+            --for=condition=Ready
+            --timeout=300s
+          retries: 3
+          delay: 20
+          register: gateway_ready
+          until: gateway_ready.rc == 0
+          ignore_errors: true
+
+        - name: Verify KServe is ready in DataScienceCluster
+          shell: |
+            oc get datasciencecluster default-dsc -o jsonpath='{.status.conditions[?(@.type=="KserveReady")].status}'
+          register: kserve_status
+          retries: 10
+          delay: 30
+          until: kserve_status.stdout == "True"
+          ignore_errors: true
+
+        - name: Show DataScienceCluster component status
+          command: >
+            oc get datasciencecluster default-dsc
+            -o jsonpath='{range .status.conditions[*]}{.type}: {.status}{"\n"}{end}'
+          register: dsc_status
+          changed_when: false
+          ignore_errors: true
+
+        - name: Display DSC component status
+          debug:
+            var: dsc_status.stdout_lines
+
+        - debug:
+            msg: "✅ OpenShift AI installed with KServe in RawDeployment mode"
+      tags: [openshift-ai, ai]
+
+    # ========================================================================
+    # Summary
+    # ========================================================================
+    - name: Installation summary
+      debug:
+        msg:
+          - "============================================================"
+          - "AI/GPU Components Installation Complete"
+          - "============================================================"
+          - ""
+          - "Installed components:"
+          - "  - Node Feature Discovery / NFD (Red Hat operator)"
+          - "  - Kernel Module Management / KMM (Red Hat operator)"
+          - "  - AMD GPU Operator via OLM (certified-operators, if GPU enabled)"
+          - "  - OpenShift AI (RHOAI) with KServe in Standard (RawDeployment) mode"
+          - ""
+          - "Verification commands:"
+          - "  1. GPU detection:    oc describe node | grep -i amd.com/gpu"
+          - "  2. GPU driver:       oc get pods -n openshift-amd-gpu"
+          - "  3. KServe status:    oc get datasciencecluster default-dsc -o jsonpath='{.status.conditions[?(@.type==\"KserveReady\")].status}'"
+          - "  4. KServe mode:      oc get configmap inferenceservice-config -n redhat-ods-applications -o jsonpath='{.data.deploy}'"
+          - "  5. Dashboard gateway: oc get gateway -n openshift-ingress data-science-gateway"
+          - "  6. Operator status:  oc get csv -A | grep -E '(nfd|kmm|gpu|rhods)'"
+          - ""
+          - "OpenShift AI Dashboard:"
+          - "  oc get route -n openshift-ingress data-science-gateway -o jsonpath='{.spec.host}'"
+          - "============================================================"

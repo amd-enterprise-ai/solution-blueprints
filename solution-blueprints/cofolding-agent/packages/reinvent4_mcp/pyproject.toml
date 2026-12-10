@@ -1,0 +1,37 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+[project]
+name = "dd-mcp"
+version = "0.1.0"
+description = "MCP server for Drug Discovery de novo drug design"
+requires-python = ">=3.12"
+license = "MIT"
+dependencies = [
+    "mcp[cli]==1.30.0",
+    "pydantic==2.13.5",
+    "PyYAML==6.0.3",
+    "numpy==2.5.3",
+    "pandas==3.0.6",
+    "requests==2.34.2",
+    "anyio==4.16.0",
+]
+
+[project.scripts]
+dd-mcp = "reinvent4_mcp.server:main"
+
+[build-system]
+# >=77 understands the PEP 639 SPDX string form of `project.license`.
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = [".."]
+include = ["reinvent4_mcp*"]
+
+# Ship the custom REINVENT4 plugins, which live under a PEP 420 namespace layout
+# (_plugins/reinvent_plugins/components/) and therefore are NOT auto-discovered as
+# packages. Installing them keeps custom_plugins_path() valid in site-packages.
+[tool.setuptools.package-data]
+reinvent4_mcp = ["_plugins/reinvent_plugins/components/*.py"]

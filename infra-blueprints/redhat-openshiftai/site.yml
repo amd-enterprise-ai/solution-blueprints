@@ -1,0 +1,47 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+---
+# Red Hat OpenShift AI Infra Blueprint
+#
+# Installs the AMD GPU stack and Red Hat OpenShift AI onto an EXISTING OpenShift
+# cluster, prepares it for AMD AIM model deployments, and validates the result.
+# The playbooks run on this machine and use oc with $KUBECONFIG.
+#
+# Run everything:
+#   ansible-playbook site.yml
+#
+# Run individual steps:
+#   ansible-playbook site.yml --tags step1    # pre-flight checks
+#   ansible-playbook site.yml --tags step2    # NFD, KMM, image registry, amdgpu blacklist, AMD GPU Operator, OpenShift AI
+#   ansible-playbook site.yml --tags step3    # ai-workloads project, secrets, hardware profile, serving runtime templates
+#   ansible-playbook site.yml --tags step4    # model cache storage (LVMS, NFS or StorageClass)
+#   ansible-playbook site.yml --tags step5    # validation reports
+#
+# Same tags as scripts/destroy.sh, to deploy and remove each part by name:
+#   components (step 2), setup (step 3), storage (step 4)
+#   ansible-playbook site.yml --tags setup
+#
+# Component tags (inside step 2): nfd, kmm, image-registry, gpu-blacklist,
+# gpu-operator, gpu (all GPU components), openshift-ai
+
+- name: "Step 1 - Pre-flight checks"
+  import_playbook: playbooks/01_preflight.yml
+  tags: [step1, preflight]
+
+- name: "Step 2 - AMD GPU stack and OpenShift AI"
+  import_playbook: playbooks/02_install_ai_components.yml
+  tags: [step2, components]
+
+- name: "Step 3 - OpenShift AI setup for AMD AIM models"
+  import_playbook: playbooks/03_setup_openshift_ai.yml
+  tags: [step3, setup]
+
+- name: "Step 4 - Model cache storage"
+  import_playbook: playbooks/04_setup_model_storage.yml
+  tags: [step4, storage]
+
+- name: "Step 5 - Validation reports"
+  import_playbook: playbooks/validate_stack.yml
+  tags: [step5, validate]

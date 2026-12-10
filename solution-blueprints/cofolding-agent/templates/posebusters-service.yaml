@@ -1,0 +1,20 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+{{- if .Values.posebusters.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "cofolding.componentName" (dict "root" . "component" "posebusters") }}
+  labels:
+    {{- include "cofolding.labels" (dict "root" . "component" "posebusters") | nindent 4 }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 80
+      targetPort: {{ include "cofolding.containerPort" (dict "component" "posebusters") }}
+  selector:
+    {{- include "cofolding.selectorLabels" (dict "root" . "component" "posebusters") | nindent 4 }}
+{{- end }}

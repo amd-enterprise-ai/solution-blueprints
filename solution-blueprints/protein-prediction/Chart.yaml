@@ -9,7 +9,7 @@ type: application
 maintainers:
 - name: AMD
   url: https://www.amd.com/
-version: 0.1.1
+version: 0.1.3
 annotations:
   org.opencontainers.image.vendor: AMD
   com.amd.aim.description.full: "A self-hosted web interface for OpenFold3 biomolecular structure prediction. Users submit protein, RNA, DNA, and ligand chains, choose an MSA option, and view the predicted structure in a 3D viewer. Inference runs on the OpenFold3 AIM image. OpenFold3-preview is developed by the AlQuraishi Lab at Columbia University and the OpenFold consortium. For research and educational use only; not intended for clinical diagnosis or treatment."

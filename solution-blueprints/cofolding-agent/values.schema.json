@@ -1,0 +1,403 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "aimsb-cofolding-agent values",
+  "type": "object",
+  "properties": {
+    "global": {
+      "type": "object",
+      "required": [
+        "platform"
+      ],
+      "properties": {
+        "platform": {
+          "type": "string",
+          "enum": [
+            "instinct"
+          ],
+          "description": "Hardware platform defaults. Instinct only: the agent and Boltz2 AIM containers both require an AMD GPU, so a CPU-only target cannot schedule."
+        }
+      }
+    },
+    "reinvent": {
+      "type": "object",
+      "description": "REINVENT4 RL defaults. Bounds mirror ReinventConfig in packages/reinvent4_mcp/config.py, which rejects an out-of-range value only when the MCP server starts.",
+      "properties": {
+        "batchSize": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Molecules generated per RL step. config.py: batch_size, ge=1."
+        },
+        "sigma": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "RL reward sharpness (DAP sigma). config.py: sigma, ge=1."
+        },
+        "learningRate": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1.0,
+          "description": "Optimizer learning rate. config.py: learning_rate, gt=0 and le=1.0."
+        },
+        "diversityFilter": {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "enum": [
+                "IdenticalMurckoScaffold",
+                "IdenticalTopologicalScaffold",
+                "ScaffoldSimilarity",
+                "NoFilter"
+              ],
+              "description": "Diversity filter type. The four values REINVENT4 accepts, as documented on DiversityFilterConfig.type in config.py."
+            },
+            "bucketSize": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Maximum molecules per scaffold bucket. config.py: bucket_size, ge=1."
+            },
+            "minscore": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 1.0,
+              "description": "Minimum total score for a molecule to enter a bucket. config.py: minscore, ge=0.0 and le=1.0."
+            }
+          }
+        }
+      }
+    },
+    "scoring": {
+      "type": "object",
+      "properties": {
+        "aggregation": {
+          "type": "string",
+          "enum": [
+            "geometric_mean",
+            "arithmetic_mean"
+          ],
+          "description": "Score aggregation across components. config.py: ScoringConfig.aggregation is a Literal of these two."
+        },
+        "boltz": {
+          "type": "object",
+          "properties": {
+            "affinityMode": {
+              "type": "string",
+              "enum": [
+                "pred_value",
+                "probability_binary"
+              ],
+              "description": "pred_value gives log10(IC50 uM); probability_binary gives a 0-1 binder probability. config.py: BoltzConfig.affinity_mode is a Literal of these two."
+            }
+          }
+        },
+        "posebusters": {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "type": "string",
+              "enum": [
+                "dock",
+                "redock",
+                "mol",
+                "gen"
+              ],
+              "description": "PoseBusters validation mode. config.py: PoseBustersConfig.mode is a Literal of these four."
+            }
+          }
+        }
+      }
+    },
+    "logging": {
+      "type": "object",
+      "properties": {
+        "level": {
+          "type": "string",
+          "enum": [
+            "debug",
+            "info",
+            "warning",
+            "error",
+            "critical"
+          ],
+          "description": "Log level, lowercase. config.py validates LoggingConfig.level against exactly this set."
+        }
+      }
+    },
+    "storage": {
+      "type": "object",
+      "properties": {
+        "shared": {
+          "type": "object",
+          "properties": {
+            "accessModes": {
+              "type": "array",
+              "description": "The shared volume is mounted at the same time by the agent and by every scoring service, which are separate Deployments. ReadWriteMany lets them run on different nodes. With ReadWriteOnce only one node can mount it, so the boltz, posebusters and interaction-profiler pods are pinned to the node of the agent pod.",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "ReadWriteOnce",
+                  "ReadWriteMany"
+                ]
+              },
+              "minItems": 1
+            }
+          }
+        }
+      }
+    },
+    "boltz": {
+      "type": "object",
+      "description": "Boltz-2 service: the Boltz2 AIM container and the adapter container.",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "aim": {
+          "type": "object",
+          "properties": {
+            "image": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "enabled": {
+            "const": true
+          }
+        },
+        "required": ["enabled"]
+      },
+      "then": {
+        "required": ["aim"],
+        "properties": {
+          "aim": {
+            "required": ["image"],
+            "properties": {
+              "image": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Full reference of the Boltz2 AIM image, for example docker.io/amdenterpriseai/aim-instinct-model-mit-boltz2:2026.24.0-preview"
+              }
+            }
+          }
+        }
+      }
+    },
+    "admet": {
+      "type": "object",
+      "description": "Optional ADMET predictor. AMD publishes no image for it.",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "image": {
+          "type": "string"
+        }
+      },
+      "if": {
+        "properties": {
+          "enabled": {
+            "const": true
+          }
+        },
+        "required": [
+          "enabled"
+        ]
+      },
+      "then": {
+        "required": [
+          "image"
+        ],
+        "properties": {
+          "image": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Set admet.image to an image you built and pushed yourself, for example --set admet.image=my-registry/admet:1.0"
+          }
+        }
+      }
+    },
+    "retrodmta": {
+      "type": "object",
+      "description": "Optional RetroDMTA predictor. AMD publishes no image for it.",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "image": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string",
+          "enum": [
+            "ensemble",
+            "xgboost",
+            "chemprop",
+            "chemeleon"
+          ],
+          "description": "Default model used when a TTP objective omits it. config.py: RetroDMTAConfig.method is a Literal of these four."
+        }
+      },
+      "if": {
+        "properties": {
+          "enabled": {
+            "const": true
+          }
+        },
+        "required": [
+          "enabled"
+        ]
+      },
+      "then": {
+        "required": [
+          "image"
+        ],
+        "properties": {
+          "image": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Set retrodmta.image to an image you built and pushed yourself, for example --set retrodmta.image=my-registry/retrodmta:1.0"
+          }
+        }
+      }
+    },
+    "ui": {
+      "type": "object",
+      "description": "Web user interface. When enabled the agent container serves the gateway instead of idling.",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "repository": {
+          "type": "string",
+          "minLength": 1
+        },
+        "replicaCount": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "service": {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "enum": [
+                "ClusterIP",
+                "NodePort",
+                "LoadBalancer"
+              ],
+              "description": "How the UI is reached. A value outside this list renders a Service the API server rejects."
+            },
+            "nodePort": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 30000,
+              "maximum": 32767,
+              "description": "Only used when service.type is NodePort. Must be inside the cluster's node-port range."
+            }
+          }
+        },
+        "ingress": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "className": {
+              "type": "string"
+            },
+            "hosts": {
+              "type": "array"
+            },
+            "tls": {
+              "type": "array"
+            }
+          },
+          "if": {
+            "properties": {
+              "enabled": {
+                "const": true
+              }
+            },
+            "required": [
+              "enabled"
+            ]
+          },
+          "then": {
+            "required": [
+              "hosts"
+            ],
+            "properties": {
+              "hosts": {
+                "type": "array",
+                "minItems": 1,
+                "description": "Set ui.ingress.hosts when the Ingress is enabled, otherwise it renders with no rules and routes nothing."
+              }
+            }
+          }
+        }
+      }
+    },
+    "http_route": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "hostname": {
+          "type": "string",
+          "description": "Host name of the HTTPRoute. Set it to claim a specific external host name. When empty, the route answers only to Hosts that start with the UI Service name and a dot."
+        },
+        "gateway": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "namespace": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "agent": {
+      "type": "object",
+      "properties": {
+        "web": {
+          "type": "object",
+          "description": "Settings of the web gateway.",
+          "properties": {
+            "allowedOrigins": {
+              "type": "string",
+              "description": "Comma-separated browser origins, besides the one that matches the request's Host in name and port, that may open the chat socket or change data."
+            },
+            "tokenSecretRef": {
+              "type": "object",
+              "description": "Reference to an existing Secret that holds the gateway access token. Empty means no token.",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "key": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "dependencies": {
+                "name": [
+                  "key"
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

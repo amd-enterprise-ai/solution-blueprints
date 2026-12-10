@@ -1,0 +1,305 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+---
+# Step 3: Install K3S cluster
+#
+# Installs K3S lightweight Kubernetes distribution:
+#   - Downloads and installs K3S
+#   - Configures firewalld (if active)
+#   - Sets up kubeconfig for user access
+#   - Installs Helm package manager
+#
+# Usage:
+#   ansible-playbook playbooks/03_install_k3s.yml --ask-become-pass
+#
+# Or via site.yml:
+#   ansible-playbook site.yml --tags k3s --ask-become-pass
+
+- name: Install K3S cluster
+  hosts: gpu_nodes
+  become: yes
+  gather_facts: yes
+  vars_files:
+    - ../vars/versions.yml
+    - ../vars/configuration.yml
+
+  tasks:
+    - name: Skip if not using K3S distribution
+      meta: end_play
+      when: kubernetes_distribution | default('k3s') != 'k3s'
+
+    - name: Check if K3S is already installed
+      shell: |
+        /usr/local/bin/k3s --version 2>/dev/null | grep -o 'k3s version [^ ]*' | awk '{print $3}'
+      register: installed_k3s_version
+      changed_when: false
+      failed_when: false
+      tags: [k3s, k3s-cluster]
+
+    - name: Display K3S versions
+      debug:
+        msg:
+          - "Installed: {{ installed_k3s_version.stdout | default('Not Installed') }}"
+          - "Target: {{ k3s_version }}"
+      tags: [k3s, k3s-cluster]
+
+    - name: Determine if K3S installation needed
+      set_fact:
+        skip_k3s_install: "{{ installed_k3s_version.rc == 0 and installed_k3s_version.stdout == k3s_version }}"
+      tags: [k3s, k3s-cluster]
+
+    - name: Configure firewalld for K3S networking
+      block:
+        - name: Check if firewalld is running
+          systemd:
+            name: firewalld
+          register: firewalld_status
+          ignore_errors: yes
+
+        - name: Add K3S pod network to trusted zone
+          firewalld:
+            zone: trusted
+            source: "{{ k3s_cluster_cidr }}"
+            state: enabled
+            permanent: yes
+          when: firewalld_status.status.ActiveState == "active"
+
+        - name: Add K3S service network to trusted zone
+          firewalld:
+            zone: trusted
+            source: "{{ k3s_service_cidr }}"
+            state: enabled
+            permanent: yes
+          when: firewalld_status.status.ActiveState == "active"
+
+        - name: Add cni0 interface to trusted zone
+          firewalld:
+            zone: trusted
+            interface: cni0
+            state: enabled
+            permanent: yes
+          when: firewalld_status.status.ActiveState == "active"
+
+        - name: Reload firewalld
+          shell: firewall-cmd --reload
+          when: firewalld_status.status.ActiveState == "active"
+      tags: [k3s, firewall, k3s-cluster]
+
+    - name: Install K3S
+      block:
+        - name: Download and install K3S
+          shell: >-
+            curl -sfL {{ k3s_install_script_url }} |
+            INSTALL_K3S_VERSION={{ k3s_version if k3s_version != 'latest' else '' }}
+            sh -s - --cluster-cidr={{ k3s_cluster_cidr }} --service-cidr={{ k3s_service_cidr }} {{ k3s_install_options }}
+
+        - name: Wait for K3S API to be ready
+          command: k3s kubectl get --raw /readyz
+          register: k3s_ready
+          until: k3s_ready.rc == 0
+          retries: 60
+          delay: 5
+          changed_when: false
+
+        - name: Set KUBECONFIG environment variable
+          lineinfile:
+            path: /etc/environment
+            regexp: '^KUBECONFIG='
+            line: "KUBECONFIG={{ kubeconfig_path }}"
+            create: yes
+
+        - name: Create .kube directory for user
+          file:
+            path: "/home/{{ ansible_user }}/.kube"
+            state: directory
+            owner: "{{ ansible_user }}"
+            group: "{{ ansible_user }}"
+            mode: '0755'
+
+        - name: Copy kubeconfig to user home
+          shell: |
+            cp {{ kubeconfig_path }} /home/{{ ansible_user }}/.kube/config
+            chown {{ ansible_user }}:{{ ansible_user }} /home/{{ ansible_user }}/.kube/config
+            chmod 0600 /home/{{ ansible_user }}/.kube/config
+          # Always refresh: a stale copy from an earlier install has a different CA
+
+        - name: Set KUBECONFIG in user's bashrc
+          lineinfile:
+            path: "/home/{{ ansible_user }}/.bashrc"
+            regexp: '^export KUBECONFIG='
+            line: "export KUBECONFIG=/home/{{ ansible_user }}/.kube/config"
+            create: yes
+            owner: "{{ ansible_user }}"
+            group: "{{ ansible_user }}"
+
+      when:
+        - install_kubernetes | default(true) | bool
+        - not skip_k3s_install
+      tags: [k3s, k3s-installation, k3s-cluster]
+
+    - name: Setup kubectl on local machine
+      when: setup_local_kubectl | default(true)
+      block:
+        - name: Check if kubectl is installed locally
+          shell: kubectl version --client --short 2>/dev/null || kubectl version --client 2>/dev/null | head -1
+          register: local_kubectl_check
+          changed_when: false
+          failed_when: false
+          delegate_to: localhost
+          become: false
+
+        - name: Install kubectl on local machine (Linux)
+          shell: |
+            curl -LO "https://dl.k8s.io/release/$(curl -L -s https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl"
+            chmod +x kubectl
+            sudo mv kubectl /usr/local/bin/kubectl
+          delegate_to: localhost
+          become: false
+          when:
+            - local_kubectl_check.rc != 0
+            - ansible_system == "Linux" or lookup('pipe', 'uname -s') == "Linux"
+
+        - name: Create local .kube directory
+          file:
+            path: "{{ lookup('env', 'HOME') }}/.kube"
+            state: directory
+            mode: '0755'
+          delegate_to: localhost
+          become: false
+
+        - name: Check if user kubeconfig exists on remote
+          stat:
+            path: "/home/{{ ansible_user }}/.kube/config"
+          register: remote_user_kubeconfig
+
+        - name: Copy kubeconfig to local machine (from user home - no sudo needed)
+          fetch:
+            src: "/home/{{ ansible_user }}/.kube/config"
+            dest: "{{ lookup('env', 'HOME') }}/.kube/k3s-aim-config"
+            flat: yes
+          when: remote_user_kubeconfig.stat.exists
+
+        - name: Copy kubeconfig to local machine (from system path - requires sudo)
+          fetch:
+            src: "{{ kubeconfig_path }}"
+            dest: "{{ lookup('env', 'HOME') }}/.kube/k3s-aim-config"
+            flat: yes
+          when: not remote_user_kubeconfig.stat.exists
+
+        - name: Fix kubeconfig server URL for remote access
+          replace:
+            path: "{{ lookup('env', 'HOME') }}/.kube/k3s-aim-config"
+            regexp: 'https://127\.0\.0\.1:'
+            replace: "https://{{ inventory_hostname }}:"
+          delegate_to: localhost
+          become: false
+
+        - name: Check if local config exists
+          stat:
+            path: "{{ lookup('env', 'HOME') }}/.kube/config"
+          register: local_kube_config
+          delegate_to: localhost
+          become: false
+
+        - name: Copy as default config if no existing config
+          copy:
+            src: "{{ lookup('env', 'HOME') }}/.kube/k3s-aim-config"
+            dest: "{{ lookup('env', 'HOME') }}/.kube/config"
+            mode: '0600'
+            remote_src: yes
+          delegate_to: localhost
+          become: false
+          when: not local_kube_config.stat.exists
+
+        - name: Display kubeconfig setup info
+          debug:
+            msg:
+              - "Kubeconfig copied to local machine:"
+              - "  ~/.kube/k3s-aim-config (with remote server URL)"
+              - ""
+              - "To use K3S cluster:"
+              - "  export KUBECONFIG=~/.kube/k3s-aim-config"
+              - "  kubectl get nodes"
+      tags: [local-kubectl]
+
+    - name: Verify K3S installation
+      block:
+        - name: Re-check K3S version
+          shell: |
+            /usr/local/bin/k3s --version | grep -o 'k3s version [^ ]*' | awk '{print $3}'
+          register: final_k3s_version
+          changed_when: false
+
+        - name: Verify correct K3S version
+          assert:
+            that:
+              - final_k3s_version.stdout == k3s_version
+            fail_msg: "Version mismatch: {{ final_k3s_version.stdout }} != {{ k3s_version }}"
+            success_msg: "K3S {{ k3s_version }} verified"
+
+        - name: Ensure K3S service is running
+          systemd:
+            name: k3s
+            state: started
+            enabled: yes
+      when:
+        - install_kubernetes | default(true) | bool
+        - not ansible_check_mode
+      tags: [k3s, verify, k3s-cluster]
+
+    - name: Ensure kubeconfig is accessible
+      block:
+        - name: Verify K3S kubeconfig exists
+          stat:
+            path: "{{ kubeconfig_path }}"
+          register: k3s_kubeconfig
+
+        - name: Create .kube directory if missing
+          file:
+            path: "/home/{{ ansible_user }}/.kube"
+            state: directory
+            owner: "{{ ansible_user }}"
+            group: "{{ ansible_user }}"
+            mode: '0755'
+          when: k3s_kubeconfig.stat.exists
+
+        - name: Copy kubeconfig to user home
+          shell: |
+            cp {{ kubeconfig_path }} /home/{{ ansible_user }}/.kube/config
+            chown {{ ansible_user }}:{{ ansible_user }} /home/{{ ansible_user }}/.kube/config
+            chmod 0600 /home/{{ ansible_user }}/.kube/config
+          when: k3s_kubeconfig.stat.exists
+      tags: [k3s, setup-user-kubeconfig]
+
+    - name: Install Helm
+      block:
+        - name: Check if Helm is installed
+          shell: helm version --short 2>/dev/null
+          register: helm_check
+          changed_when: false
+          failed_when: false
+
+        - name: Download Helm installation script
+          get_url:
+            url: https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3
+            dest: /tmp/get-helm-3.sh
+            mode: '0700'
+          when: helm_check.rc != 0
+
+        - name: Install Helm
+          shell: /tmp/get-helm-3.sh
+          args:
+            creates: /usr/local/bin/helm
+          when: helm_check.rc != 0
+      tags: [k3s, helm, k3s-cluster]
+
+    - name: Display K3S installation summary
+      debug:
+        msg:
+          - "K3S cluster installed successfully"
+          - "  Version: {{ k3s_version }}"
+          - "  KUBECONFIG: {{ kubeconfig_path }}"
+          - "  User config: /home/{{ ansible_user }}/.kube/config"
+      tags: [k3s, k3s-cluster]

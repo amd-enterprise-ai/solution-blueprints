@@ -1,0 +1,705 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+---
+# Validate OpenShift cluster health and print component status table
+#
+# Run validation:
+#   export KUBECONFIG=/path/to/kubeconfig
+#   ansible-playbook playbooks/validate_cluster.yml
+
+- name: Validate OpenShift cluster health
+  hosts: localhost
+  become: false
+  vars_files:
+    - ../vars/configuration.yml
+  environment:
+    KUBECONFIG: "{{ kubeconfig_path }}"
+  tasks:
+    # ========================================================================
+    # Validate kubeconfig (kubeconfig_path in vars/configuration.yml:
+    # $KUBECONFIG, then ~/.kube/config)
+    # ========================================================================
+    - name: Check kubeconfig exists
+      stat:
+        path: "{{ item }}"
+      loop: "{{ kubeconfig_path.split(':') | select | list }}"
+      register: kubeconfig_stat
+      failed_when: not kubeconfig_stat.stat.exists
+
+    # ========================================================================
+    # Gather Cluster Information
+    # ========================================================================
+    - name: Get cluster name
+      shell: oc get infrastructure cluster -o jsonpath='{.status.infrastructureName}' 2>/dev/null || echo "Unknown"
+      register: cluster_name_raw
+      changed_when: false
+
+    - name: Get cluster base domain
+      shell: oc get dns cluster -o jsonpath='{.spec.baseDomain}' 2>/dev/null || echo "Unknown"
+      register: base_domain_raw
+      changed_when: false
+
+    - name: Set cluster variables
+      set_fact:
+        cluster_name: "{{ cluster_name_raw.stdout }}"
+        base_domain: "{{ base_domain_raw.stdout }}"
+
+    - name: Get OpenShift version
+      shell: oc get clusterversion version -o jsonpath='{.status.desired.version}' 2>/dev/null || echo "Unknown"
+      register: ocp_version
+      changed_when: false
+
+    - name: Get cluster ID
+      shell: oc get clusterversion version -o jsonpath='{.spec.clusterID}' 2>/dev/null || echo "Unknown"
+      register: cluster_id
+      changed_when: false
+
+    - name: Get cluster update status
+      shell: oc get clusterversion version -o jsonpath='{.status.conditions[?(@.type=="Available")].status}' 2>/dev/null || echo "Unknown"
+      register: cluster_available
+      changed_when: false
+
+    - name: Get cluster progressing status
+      shell: oc get clusterversion version -o jsonpath='{.status.conditions[?(@.type=="Progressing")].status}' 2>/dev/null || echo "Unknown"
+      register: cluster_progressing
+      changed_when: false
+
+    # ========================================================================
+    # Node Information
+    # ========================================================================
+    - name: Get node name
+      shell: oc get nodes -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || echo "Unknown"
+      register: node_name
+      changed_when: false
+
+    - name: Get node ready status
+      shell: oc get nodes --no-headers 2>/dev/null | awk '{print $2}' | head -1
+      register: node_ready
+      changed_when: false
+
+    - name: Get kubelet version
+      shell: oc get nodes -o jsonpath='{.items[0].status.nodeInfo.kubeletVersion}' 2>/dev/null || echo "Unknown"
+      register: kubelet_ver
+      changed_when: false
+
+    - name: Get container runtime
+      shell: oc get nodes -o jsonpath='{.items[0].status.nodeInfo.containerRuntimeVersion}' 2>/dev/null || echo "Unknown"
+      register: container_rt
+      changed_when: false
+
+    - name: Get OS image
+      shell: oc get nodes -o jsonpath='{.items[0].status.nodeInfo.osImage}' 2>/dev/null || echo "Unknown"
+      register: os_img
+      changed_when: false
+
+    - name: Get kernel version
+      shell: oc get nodes -o jsonpath='{.items[0].status.nodeInfo.kernelVersion}' 2>/dev/null || echo "Unknown"
+      register: kernel_ver
+      changed_when: false
+
+    - name: Set node variables
+      set_fact:
+        node_info: "{{ node_name.stdout }}"
+        node_status: "{{ node_ready.stdout }}"
+        kubelet_version: "{{ kubelet_ver.stdout }}"
+        container_runtime: "{{ container_rt.stdout }}"
+        os_image: "{{ os_img.stdout }}"
+        kernel_version: "{{ kernel_ver.stdout }}"
+
+    # ========================================================================
+    # Cluster Operators
+    # ========================================================================
+    - name: Get total cluster operator count
+      shell: oc get co --no-headers 2>/dev/null | wc -l
+      register: co_total_cmd
+      changed_when: false
+
+    - name: Get available cluster operator count
+      shell: oc get co --no-headers 2>/dev/null | awk '$3=="True"' | wc -l
+      register: co_available_cmd
+      changed_when: false
+
+    - name: Get degraded cluster operator count
+      shell: oc get co --no-headers 2>/dev/null | awk '$5=="True"' | wc -l
+      register: co_degraded_cmd
+      changed_when: false
+
+    - name: Get cluster operator status as JSON (for health check)
+      command: oc get co -o json
+      register: cos_raw
+      changed_when: false
+
+    - name: Set cluster operator variables
+      set_fact:
+        co_total: "{{ co_total_cmd.stdout | trim }}"
+        co_available: "{{ co_available_cmd.stdout | trim }}"
+        co_degraded: "{{ co_degraded_cmd.stdout | trim }}"
+
+    # ========================================================================
+    # etcd Status
+    # ========================================================================
+    - name: Get etcd status
+      shell: oc get etcd cluster -o jsonpath='{.status.conditions[?(@.type=="EtcdMembersAvailable")].status}' 2>/dev/null || echo "Unknown"
+      register: etcd_status
+      changed_when: false
+
+    - name: Get etcd member count
+      shell: oc get etcd cluster -o jsonpath='{.status.conditions[?(@.type=="EtcdMembersAvailable")].message}' 2>/dev/null || echo "Unknown"
+      register: etcd_members
+      changed_when: false
+
+    # ========================================================================
+    # API Server Status
+    # ========================================================================
+    - name: Get API server status
+      shell: oc get co kube-apiserver -o jsonpath='{.status.conditions[?(@.type=="Available")].status}' 2>/dev/null || echo "Unknown"
+      register: apiserver_status
+      changed_when: false
+
+    - name: Get API server version
+      shell: oc get co kube-apiserver -o jsonpath='{.status.versions[0].version}' 2>/dev/null || echo "Unknown"
+      register: apiserver_version
+      changed_when: false
+
+    # ========================================================================
+    # Networking
+    # ========================================================================
+    - name: Get network type
+      shell: oc get network.config cluster -o jsonpath='{.spec.networkType}' 2>/dev/null || echo "Unknown"
+      register: network_type
+      changed_when: false
+
+    - name: Get cluster network CIDR
+      shell: oc get network.config cluster -o jsonpath='{.spec.clusterNetwork[0].cidr}' 2>/dev/null || echo "Unknown"
+      register: cluster_cidr
+      changed_when: false
+
+    - name: Get service network CIDR
+      shell: oc get network.config cluster -o jsonpath='{.spec.serviceNetwork[0]}' 2>/dev/null || echo "Unknown"
+      register: service_cidr
+      changed_when: false
+
+    - name: Get network operator status
+      shell: oc get co network -o jsonpath='{.status.conditions[?(@.type=="Available")].status}' 2>/dev/null || echo "Unknown"
+      register: network_status
+      changed_when: false
+
+    # ========================================================================
+    # Storage
+    # ========================================================================
+    - name: Get default storage class
+      shell: oc get sc -o jsonpath='{.items[?(@.metadata.annotations.storageclass\.kubernetes\.io/is-default-class=="true")].metadata.name}' 2>/dev/null || echo "None"
+      register: default_sc
+      changed_when: false
+
+    - name: Get storage operator status
+      shell: oc get co storage -o jsonpath='{.status.conditions[?(@.type=="Available")].status}' 2>/dev/null || echo "Unknown"
+      register: storage_status
+      changed_when: false
+
+    # ========================================================================
+    # Ingress
+    # ========================================================================
+    - name: Get ingress domain
+      shell: oc get ingress.config cluster -o jsonpath='{.spec.domain}' 2>/dev/null || echo "Unknown"
+      register: ingress_domain
+      changed_when: false
+
+    - name: Get ingress operator status
+      shell: oc get co ingress -o jsonpath='{.status.conditions[?(@.type=="Available")].status}' 2>/dev/null || echo "Unknown"
+      register: ingress_status
+      changed_when: false
+
+    # ========================================================================
+    # Image Registry
+    # ========================================================================
+    - name: Get image registry status
+      shell: oc get co image-registry -o jsonpath='{.status.conditions[?(@.type=="Available")].status}' 2>/dev/null || echo "Unknown"
+      register: registry_status
+      changed_when: false
+
+    - name: Get image registry management state
+      shell: oc get configs.imageregistry.operator.openshift.io/cluster -o jsonpath='{.spec.managementState}' 2>/dev/null || echo "Unknown"
+      register: registry_mgmt
+      changed_when: false
+
+    # ========================================================================
+    # Machine Config
+    # ========================================================================
+    - name: Get MCP status
+      shell: oc get mcp master -o jsonpath='{.status.conditions[?(@.type=="Updated")].status}' 2>/dev/null || echo "Unknown"
+      register: mcp_updated
+      changed_when: false
+
+    - name: Get MCP degraded
+      shell: oc get mcp master -o jsonpath='{.status.conditions[?(@.type=="Degraded")].status}' 2>/dev/null || echo "Unknown"
+      register: mcp_degraded
+      changed_when: false
+
+    # ========================================================================
+    # Console
+    # ========================================================================
+    - name: Get console URL
+      shell: oc get route console -n openshift-console -o jsonpath='{.spec.host}' 2>/dev/null || echo "Not available"
+      register: console_url
+      changed_when: false
+
+    - name: Get console operator status
+      shell: oc get co console -o jsonpath='{.status.conditions[?(@.type=="Available")].status}' 2>/dev/null || echo "Unknown"
+      register: console_status
+      changed_when: false
+
+    # ========================================================================
+    # Authentication
+    # ========================================================================
+    - name: Get authentication operator status
+      shell: oc get co authentication -o jsonpath='{.status.conditions[?(@.type=="Available")].status}' 2>/dev/null || echo "Unknown"
+      register: auth_status
+      changed_when: false
+
+    # ========================================================================
+    # BareMetalHost (for SNO)
+    # ========================================================================
+    - name: Get BareMetalHost state
+      shell: oc get baremetalhosts -n openshift-machine-api -o jsonpath='{.items[0].status.provisioning.state}' 2>/dev/null || echo "N/A"
+      register: bmh_state
+      changed_when: false
+
+    - name: Get BareMetalHost power state
+      shell: oc get baremetalhosts -n openshift-machine-api -o jsonpath='{.items[0].status.poweredOn}' 2>/dev/null || echo "N/A"
+      register: bmh_power
+      changed_when: false
+
+    # ========================================================================
+    # GPU Information
+    # ========================================================================
+    - name: Check if AMD GPU nodes exist
+      shell: oc get nodes -l feature.node.kubernetes.io/amd-gpu=true --no-headers 2>/dev/null | wc -l
+      register: gpu_node_count
+      changed_when: false
+
+    - name: Get AMD GPU count from node
+      shell: oc get nodes -o jsonpath='{.items[*].status.capacity.amd\.com/gpu}' 2>/dev/null || echo "0"
+      register: gpu_count
+      changed_when: false
+
+    - name: Get AMD GPU allocatable
+      shell: oc get nodes -o jsonpath='{.items[*].status.allocatable.amd\.com/gpu}' 2>/dev/null || echo "0"
+      register: gpu_allocatable
+      changed_when: false
+
+    - name: Get GPU device plugin status
+      shell: oc get pods -n openshift-amd-gpu --no-headers 2>/dev/null | grep -E "device-plugin|worker" | awk '{print $3}' | head -1 || echo "N/A"
+      register: gpu_plugin_status
+      changed_when: false
+
+    - name: Get AMD GPU driver version
+      shell: oc get nodes -o jsonpath='{.items[0].metadata.labels.amd\.com/gpu\.driver-version}' 2>/dev/null || echo "N/A"
+      register: gpu_driver_version
+      changed_when: false
+
+    - name: Get GPU device ID from AMD labels
+      shell: |
+        # Get device ID from amd.com/gpu.device-id label (set by AMD GPU operator)
+        oc get nodes -o jsonpath='{.items[0].metadata.labels.amd\.com/gpu\.device-id}' 2>/dev/null || echo "N/A"
+      register: gpu_device_id
+      changed_when: false
+
+    - name: Get GPU name from device ID
+      shell: |
+        # Map known AMD GPU device IDs to names
+        DEVICE_ID="{{ gpu_device_id.stdout }}"
+        if [ -z "$DEVICE_ID" ] || [ "$DEVICE_ID" = "N/A" ]; then
+          echo "AMD GPU"
+        else
+          case "$DEVICE_ID" in
+            # PCI device IDs (vendor 1002): same list as cluster-config/operators/nfd/nodefeaturediscovery.yaml
+            "75a3") echo "AMD Instinct MI355X" ;;
+            "75a0") echo "AMD Instinct MI350X" ;;
+            "75a8") echo "AMD Instinct MI350P" ;;
+            "74a5") echo "AMD Instinct MI325X" ;;
+            "74a1") echo "AMD Instinct MI300X" ;;
+            "74a9") echo "AMD Instinct MI300X HF" ;;
+            "74a2") echo "AMD Instinct MI308X" ;;
+            "74a0") echo "AMD Instinct MI300A" ;;
+            "7408") echo "AMD Instinct MI250X" ;;
+            "740c") echo "AMD Instinct MI250X/MI250" ;;
+            "740f") echo "AMD Instinct MI210" ;;
+            "738c") echo "AMD Instinct MI100" ;;
+            *) echo "AMD GPU (Device ID: $DEVICE_ID)" ;;
+          esac
+        fi
+      register: gpu_name
+      changed_when: false
+
+    - name: Get GPU GFX version from device ID
+      shell: |
+        # Map device IDs to GFX architecture
+        DEVICE_ID="{{ gpu_device_id.stdout }}"
+        case "$DEVICE_ID" in
+          "75a3"|"75a0"|"75a8") echo "gfx950" ;;
+          "74a5"|"74a1"|"74a9"|"74a2"|"74a0") echo "gfx942" ;;
+          "7408"|"740c"|"740f") echo "gfx90a" ;;
+          "738c") echo "gfx908" ;;
+          *) echo "N/A" ;;
+        esac
+      register: gpu_gfx_version
+      changed_when: false
+
+    - name: Check if GPU has SR-IOV capability
+      shell: oc get nodes -o jsonpath='{.items[0].metadata.labels.feature\.node\.kubernetes\.io/pci-1002_{{ gpu_device_id.stdout }}\.sriov\.capable}' 2>/dev/null || echo "false"
+      register: gpu_sriov
+      changed_when: false
+
+    - name: Get GPU pods running in ai-workloads namespace
+      shell: oc get pods -n {{ ai_namespace }} -o jsonpath='{range .items[?(@.spec.containers[*].resources.requests.amd\.com/gpu)]}{.metadata.name}{"\n"}{end}' 2>/dev/null | wc -l
+      register: gpu_pods_count
+      changed_when: false
+
+    - name: Set GPU variables
+      set_fact:
+        gpu_nodes: "{{ gpu_node_count.stdout | int }}"
+        gpu_total: "{{ gpu_count.stdout | default('0') }}"
+        gpu_available: "{{ gpu_allocatable.stdout | default('0') }}"
+        gpu_plugin: "{{ gpu_plugin_status.stdout if gpu_plugin_status.stdout != '' else 'N/A' }}"
+        gpu_driver: "{{ gpu_driver_version.stdout if gpu_driver_version.stdout != '' else 'N/A' }}"
+        gpu_device: "{{ gpu_device_id.stdout if gpu_device_id.stdout != '' and gpu_device_id.stdout != 'N/A' else 'N/A' }}"
+        gpu_gfx: "{{ gpu_gfx_version.stdout if gpu_gfx_version.stdout != '' and gpu_gfx_version.stdout != 'N/A' else 'N/A' }}"
+        gpu_product_name: "{{ gpu_name.stdout }}"
+        gpu_sriov_capable: "{{ 'Yes' if gpu_sriov.stdout == 'true' else 'No' }}"
+        gpu_pods: "{{ gpu_pods_count.stdout | int }}"
+
+    # ========================================================================
+    # Print Cluster Status
+    # ========================================================================
+    - name: Print cluster info
+      debug:
+        msg: "Cluster: {{ cluster_name }}.{{ base_domain }} | ID: {{ cluster_id.stdout }}"
+
+    - name: Print platform status
+      debug:
+        msg:
+          - "OpenShift: {{ ocp_version.stdout }} [{{ 'Available' if cluster_available.stdout == 'True' else 'Not Ready' }}]"
+          - "Kubernetes: {{ kubelet_version }} [{{ 'Ready' if 'Ready' in node_status else 'Not Ready' }}]"
+          - "Container Runtime: {{ container_runtime }}"
+          - "OS: {{ os_image }}"
+          - "Kernel: {{ kernel_version }}"
+
+    - name: Print core services status
+      debug:
+        msg:
+          - "Cluster Operators: {{ co_available }}/{{ co_total }} Available [{{ 'Healthy' if co_degraded | int == 0 else co_degraded ~ ' Degraded' }}]"
+          - "API Server: {{ apiserver_version.stdout }} [{{ 'Available' if apiserver_status.stdout == 'True' else 'Not Ready' }}]"
+          - "etcd: {{ etcd_members.stdout if etcd_members.stdout else 'Unknown' }} [{{ 'Healthy' if etcd_status.stdout == 'True' else 'Not Ready' }}]"
+          - "Authentication: [{{ 'Available' if auth_status.stdout == 'True' else 'Not Ready' }}]"
+
+    - name: Print networking status
+      debug:
+        msg:
+          - "Network Type: {{ network_type.stdout }} [{{ 'Available' if network_status.stdout == 'True' else 'Not Ready' }}]"
+          - "Cluster Network: {{ cluster_cidr.stdout }}"
+          - "Service Network: {{ service_cidr.stdout }}"
+          - "Ingress Domain: {{ ingress_domain.stdout }} [{{ 'Available' if ingress_status.stdout == 'True' else 'Not Ready' }}]"
+
+    - name: Print storage and registry status
+      debug:
+        msg:
+          - "Image Registry: {{ registry_mgmt.stdout }} [{{ 'Available' if registry_status.stdout == 'True' else 'Not Ready' }}]"
+          - "Storage: {{ default_sc.stdout if default_sc.stdout else 'No default SC' }} [{{ 'Available' if storage_status.stdout == 'True' else 'Not Ready' }}]"
+          - "Console: https://{{ console_url.stdout }} [{{ 'Available' if console_status.stdout == 'True' else 'Not Ready' }}]"
+
+    - name: Print infrastructure status
+      debug:
+        msg:
+          - "MachineConfigPool (master): [{{ 'Updated' if mcp_updated.stdout == 'True' else 'Updating' }}]"
+          - "BareMetalHost: {{ bmh_state.stdout }} [{{ 'Powered On' if bmh_power.stdout == 'true' else bmh_power.stdout }}]"
+          - "Node: {{ node_info }}"
+
+    - name: Print AMD GPU status
+      debug:
+        msg:
+          - "GPU Nodes: {{ gpu_nodes }} node(s)"
+          - "GPU Count: {{ gpu_total }} total, {{ gpu_available }} allocatable"
+          - "GPU Name: {{ gpu_product_name }}"
+          - "GPU GFX Version: {{ gpu_gfx }}"
+          - "GPU Device ID: {{ gpu_device }}"
+          - "GPU Device Plugin: {{ gpu_plugin if gpu_plugin != 'N/A' else 'Not Installed (install AI components first)' }}"
+          - "GPU Driver Version: {{ gpu_driver if gpu_driver != 'N/A' else 'Not Installed' }}"
+          - "SR-IOV Capable: {{ gpu_sriov_capable }}"
+          - "GPU Pods (ai-workloads): {{ gpu_pods }} pod(s)"
+
+    # ========================================================================
+    # Health Assessment
+    # ========================================================================
+    - name: Assert all cluster operators are Available
+      assert:
+        that: co_degraded | int == 0
+        fail_msg: "One or more cluster operators are degraded ({{ co_degraded }} degraded)"
+      ignore_errors: true
+      register: co_check
+
+    - name: Assert etcd is healthy
+      assert:
+        that: etcd_status.stdout == "True"
+        fail_msg: "etcd is not healthy"
+      ignore_errors: true
+      register: etcd_check
+
+    - name: Assert node is Ready
+      assert:
+        that: "'Ready' in node_status"
+        fail_msg: "Node is not Ready"
+      ignore_errors: true
+      register: node_check
+
+    - name: Print health check summary
+      debug:
+        msg:
+          - "--- Health Check Summary ---"
+          - "Cluster Operators: {{ 'PASS' if co_check is not failed else 'FAIL' }}"
+          - "etcd Quorum: {{ 'PASS' if etcd_check is not failed else 'FAIL' }}"
+          - "Node Ready: {{ 'PASS' if node_check is not failed else 'FAIL' }}"
+          - "---"
+          - "Overall Status: {{ 'HEALTHY' if (co_check is not failed and etcd_check is not failed and node_check is not failed) else 'UNHEALTHY' }}"
+
+    - name: Print next steps
+      debug:
+        msg:
+          - "Console URL: https://{{ console_url.stdout }}"
+          - "Next steps:"
+          - "  - Install AI/GPU components: ansible-playbook playbooks/02_install_ai_components.yml"
+          - "  - Validate AI components: ansible-playbook playbooks/validate_ai_components.yml"
+          - "  - KUBECONFIG: {{ kubeconfig_path }}"
+
+    # ========================================================================
+    # Save Summary to Markdown File
+    # ========================================================================
+    - name: Set timestamp for report
+      set_fact:
+        report_timestamp: "{{ ansible_date_time.iso8601_basic_short }}"
+
+    - name: Set overall health status
+      set_fact:
+        overall_health: "{{ 'HEALTHY' if (co_check is not failed and etcd_check is not failed and node_check is not failed and (gpu_check is not defined or gpu_check is not failed)) else 'UNHEALTHY' }}"
+
+    - name: Create reports directory locally
+      file:
+        path: "{{ playbook_dir }}/../reports"
+        state: directory
+        mode: '0755'
+      delegate_to: localhost
+
+    - name: Save cluster status summary as Markdown
+      delegate_to: localhost
+      copy:
+        dest: "{{ playbook_dir }}/../reports/cluster-status-{{ report_timestamp }}.md"
+        mode: '0644'
+        content: |
+          # OpenShift Cluster Status Summary
+
+          **Generated:** {{ ansible_date_time.iso8601 }}
+          **Cluster:** {{ cluster_name }}.{{ base_domain }}
+          **Cluster ID:** {{ cluster_id.stdout }}
+
+          ## Cluster Components
+
+          | Component | Version / Info | Status |
+          |-----------|----------------|--------|
+          | OpenShift | {{ ocp_version.stdout }} | {{ 'Available' if cluster_available.stdout == 'True' else 'Not Ready' }} |
+          | Kubernetes (kubelet) | {{ kubelet_version }} | {{ 'Ready' if 'Ready' in node_status else 'Not Ready' }} |
+          | Container Runtime | {{ container_runtime }} | - |
+          | OS Image | {{ os_image }} | - |
+          | Kernel | {{ kernel_version }} | - |
+
+          ## Core Services
+
+          | Component | Version / Info | Status |
+          |-----------|----------------|--------|
+          | Cluster Operators | {{ co_available }}/{{ co_total }} Available | {{ 'Healthy' if co_degraded | int == 0 else co_degraded ~ ' Degraded' }} |
+          | API Server | {{ apiserver_version.stdout }} | {{ 'Available' if apiserver_status.stdout == 'True' else 'Not Ready' }} |
+          | etcd | {{ etcd_members.stdout if etcd_members.stdout else 'Unknown' }} | {{ 'Healthy' if etcd_status.stdout == 'True' else 'Not Ready' }} |
+          | Authentication | - | {{ 'Available' if auth_status.stdout == 'True' else 'Not Ready' }} |
+
+          ## Networking
+
+          | Component | Info | Status |
+          |-----------|------|--------|
+          | Network Type | {{ network_type.stdout }} | {{ 'Available' if network_status.stdout == 'True' else 'Not Ready' }} |
+          | Cluster Network | {{ cluster_cidr.stdout }} | - |
+          | Service Network | {{ service_cidr.stdout }} | - |
+          | Ingress Domain | {{ ingress_domain.stdout }} | {{ 'Available' if ingress_status.stdout == 'True' else 'Not Ready' }} |
+
+          ## Storage & Registry
+
+          | Component | Info | Status |
+          |-----------|------|--------|
+          | Image Registry | {{ registry_mgmt.stdout }} | {{ 'Available' if registry_status.stdout == 'True' else 'Not Ready' }} |
+          | Storage | {{ default_sc.stdout if default_sc.stdout else 'No default SC' }} | {{ 'Available' if storage_status.stdout == 'True' else 'Not Ready' }} |
+          | Console | - | {{ 'Available' if console_status.stdout == 'True' else 'Not Ready' }} |
+
+          ## Infrastructure
+
+          | Component | Info | Status |
+          |-----------|------|--------|
+          | MachineConfigPool (master) | - | {{ 'Updated' if mcp_updated.stdout == 'True' else 'Updating' }} |
+          | BareMetalHost | {{ bmh_state.stdout }} | {{ 'Powered On' if bmh_power.stdout == 'true' else bmh_power.stdout }} |
+
+          ## AMD GPU Information
+
+          | Property | Value | Status |
+          |----------|-------|--------|
+          | GPU Nodes | {{ gpu_nodes }} node(s) | {{ 'Available' if gpu_nodes | int > 0 else 'None' }} |
+          | GPU Count | {{ gpu_total }} total, {{ gpu_available }} allocatable | {{ 'Ready' if gpu_total | int > 0 else 'N/A' }} |
+          | GPU Name | {{ gpu_product_name }} | - |
+          | GPU GFX Version | {{ gpu_gfx }} | - |
+          | GPU Device ID | {{ gpu_device }} | - |
+          | GPU Device Plugin | - | {{ gpu_plugin }} |
+          | GPU Driver Version (KMM) | {{ gpu_driver }} | - |
+          | SR-IOV Capable | {{ gpu_sriov_capable }} | - |
+          | GPU Pods (ai-workloads) | {{ gpu_pods }} pod(s) running | - |
+
+          ## Node Information
+
+          **Node:** {{ node_info }}
+
+          ## Health Check Summary
+
+          | Check | Result |
+          |-------|--------|
+          | Cluster Operators | {{ 'PASS' if co_check is not failed else 'FAIL' }} |
+          | etcd Quorum | {{ 'PASS' if etcd_check is not failed else 'FAIL' }} |
+          | Node Ready | {{ 'PASS' if node_check is not failed else 'FAIL' }} |
+          | AMD GPU Available | {{ 'PASS' if (gpu_check is not defined or gpu_check is not failed) else 'FAIL' }} |
+          | GPU Device Plugin | {{ 'PASS' if (gpu_plugin_check is not defined or gpu_plugin_check is not failed) else 'FAIL' }} |
+
+          **Overall Status:** {{ overall_health }}
+
+          ## Access Information
+
+          - **Console URL:** https://{{ console_url.stdout }}
+          - **KUBECONFIG:** {{ kubeconfig_path }}
+
+          ## Next Steps
+
+          ```bash
+          # Install AI/GPU components
+          ansible-playbook playbooks/02_install_ai_components.yml
+
+          # Validate AI components
+          ansible-playbook playbooks/validate_ai_components.yml
+          ```
+
+    - name: Get Helm version
+      shell: helm version --short 2>/dev/null | grep -oP 'v\d+\.\d+\.\d+' || echo "Not installed"
+      register: helm_version
+      changed_when: false
+
+    - name: Get architecture
+      shell: oc get nodes -o jsonpath='{.items[0].status.nodeInfo.architecture}' 2>/dev/null || echo "Unknown"
+      register: architecture
+      changed_when: false
+
+    - name: Get cluster type (SNO/Multi-node)
+      shell: oc get nodes --no-headers 2>/dev/null | wc -l
+      register: node_count
+      changed_when: false
+
+    - name: Build cluster components list
+      set_fact:
+        cluster_components:
+          - component: "Red Hat Enterprise Linux CoreOS"
+            version: "{{ os_image }}"
+            status: "{{ 'Ready' if 'Ready' in node_status else 'Not Ready' }}"
+            remarks: "Node: {{ node_info }}"
+          - component: "Kernel"
+            version: "{{ kernel_version }}"
+            status: "{{ 'Ready' if 'Ready' in node_status else 'Not Ready' }}"
+            remarks: "{{ architecture.stdout }}"
+          - component: "Red Hat OpenShift Container Platform"
+            version: "{{ ocp_version.stdout }}"
+            status: "{{ 'Available' if cluster_available.stdout == 'True' else 'Not Ready' }}"
+            remarks: "{{ 'Single Node OpenShift (SNO)' if node_count.stdout | int == 1 else 'Multi-node' }} ({{ node_count.stdout }} node{{ 's' if node_count.stdout | int > 1 else '' }})"
+          - component: "Kubernetes (kubelet)"
+            version: "{{ kubelet_version }}"
+            status: "{{ 'Ready' if 'Ready' in node_status else 'Not Ready' }}"
+            remarks: "Node {{ node_info }}"
+          - component: "Container Runtime"
+            version: "{{ container_runtime }}"
+            status: "{{ 'Ready' if 'Ready' in node_status else 'Not Ready' }}"
+            remarks: "-"
+          - component: "Helm"
+            version: "{{ helm_version.stdout }}"
+            status: "{{ 'Installed' if helm_version.stdout != 'Not installed' else 'Not installed' }}"
+            remarks: "-"
+          - component: "Cluster Operators"
+            version: "{{ co_available }}/{{ co_total }} Available"
+            status: "{{ 'Healthy' if co_degraded | int == 0 else 'Degraded' }}"
+            remarks: "{{ co_degraded }} degraded"
+          - component: "API Server"
+            version: "{{ apiserver_version.stdout }}"
+            status: "{{ 'Available' if apiserver_status.stdout == 'True' else 'Not Ready' }}"
+            remarks: "-"
+          - component: "etcd"
+            version: "-"
+            status: "{{ 'Healthy' if etcd_status.stdout == 'True' else 'Not Ready' }}"
+            remarks: "{{ etcd_members.stdout if etcd_members.stdout else 'Unknown' }}"
+          - component: "Authentication"
+            version: "-"
+            status: "{{ 'Available' if auth_status.stdout == 'True' else 'Not Ready' }}"
+            remarks: "-"
+          - component: "Network ({{ network_type.stdout }})"
+            version: "-"
+            status: "{{ 'Available' if network_status.stdout == 'True' else 'Not Ready' }}"
+            remarks: "Cluster: {{ cluster_cidr.stdout }}, Service: {{ service_cidr.stdout }}"
+          - component: "Ingress"
+            version: "-"
+            status: "{{ 'Available' if ingress_status.stdout == 'True' else 'Not Ready' }}"
+            remarks: "{{ ingress_domain.stdout }}"
+          - component: "Storage"
+            version: "-"
+            status: "{{ 'Available' if storage_status.stdout == 'True' else 'Not Ready' }}"
+            remarks: "{{ default_sc.stdout if default_sc.stdout else 'No default SC' }}"
+          - component: "Image Registry"
+            version: "-"
+            status: "{{ 'Available' if registry_status.stdout == 'True' else 'Not Ready' }}"
+            remarks: "{{ registry_mgmt.stdout }}"
+          - component: "Console"
+            version: "-"
+            status: "{{ 'Available' if console_status.stdout == 'True' else 'Not Ready' }}"
+            remarks: "https://{{ console_url.stdout }}"
+          - component: "AMD GPU"
+            version: "{{ gpu_product_name }}"
+            status: "{{ 'Ready' if gpu_total | int > 0 else 'N/A' }}"
+            remarks: "{{ gpu_total }} total, {{ gpu_available }} allocatable, {{ gpu_gfx }} ({{ gpu_device }})"
+          - component: "GPU Device Plugin"
+            version: "-"
+            status: "{{ gpu_plugin }}"
+            remarks: "{{ gpu_pods }} pod(s) using GPU"
+          - component: "GPU Driver (KMM)"
+            version: "{{ gpu_driver }}"
+            status: "{{ 'Loaded' if gpu_driver != 'N/A' else 'Not loaded' }}"
+            remarks: "SR-IOV: {{ gpu_sriov_capable }}"
+
+    - name: Save cluster status summary as HTML
+      delegate_to: localhost
+      template:
+        src: ../templates/cluster-status.html.j2
+        dest: "{{ playbook_dir }}/../reports/cluster-status-{{ report_timestamp }}.html"
+        mode: '0644'
+
+    - name: Save cluster status as JSON
+      delegate_to: localhost
+      copy:
+        dest: "{{ playbook_dir }}/../reports/cluster-status.json"
+        mode: '0644'
+        content: "{{ {'timestamp': ansible_date_time.iso8601, 'cluster_name': cluster_name, 'base_domain': base_domain, 'health': overall_health, 'components': cluster_components} | to_nice_json }}"
+
+    - name: Display report location
+      debug:
+        msg: |
+          Reports saved to:
+            - JSON:     {{ playbook_dir }}/../reports/cluster-status.json
+            - Markdown: {{ playbook_dir }}/../reports/cluster-status-{{ report_timestamp }}.md
+            - HTML:     {{ playbook_dir }}/../reports/cluster-status-{{ report_timestamp }}.html

@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+Copyright © Advanced Micro Devices, Inc., or its affiliates.
+
+SPDX-License-Identifier: MIT
+-->
+<!--
+Architecture diagram of the Red Hat OpenShift AI Infra Blueprint.
+The light and dark variants are identical except for the `color` attribute on the root
+element (black for the light scheme, white for the dark scheme); every stroke and text
+uses currentColor. To regenerate the dark variant from the light one:
+  sed 's/\(color="#\)000000/\1ffffff/' architecture-diagram-light-scheme.svg > architecture-diagram-dark-scheme.svg
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="1148" height="752" viewBox="0 0 1148 752" color="#000000" role="img" aria-labelledby="title desc">
+  <title id="title">Red Hat OpenShift AI Infra Blueprint architecture</title>
+  <desc id="desc">Ansible playbooks configure an existing OpenShift cluster: Node Feature Discovery and Kernel Module Management prepare the AMD GPU driver, which is built into the internal image registry; the AMD GPU Operator exposes the GPUs; OpenShift AI with KServe serves AMD AIM models from a shared model cache PVC behind OpenShift Routes.</desc>
+  <style>
+    text { font-family: "DejaVu Sans", Verdana, Arial, sans-serif; fill: currentColor; }
+    .title { font-size: 34px; font-weight: bold; }
+    .head { font-size: 19px; font-weight: bold; }
+    .sub, .label { font-size: 14px; }
+    .box { fill: none; stroke: currentColor; stroke-width: 3; }
+    .dashed { stroke-dasharray: 14 9; }
+    .line { stroke: currentColor; stroke-width: 3; fill: none; }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="14" markerHeight="14" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="currentColor"/>
+    </marker>
+  </defs>
+  <text x="574" y="62" class="title" text-anchor="middle">Red Hat OpenShift AI Infra Blueprint</text>
+  <rect x="69" y="92" width="310" height="78" class="box"/>
+  <text x="224" y="128" class="head" text-anchor="middle">Ansible playbooks</text>
+  <text x="224" y="156" class="sub" text-anchor="middle">./scripts/deploy.sh (oc, KUBECONFIG)</text>
+  <rect x="769" y="92" width="310" height="78" class="box"/>
+  <text x="924" y="128" class="head" text-anchor="middle">Client</text>
+  <text x="924" y="156" class="sub" text-anchor="middle">curl, OpenShift AI dashboard, apps</text>
+  <rect x="40" y="222" width="1068" height="418" class="box dashed"/>
+  <text x="60" y="248" class="head">Existing OpenShift cluster</text>
+  <rect x="69" y="268" width="310" height="90" class="box"/>
+  <text x="224" y="304" class="head" text-anchor="middle">OpenShift AI</text>
+  <text x="224" y="332" class="sub" text-anchor="middle">dashboard, model registry,</text>
+  <text x="224" y="352" class="sub" text-anchor="middle">AIM runtime templates</text>
+  <rect x="419" y="268" width="310" height="90" class="box"/>
+  <text x="574" y="304" class="head" text-anchor="middle">KServe</text>
+  <text x="574" y="332" class="sub" text-anchor="middle">RawDeployment</text>
+  <text x="574" y="352" class="sub" text-anchor="middle">InferenceServices</text>
+  <rect x="769" y="268" width="310" height="90" class="box"/>
+  <text x="924" y="304" class="head" text-anchor="middle">OpenShift Routes</text>
+  <text x="924" y="332" class="sub" text-anchor="middle">data-science-gateway,</text>
+  <text x="924" y="352" class="sub" text-anchor="middle">model endpoints</text>
+  <rect x="69" y="393" width="310" height="90" class="box"/>
+  <text x="224" y="429" class="head" text-anchor="middle">AMD GPU Operator</text>
+  <text x="224" y="457" class="sub" text-anchor="middle">DeviceConfig, device plugin,</text>
+  <text x="224" y="477" class="sub" text-anchor="middle">metrics exporter</text>
+  <rect x="419" y="393" width="310" height="90" class="box"/>
+  <text x="574" y="429" class="head" text-anchor="middle">AIM model pods</text>
+  <text x="574" y="457" class="sub" text-anchor="middle">vLLM on AMD Instinct GPUs</text>
+  <text x="574" y="477" class="sub" text-anchor="middle">(project ai-workloads)</text>
+  <rect x="769" y="393" width="310" height="90" class="box"/>
+  <text x="924" y="429" class="head" text-anchor="middle">Model cache PVC</text>
+  <text x="924" y="457" class="sub" text-anchor="middle">ai-model-cache on LVMS,</text>
+  <text x="924" y="477" class="sub" text-anchor="middle">NFS or a StorageClass</text>
+  <rect x="69" y="518" width="310" height="90" class="box"/>
+  <text x="224" y="554" class="head" text-anchor="middle">KMM</text>
+  <text x="224" y="582" class="sub" text-anchor="middle">Kernel Module Management:</text>
+  <text x="224" y="602" class="sub" text-anchor="middle">builds, loads the amdgpu driver</text>
+  <rect x="419" y="518" width="310" height="90" class="box"/>
+  <text x="574" y="554" class="head" text-anchor="middle">Internal image registry</text>
+  <text x="574" y="582" class="sub" text-anchor="middle">stores the driver image</text>
+  <text x="574" y="602" class="sub" text-anchor="middle">built by KMM</text>
+  <rect x="769" y="518" width="310" height="90" class="box"/>
+  <text x="924" y="554" class="head" text-anchor="middle">Node Feature Discovery</text>
+  <text x="924" y="582" class="sub" text-anchor="middle">labels nodes with</text>
+  <text x="924" y="602" class="sub" text-anchor="middle">AMD GPUs</text>
+  <rect x="40" y="662" width="1068" height="76" class="box"/>
+  <text x="574" y="698" class="head" text-anchor="middle">Red Hat Enterprise Linux CoreOS nodes</text>
+  <text x="574" y="726" class="sub" text-anchor="middle">amdgpu driver built by AMD GPU Operator (in-tree blacklisted via MachineConfig)  |  AMD Instinct GPUs (MI300X, MI325X, MI350P, MI350X, MI355X)</text>
+  <line x1="224" y1="170" x2="224" y2="214" class="line" marker-end="url(#arrow)"/>
+  <text x="238" y="198" class="label">installs and configures (steps 1-5)</text>
+  <line x1="924" y1="170" x2="924" y2="260" class="line" marker-end="url(#arrow)"/>
+  <line x1="379" y1="313" x2="411" y2="313" class="line" marker-end="url(#arrow)"/>
+  <line x1="574" y1="358" x2="574" y2="385" class="line" marker-end="url(#arrow)"/>
+  <line x1="924" y1="358" x2="924" y2="385" class="line" marker-end="url(#arrow)"/>
+  <line x1="769" y1="438" x2="737" y2="438" class="line" marker-end="url(#arrow)"/>
+  <line x1="379" y1="563" x2="411" y2="563" class="line" marker-end="url(#arrow)"/>
+</svg>

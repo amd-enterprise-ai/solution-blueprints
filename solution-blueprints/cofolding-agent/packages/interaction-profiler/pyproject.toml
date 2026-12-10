@@ -1,0 +1,88 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "interaction-profiler"
+version = "0.3.0"
+description = "Per-complex composition + tripartite (fragment, residue, interaction) mapping for biomolecular complexes."
+readme = "README.md"
+requires-python = ">=3.12"
+license = "MIT"
+keywords = [
+    "cheminformatics",
+    "structural-biology",
+    "interaction-fingerprint",
+    "functional-groups",
+    "drug-discovery",
+]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Topic :: Scientific/Engineering :: Chemistry",
+    "Topic :: Scientific/Engineering :: Bio-Informatics",
+]
+dependencies = [
+    "rdkit==2026.3.6",
+    "MDAnalysis==2.11.0",
+    "gemmi==0.7.5",
+    "accfg==0.0.9",
+    "dimorphite-dl==2.0.2",
+    "pydantic==2.13.5",
+    "typer==0.27.2",
+    "pandas==3.0.5",
+    "numpy==2.5.3",
+    "scipy==1.18.1",
+    "openmm==8.6.1",
+    "pdbfixer==1.12.0",
+]
+
+[project.optional-dependencies]
+# Optional GPU acceleration of pairwise distance matrices (torch.cdist).
+# Not required: the numpy path is used when torch is unavailable.
+gpu = [
+    "torch==2.7.1",
+]
+# HTTP service (REST). Lets scoring code / pipelines call the profiler
+# over the network instead of importing it. See interaction_profiler.service.
+service = [
+    "fastapi==0.141.1",
+    "uvicorn[standard]==0.53.0",
+]
+dev = [
+    "pytest==9.1.1",
+    "pytest-cov==7.1.0",
+    "ruff==0.16.8",
+    "httpx==0.28.1",
+]
+
+[project.scripts]
+interaction-profile = "interaction_profiler.cli:app"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/interaction_profiler"]
+
+[tool.pytest.ini_options]
+addopts = "-ra -q"
+testpaths = ["tests"]
+markers = [
+    "integration: requires a real PDB on disk; skipped if data missing",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "TID"]
+ignore = ["E501"]
+
+[tool.ruff.lint.per-file-ignores]
+# Typer's idiomatic Option/Argument defaults are function calls.
+"src/interaction_profiler/cli.py" = ["B008"]

@@ -1,0 +1,63 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# Optional GPU alerts based on the AMD Device Metrics Exporter (deployed by the
+# AMD GPU Operator DeviceConfig, scraped via its ServiceMonitor).
+# Not applied by the playbooks. Apply manually:
+#   oc apply -f prometheusrule-gpu.yaml
+#
+# Metric names/labels are those published by the exporter, e.g.
+#   gpu_junction_temperature{gpu_id="0", hostname="sno-0..."}   (Celsius)
+#   gpu_used_vram / gpu_total_vram                              (MB)
+# List them with:
+#   oc exec -n openshift-amd-gpu <metrics-exporter-pod> -- curl -s localhost:5000/metrics
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: amd-gpu-alerts
+  namespace: openshift-monitoring
+  labels:
+    role: alert-rules
+spec:
+  groups:
+    - name: amd-gpu.rules
+      interval: 30s
+      rules:
+        - alert: AMDGPUHighTemperature
+          expr: max by (hostname, gpu_id) (gpu_junction_temperature) > 85
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "AMD GPU junction temperature above 85°C"
+            description: "GPU {{ $labels.gpu_id }} on {{ $labels.hostname }} is at {{ $value }}°C"
+
+        - alert: AMDGPUCriticalTemperature
+          expr: max by (hostname, gpu_id) (gpu_junction_temperature) > 95
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "AMD GPU junction temperature critical (>95°C)"
+            description: "GPU {{ $labels.gpu_id }} on {{ $labels.hostname }} is at {{ $value }}°C — risk of thermal throttling or shutdown"
+
+        # vLLM pre-allocates ~95% of VRAM (--gpu-memory-utilization 0.95), so
+        # high VRAM usage is normal on a serving GPU; alert only near exhaustion.
+        - alert: AMDGPUVRAMNearlyExhausted
+          expr: 100 * sum by (hostname, gpu_id) (gpu_used_vram) / sum by (hostname, gpu_id) (gpu_total_vram) > 99
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "AMD GPU VRAM usage above 99%"
+            description: "GPU {{ $labels.gpu_id }} on {{ $labels.hostname }} VRAM usage is {{ printf \"%.1f\" $value }}%"
+
+        - alert: AMDGPUMetricsMissing
+          expr: absent(gpu_junction_temperature)
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "No AMD GPU metrics for 10 minutes"
+            description: "The AMD Device Metrics Exporter reports no GPU metrics — check the metrics-exporter pod in openshift-amd-gpu and the amdgpu driver (oc get deviceconfig -n openshift-amd-gpu)."

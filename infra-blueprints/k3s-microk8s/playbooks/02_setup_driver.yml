@@ -1,0 +1,210 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+---
+# Step 2: Setup AMD GPU driver
+#
+# Configures AMD GPU repositories and optionally installs drivers directly.
+# Behavior depends on rocm_install_method in configuration.yml:
+#   - "direct": Install amdgpu-dkms driver on host
+#   - "gpu-operator": Only configure repositories (driver managed by operator via KMM)
+#
+# Note: ROCm userspace is not installed on host - it's included in AIM containers.
+#
+# Reference:
+#   https://instinct.docs.amd.com/projects/amdgpu-docs/en/latest/install/detailed-install/package-manager/package-manager-ubuntu.html
+#
+# Usage:
+#   ansible-playbook playbooks/02_setup_driver.yml --ask-become-pass
+#
+# Or via site.yml:
+#   ansible-playbook site.yml --tags driver --ask-become-pass
+
+- name: Setup AMD GPU driver
+  hosts: gpu_nodes
+  become: yes
+  gather_facts: yes
+  vars_files:
+    - ../vars/versions.yml
+    - ../vars/configuration.yml
+
+  tasks:
+    - name: Check if amdgpu driver is already installed
+      shell: |
+        modinfo amdgpu 2>/dev/null | grep '^version:' | awk '{print $2}'
+      register: installed_amdgpu_version
+      changed_when: false
+      failed_when: false
+      tags: [driver, verify]
+
+    - name: Display currently installed driver version
+      debug:
+        msg:
+          - "Installed amdgpu: {{ installed_amdgpu_version.stdout | default('Not Installed') }}"
+          - "Target amdgpu: {{ amdgpu_version }}"
+      tags: [driver, verify]
+
+    # modinfo reports the kernel-module version (e.g. 7.1.3.31500000), which is not
+    # comparable with the repo version in amdgpu_version (e.g. 31.40). For the direct
+    # method, the install block below compares the installed amdgpu-dkms *package*
+    # version with the candidate from the target repo instead, so it never skips here.
+    - name: Determine if driver installation needed
+      set_fact:
+        skip_driver_install: >-
+          {{ rocm_install_method != 'direct' and
+             installed_amdgpu_version.rc == 0 and installed_amdgpu_version.stdout != '' }}
+      tags: [driver]
+
+    - name: Display installation decision
+      debug:
+        msg: >-
+          {{ 'Skipping driver - already installed' if skip_driver_install
+             else ('Checking amdgpu-dkms package against target repo ' ~ amdgpu_version
+                   if rocm_install_method == 'direct' else 'Installing AMD GPU driver') }}
+      tags: [driver]
+
+    - name: Setup AMD GPU repositories (Official AMD method)
+      block:
+        - name: Create APT keyrings directory
+          file:
+            path: /etc/apt/keyrings
+            state: directory
+            mode: '0755'
+
+        - name: Download AMD ROCm GPG key
+          shell: |
+            wget https://repo.radeon.com/rocm/rocm.gpg.key -O - | \
+            gpg --dearmor | tee /etc/apt/keyrings/rocm.gpg > /dev/null
+          args:
+            creates: /etc/apt/keyrings/rocm.gpg
+
+        - name: Configure AMD GPU repository
+          copy:
+            dest: /etc/apt/sources.list.d/amdgpu.list
+            content: |
+              deb [arch=amd64 signed-by=/etc/apt/keyrings/rocm.gpg] https://repo.radeon.com/amdgpu/{{ amdgpu_version }}/ubuntu {{ ubuntu_codenames[ansible_distribution_version] }} main
+            mode: '0644'
+
+        - name: Update apt cache
+          apt:
+            update_cache: yes
+
+        - name: Add user to render and video groups
+          user:
+            name: "{{ ansible_user }}"
+            groups: render,video
+            append: yes
+      when: not skip_driver_install
+      tags: [driver, setup-amd-repo]
+
+    - name: Install AMD GPU driver (direct method)
+      block:
+        # Compare package versions: installed amdgpu-dkms vs. the candidate offered
+        # by the repo configured above for amdgpu_version
+        - name: Get amdgpu-dkms package versions (installed / target repo candidate)
+          shell: |
+            apt-cache policy amdgpu-dkms | awk '/Installed:/{i=$2} /Candidate:/{c=$2} END{print i; print c}'
+          register: amdgpu_pkg_policy
+          changed_when: false
+
+        - name: Check for driver version mismatch
+          set_fact:
+            amdgpu_pkg_installed: "{{ amdgpu_pkg_policy.stdout_lines[0] | default('(none)') }}"
+            amdgpu_pkg_candidate: "{{ amdgpu_pkg_policy.stdout_lines[1] | default('(none)') }}"
+            amdgpu_version_mismatch: >-
+              {{ (amdgpu_pkg_policy.stdout_lines[0] | default('(none)')) not in ['', '(none)'] and
+                 (amdgpu_pkg_policy.stdout_lines[1] | default('(none)')) not in ['', '(none)'] and
+                 amdgpu_pkg_policy.stdout_lines[0] != amdgpu_pkg_policy.stdout_lines[1] }}
+
+        - name: Display version change information
+          debug:
+            msg:
+              - "Driver version change detected"
+              - "Installed amdgpu-dkms: {{ amdgpu_pkg_installed }}"
+              - "Target ({{ amdgpu_version }} repo): {{ amdgpu_pkg_candidate }}"
+          when: amdgpu_version_mismatch | bool
+
+        - name: Remove conflicting driver (for version change)
+          apt:
+            name: amdgpu-dkms
+            state: absent
+            purge: yes
+            autoremove: yes
+          when: amdgpu_version_mismatch | bool
+
+        - name: Install AMD GPU kernel driver
+          apt:
+            name: amdgpu-dkms
+            state: present
+          register: amdgpu_install_result
+
+        - name: Check if GPU driver is loaded
+          shell: lsmod | grep amdgpu
+          register: amdgpu_loaded
+          changed_when: false
+          failed_when: false
+
+        - name: Reboot to load AMD GPU driver
+          reboot:
+            msg: "Rebooting to load AMD GPU kernel driver"
+            connect_timeout: 5
+            reboot_timeout: "{{ reboot_timeout }}"
+            pre_reboot_delay: 0
+            post_reboot_delay: 30
+            test_command: uptime
+          # Also reboot after an install/upgrade so the new module replaces the loaded one
+          when:
+            - rocm_reboot_required | default(true)
+            - amdgpu_loaded.rc != 0 or amdgpu_install_result is changed
+      when:
+        - rocm_install_method == "direct"
+        - not skip_driver_install
+      tags: [driver, install-driver-direct]
+
+    - name: Verify AMD GPU driver installation (direct method)
+      block:
+        - name: Check AMD kernel driver is loaded
+          shell: lsmod | grep amdgpu
+          register: amdgpu_check
+          changed_when: false
+          failed_when: amdgpu_check.rc != 0
+
+        - name: Verify GPU devices exist
+          shell: ls -la /dev/kfd /dev/dri/render*
+          register: gpu_devices
+          changed_when: false
+
+        - name: Get driver version
+          shell: modinfo amdgpu | grep '^version:'
+          register: driver_version
+          changed_when: false
+
+        - name: Display verification results
+          debug:
+            msg:
+              - "Driver: {{ driver_version.stdout }}"
+              - "GPU devices: {{ gpu_devices.stdout_lines }}"
+      when:
+        - rocm_install_method == "direct"
+        - not ansible_check_mode
+      tags: [driver, verify]
+
+    - name: Verify AMD repositories (gpu-operator method)
+      block:
+        - name: Check AMD repository is configured
+          shell: apt-cache policy | grep -i radeon
+          register: amd_repo_check
+          changed_when: false
+
+        - name: Display AMD repository info
+          debug:
+            msg: "{{ amd_repo_check.stdout_lines }}"
+
+        - name: Display summary
+          debug:
+            msg:
+              - "AMD repositories configured"
+              - "GPU Operator will manage driver installation via KMM"
+      when: rocm_install_method == "gpu-operator"
+      tags: [driver, verify]

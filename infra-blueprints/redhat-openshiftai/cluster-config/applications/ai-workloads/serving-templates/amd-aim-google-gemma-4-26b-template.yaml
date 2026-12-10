@@ -1,0 +1,157 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# Custom serving-runtime TEMPLATE for RHOAI dashboard.
+# Apply to redhat-ods-applications; it then appears in the Deploy-model
+# "Serving runtime" dropdown as "AMD AIM Google Gemma 4 26B A4B IT Runtime".
+#   oc apply -f amd-aim-google-gemma-4-26b-template.yaml
+apiVersion: template.openshift.io/v1
+kind: Template
+metadata:
+  name: amd-aims-google-gemma-4-26b
+  namespace: redhat-ods-applications
+  labels:
+    opendatahub.io/dashboard: "true"
+  annotations:
+    openshift.io/display-name: "AMD AIM Google Gemma 4 26B A4B IT Runtime"
+    # single = KServe single-model serving (RawDeployment / Standard mode), not ModelMesh:
+    opendatahub.io/modelServingSupport: '["single"]'
+    opendatahub.io/apiProtocol: "REST"
+    # optional hint so the wizard suggests the AMD GPU:
+    opendatahub.io/recommended-accelerators: '["amd.com/gpu"]'
+objects:
+  - apiVersion: serving.kserve.io/v1alpha1
+    kind: ServingRuntime
+    metadata:
+      # NOTE: no namespace here — the template instantiates it into the
+      # project you pick in the Deploy-model wizard (e.g. ai-workloads).
+      name: amd-aims-google-gemma-4-26b-runtime
+      labels:
+        opendatahub.io/dashboard: "true"
+      annotations:
+        opendatahub.io/template-display-name: "AMD AIM Google Gemma 4 26B A4B IT Runtime"
+        opendatahub.io/template-name: "amd-aims-google-gemma-4-26b"
+        # Declares to the dashboard which accelerator this runtime supports, so
+        # selecting the amd.com/gpu accelerator profile doesn't raise the
+        # "runtime doesn't support the selected accelerator" warning. Must live
+        # on the ServingRuntime (not the outer Template) — the wizard reads it here.
+        opendatahub.io/recommended-accelerators: '["amd.com/gpu"]'
+    spec:
+      # NOTE on security: the container runs NON-ROOT under the default
+      # restricted-v2 SCC with an arbitrary UID from the namespace range.
+      # Caches on the ai-model-cache PVC are writable because restricted-v2
+      # also assigns the namespace fsGroup, which the kubelet applies to the
+      # volume. No anyuid SCC or dedicated ServiceAccount is needed.
+      # For faster pod starts set, on the InferenceService:
+      #   spec.predictor.securityContext.fsGroupChangePolicy: OnRootMismatch
+      # (ServingRuntime has no pod securityContext field; the CLI manifests in
+      # cli-model-deployments/ already set it.)
+      protocolVersions:
+        - v1
+      supportedModelFormats:
+        # OpenShift AI 3.4 Dashboard creates InferenceServices with modelFormat: vLLM
+        # even when using AIM runtimes, so we must support both aim and vLLM
+        - name: vLLM
+          version: "1"
+          autoSelect: true
+        - name: aim
+          version: "1"
+          autoSelect: true
+      volumes:
+        # Writable PVC mount for cache (vLLM, HuggingFace)
+        # Models are already downloaded to hub/ directory on this PVC
+        - name: model-cache
+          persistentVolumeClaim:
+            claimName: ai-model-cache
+        # Scratch space for compiler temp files (TMPDIR); not persisted
+        - name: scratch
+          emptyDir:
+            sizeLimit: 10Gi
+      containers:
+        - name: kserve-container
+          image: docker.io/amdenterpriseai/aim-google-gemma-4-26b-a4b-it:2026.22.1
+          imagePullPolicy: IfNotPresent
+          # Non-root: OpenShift assigns a UID from the namespace range (restricted-v2 SCC).
+          # No anyuid SCC or dedicated ServiceAccount is needed.
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+          env:
+            - name: PYTORCH_ROCM_ARCH
+              value: gfx950
+            # Set HOME to PVC for persistent cache (aiter, pip, etc.)
+            - name: HOME
+              value: /workspace/model-cache/
+            # HuggingFace cache on PVC (writable, persisted, models already in hub/)
+            # Mounted by OpenShift AI at /mnt/models
+            - name: AIM_ALLOW_UNOPTIMIZED
+              value: "true"
+            - name: HF_HOME
+              value: /workspace/model-cache/
+            - name: HF_DATASETS_CACHE
+              value: /workspace/model-cache/
+            # vLLM cache on PVC (writable, persisted across restarts)
+            - name: AITER_JIT_DIR
+              value: /workspace/model-cache/.aiter
+            # Triton / XDG caches on the PVC too (persisted; the default
+            # locations are not writable for a non-root user)
+            - name: TRITON_CACHE_DIR
+              value: /workspace/model-cache/.triton
+            - name: XDG_CACHE_HOME
+              value: /workspace/model-cache/.cache
+            # Compiler temp files (hipcc/clang) on the scratch emptyDir
+            - name: TMPDIR
+              value: /scratch
+            - name: VLLM_CACHE_ROOT
+              value: /workspace/model-cache/vllm-cache
+            - name: HF_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: hf-token
+                  key: token
+                  # Only gated models need a token; without the hf-token secret
+                  # HF_TOKEN is left unset instead of blocking the pod from starting.
+                  optional: true
+          volumeMounts:
+            # This overrides KServe's read-only mount with a writable one
+            - name: model-cache
+              mountPath: /workspace/model-cache
+            - name: scratch
+              mountPath: /scratch
+          startupProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            periodSeconds: 20
+            failureThreshold: 180        # ~60 min first-boot compile budget (aiter JIT + vLLM)
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            periodSeconds: 30
+            failureThreshold: 3
+          ports:
+            - containerPort: 8000
+              name: http
+              protocol: TCP
+          resources:
+            requests:
+              cpu: "8"
+              # 26B model with BF16 precision
+              memory: 48Gi
+              amd.com/gpu: "1"
+            limits:
+              cpu: "32"
+              memory: 64Gi
+              amd.com/gpu: "1"

@@ -1,0 +1,28 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+---
+# PersistentVolume for the AI model cache, backed by an existing NFS export.
+# Rendered by playbooks/04_setup_model_storage.yml (model_storage_backend: nfs)
+# from nfs_server, nfs_path and model_cache_size in vars/configuration.yml.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: "{{ ai_model_cache_pvc_name }}-pv"
+  labels:
+    storage: nfs-ai-models
+spec:
+  capacity:
+    storage: "{{ model_cache_size }}"
+  accessModes:
+    - ReadWriteMany
+  persistentVolumeReclaimPolicy: Retain
+  nfs:
+    server: "{{ nfs_server }}"
+    path: "{{ nfs_path }}"
+  mountOptions:
+    - nfsvers=4.1
+    - hard
+    - timeo=600
+    - retrans=2

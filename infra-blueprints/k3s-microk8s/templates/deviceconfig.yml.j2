@@ -1,0 +1,95 @@
+{#
+Copyright © Advanced Micro Devices, Inc., or its affiliates.
+
+SPDX-License-Identifier: MIT
+#}
+---
+# AMD GPU Operator DeviceConfig
+# Reference: https://instinct.docs.amd.com/projects/gpu-operator/en/latest/installation/kubernetes-helm.html
+#
+# Generated based on rocm_install_method: {{ rocm_install_method }}
+#   - "direct": Inbox/Pre-installed drivers (driver.enable=false)
+#   - "gpu-operator": Out-of-tree driver installation (driver.enable=true)
+
+apiVersion: amd.com/v1alpha1
+kind: DeviceConfig
+metadata:
+  name: {{ deviceconfig_name | default('gpu-config') }}
+  # Use the namespace where AMD GPU Operator is running
+  namespace: kube-amd-gpu
+spec:
+  driver:
+{% if rocm_install_method == "direct" %}
+    # =========================================================================
+    # Inbox or Pre-Installed AMD GPU Drivers
+    # =========================================================================
+    # Disable installation of out-of-tree amdgpu kernel module
+    # Operator will directly deploy device plugin, node labeller and metrics exporter
+    enable: false
+{% else %}
+    # =========================================================================
+    # Install out-of-tree AMD GPU Drivers with Operator
+    # =========================================================================
+    # Enable operator to install out-of-tree amdgpu kernel module via KMM
+    enable: {{ driver_enable | default(true) | lower }}
+    # Blacklist is REQUIRED for installing out-of-tree amdgpu kernel module
+    # After creating this CR, reboot worker nodes to apply blacklist config
+    # If amdgpu remains loaded after reboot, run: sudo update-initramfs -u
+    blacklist: {{ driver_blacklist | default(true) | lower }}
+{% if use_source_image is defined and use_source_image %}
+    # Use source image for KMM to build driver (OpenShift style)
+    # KMM will build the driver from source and store in local registry
+    useSourceImage: true
+{% endif %}
+{% if driver_image is defined %}
+    # Driver image repository
+    # - For K3S: Pre-built driver image (e.g., docker.io/username/driverimage)
+    # - For OpenShift: Internal registry path (e.g., image-registry.openshift-image-registry.svc:5000/namespace/amdgpu_kmod)
+    # DO NOT include the image tag - AMD GPU Operator will automatically manage the image tag
+    image: {{ driver_image }}
+{% if driver_image == 'registry.' ~ (registry_namespace | default('registry')) ~ '.svc.cluster.local:5000/amdgpu-driver' %}
+    # Built-in local registry serves plain HTTP; KMM needs this separately
+    # from containerd's mirror settings to check/push the driver image
+    imageRegistryTLS:
+      insecure: true
+{% endif %}
+{% endif %}
+{% if driver_registry_secret is defined %}
+    # Credential for private registry (if required)
+    # Create with: kubectl create secret docker-registry {{ driver_registry_secret }} -n kube-amd-gpu --docker-username=xxx --docker-password=xxx
+    # Make sure the secret is created in the namespace where KMM operator is running
+    imageRegistrySecret:
+      name: {{ driver_registry_secret }}
+{% endif %}
+    # Driver version - amdgpu package version
+    # Two versioning schemas exist:
+    #   - Package version (30.x.x, 31.x.x): Used in amdgpu-install packages
+    #   - Kernel module version (6.x.x): From modinfo amdgpu
+    #
+    # ROCm 7.2.x compatible drivers: 30.30.x, 30.20.x, 31.x.x
+    # ROCm 7.1.x compatible drivers: 30.30.x, 30.20.x, 30.10.x
+    # ROCm 6.4.x compatible drivers: 30.30.x, 30.20.x, 30.10.x
+    #
+    # Reference: https://rocm.docs.amd.com/en/latest/compatibility/compatibility-matrix.html
+    # Reference: https://rocm.docs.amd.com/projects/install-on-linux/en/latest/reference/user-kernel-space-compat-matrix.html
+    version: "{{ amdgpu_version }}"
+{% endif %}
+
+  # Device Plugin - allocates GPU resources to pods
+  devicePlugin:
+    devicePluginImage: {{ device_plugin_image | default('docker.io/rocm/k8s-device-plugin:' ~ k8s_device_plugin_version) }}
+    nodeLabellerImage: {{ node_labeller_image | default('docker.io/rocm/k8s-device-plugin:labeller-' ~ k8s_device_plugin_version) }}
+
+  # Metrics Exporter - GPU monitoring
+  metricsExporter:
+    enable: {{ enable_metrics_exporter | default(true) | lower }}
+    serviceType: "{{ metrics_exporter_service_type | default('ClusterIP') }}"
+{% if metrics_exporter_node_port is defined %}
+    # Node port for metrics exporter service, metrics endpoint $node-ip:$nodePort
+    nodePort: {{ metrics_exporter_node_port }}
+{% endif %}
+    image: {{ metrics_exporter_image | default('docker.io/rocm/device-metrics-exporter:' + gpu_operator_version) }}
+
+  # Specify the nodes to be managed by this DeviceConfig
+  selector:
+    {{ deviceconfig_selector_key | default('feature.node.kubernetes.io/amd-gpu') }}: "{{ deviceconfig_selector_value | default('true') }}"

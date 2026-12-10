@@ -48,29 +48,64 @@ class RollingGraph:
 
     def __init__(self, max_size: int, edge_keys: list[str]):
         self.edge_keys = edge_keys
+        self._max_size = max_size
         self._lock = threading.Lock()
-        self._buf: deque[tuple[torch.Tensor, dict]] = deque(maxlen=max_size)
+        self._seq = 0
+        self._buf: deque[list] = deque()
+        # (edge_key, value) -> entries holding that value
+        self._index: dict[tuple[str, object], list[list]] = {}
 
-    def neighbors(self, key_vals: dict) -> list[torch.Tensor]:
+    def _index_keys(self, key_vals: dict) -> list[tuple[str, object]]:
+        return [(k, key_vals[k]) for k in self.edge_keys if key_vals.get(k) is not None]
+
+    def neighbors(self, key_vals: dict, limit: int | None = None) -> list[torch.Tensor]:
+        """Matching entries, oldest first. With *limit*, keep the most recent ones."""
         with self._lock:
-            return [
-                x
-                for x, kv in self._buf
-                if any(key_vals.get(k) is not None and key_vals.get(k) == kv.get(k) for k in self.edge_keys)
-            ]
+            matched: list[list] = []
+            seen: set[int] = set()
+            for ik in self._index_keys(key_vals):
+                for entry in self._index.get(ik, ()):
+                    if id(entry) not in seen:
+                        seen.add(id(entry))
+                        matched.append(entry)
+            matched.sort(key=lambda e: e[2])
+            if limit is not None and len(matched) > limit:
+                matched = matched[-limit:]
+            return [e[0] for e in matched]
 
     def push(self, x_cpu: torch.Tensor, key_vals: dict) -> None:
         with self._lock:
-            self._buf.append((x_cpu, key_vals))
+            entry = [x_cpu, key_vals, self._seq]
+            self._seq += 1
+            self._buf.append(entry)
+            for ik in self._index_keys(key_vals):
+                self._index.setdefault(ik, []).append(entry)
+            if len(self._buf) > self._max_size:
+                self._evict(self._buf.popleft())
+
+    def _evict(self, entry: list) -> None:
+        for ik in self._index_keys(entry[1]):
+            bucket = self._index.get(ik)
+            if not bucket:
+                continue
+            for i, other in enumerate(bucket):
+                if other is entry:
+                    bucket.pop(i)
+                    break
+            if not bucket:
+                del self._index[ik]
 
     def clear(self) -> None:
         """Drop all buffered transactions (used when the stream is stopped)."""
         with self._lock:
             self._buf.clear()
+            self._index.clear()
 
 
 class GNNPredictor:
     def __init__(self, config_path: str = "config.yaml"):
+        torch.set_num_threads(int(os.environ.get("OMP_NUM_THREADS", "1")))
+
         with open(config_path) as f:
             self.cfg = yaml.safe_load(f)
 
@@ -97,12 +132,16 @@ class GNNPredictor:
         self._ort_session = None
         self._ort_has_edges = False
         onnx_path = os.path.join(artifacts_dir, "gnn.onnx")
-        if os.path.exists(onnx_path):
+        if os.path.exists(onnx_path) and os.path.exists("/dev/kfd"):
             try:
                 import onnxruntime as ort
 
+                so = ort.SessionOptions()
+                so.intra_op_num_threads = int(os.environ.get("OMP_NUM_THREADS", "1"))
+                so.inter_op_num_threads = 1
                 _sess = ort.InferenceSession(
                     onnx_path,
+                    sess_options=so,
                     providers=["ROCMExecutionProvider", "CPUExecutionProvider"],
                 )
                 active = _sess.get_providers()[0]
@@ -170,16 +209,20 @@ class GNNPredictor:
             edge_keys=list(self.featurizer.edge_cols),
         )
 
+        self.device_label = "rocm (onnxruntime)" if self._ort_session is not None else str(self.device)
         print(
-            f"[gnn-predictor] feats={n_feats}  edge_keys={self.featurizer.edge_cols}  " f"version={self.model_version}",
+            f"[gnn-predictor] feats={n_feats}  edge_keys={self.featurizer.edge_cols}  "
+            f"version={self.model_version}  device={self.device_label}",
             flush=True,
         )
 
     # ── Public API ────────────────────────────────────────────────────────────
 
-    def score(self, transaction: dict, mode: str = "isolated") -> dict:
+    def score(self, transaction: dict, mode: str = "isolated", record: bool = True) -> dict:
+        """Score one transaction. With *record* false the rolling graph is read
+        but not written."""
         if mode == "graph":
-            return self._score_graph(transaction)
+            return self._score_graph(transaction, record=record)
         return self._score_isolated(transaction)
 
     def reset_graph(self) -> None:
@@ -263,13 +306,13 @@ class GNNPredictor:
             "rule_action": "NONE",
         }
 
-    def _score_graph(self, tx: dict) -> dict:
+    def _score_graph(self, tx: dict, record: bool = True) -> dict:
         x = self._featurize(tx)
         key_vals = self.featurizer.edge_key_vals(tx)
-        neighbors = self.rolling_graph.neighbors(key_vals)
+        neighbors = self.rolling_graph.neighbors(key_vals, limit=self.max_group)
 
         if neighbors:
-            x_all = torch.cat([x] + [n.to(self.device) for n in neighbors], dim=0)
+            x_all = torch.cat([x, torch.cat(neighbors, dim=0).to(self.device)], dim=0)
             n = len(neighbors)
             # Directed earlier→later: every (earlier) neighbour → query node 0.
             # Buffer entries are all earlier transactions, so the query aggregates
@@ -283,7 +326,8 @@ class GNNPredictor:
 
         probs, embeddings = self._forward(x_all, edge_index)
         # Push AFTER scoring so the query never sees itself as a neighbour.
-        self.rolling_graph.push(x.cpu(), key_vals)
+        if record:
+            self.rolling_graph.push(x.cpu(), key_vals)
         return {
             "fraud_probability": round(float(probs[0]), 6),
             "decision": self._decide(float(probs[0])),

@@ -32,11 +32,9 @@ spec:
               (hf download --repo-type dataset {{ .Values.artifacts.transactions.hfRepo }} --local-dir /app/data && \
               touch /app/data/.download_complete)
           env:
-            - name: HF_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.hfSecret.name }}
-                  key: {{ .Values.hfSecret.key }}
+            {{- include "fintech.hfTokenEnv" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.resources.artifactsInit | nindent 12 }}
           volumeMounts:
             - name: middleware-data
               mountPath: /app/data
@@ -49,6 +47,8 @@ spec:
               containerPort: {{ .Values.ports.middleware }}
               protocol: TCP
           env:
+            - name: APP_TITLE
+              value: {{ index .Chart.Annotations "com.amd.aim.title" | quote }}
             - name: PORT
               value: {{ .Values.ports.middleware | quote }}
             - name: WORKER_URL

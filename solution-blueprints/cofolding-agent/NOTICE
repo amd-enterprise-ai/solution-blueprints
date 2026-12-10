@@ -1,0 +1,444 @@
+Cofolding Agent (aimsb-cofolding-agent)
+Copyright © Advanced Micro Devices, Inc., or its affiliates.
+
+The parts of this Solution Blueprint created by AMD are released under the MIT
+License (SPDX-License-Identifier: MIT). The third-party software and materials
+listed below are governed by their own licenses. This file records what the
+blueprint ships, vendors or installs at image-build time, together with the
+upstream project and the license as published by that project.
+
+Every license below was checked against the upstream project itself (the
+repository LICENSE file, the project page, or the package metadata on PyPI) at
+the time of writing. Items that could not be confirmed are marked
+"licence to be confirmed". Licenses change; check the upstream project before
+you rely on this list.
+
+
+================================================================================
+1. SCIENTIFIC ENGINES
+================================================================================
+
+REINVENT4
+  Molecular generation and reinforcement-learning engine. Vendored into the
+  agent image at build time and imported by the MCP server.
+  Upstream: MolecularAI / AstraZeneca
+  URL:      https://github.com/MolecularAI/REINVENT4
+  License:  Apache-2.0
+
+REINVENT4 prior models
+  Pre-trained prior checkpoints (reinvent.prior, mol2mol_medium_similarity.prior)
+  downloaded into the agent image at build time.
+  Upstream: Löffler, Hannes (AstraZeneca), Zenodo record 15641297
+  URL:      https://zenodo.org/records/15641297
+  License:  Apache-2.0 (as stated on the Zenodo record; the record carries the
+            notice "Copyright (C) 2025 AstraZeneca")
+
+Boltz / Boltz-2
+  Protein-ligand cofolding and binding-affinity prediction. It runs in the
+  Boltz2 AIM container (see section 6), which the cluster pulls at deploy time.
+  The Boltz-2 adapter image contains only the ColabFold MSA client in
+  services/boltz/mmseqs2.py, taken from Boltz. The file keeps the Boltz MIT
+  notice (Copyright (c) 2024 Jeremy Wohlwend, Gabriele Corso, Saro Passaro).
+  Upstream: jwohlwend
+  URL:      https://github.com/jwohlwend/boltz
+  License:  MIT. The project states that both the code and the model weights are
+            released under the MIT License and may be used for academic and
+            commercial purposes.
+
+ColabFold MSA client
+  Client for the ColabFold MSA server, in services/boltz/mmseqs2.py. Boltz
+  adapted it from ColabFold; this blueprint takes it from Boltz.
+  Upstream: ColabFold project (sokrypton and contributors)
+  URL:      https://github.com/sokrypton/ColabFold
+  License:  The file comes from Boltz and is distributed under the Boltz MIT
+            notice kept in its header. The Boltz source does not state the
+            license of the original ColabFold code. Check the ColabFold
+            repository for it.
+
+PoseBusters
+  Geometric and chemical validation of predicted ligand poses. Installed into
+  the PoseBusters service image.
+  Upstream: maabuu (Martin Buttenschoen)
+  URL:      https://github.com/maabuu/posebusters
+  License:  MIT (per the LICENSE file in the repository). Note that the PyPI
+            classifier for the package still reads "BSD License"; the repository
+            LICENSE file is the authoritative statement.
+
+
+================================================================================
+2. CHEMISTRY AND STRUCTURAL BIOLOGY LIBRARIES
+================================================================================
+
+RDKit
+  Cheminformatics toolkit. Used by the agent, the Boltz-2 adapter, PoseBusters,
+  the interaction profiler and both optional predictors.
+  Upstream: RDKit project
+  URL:      https://github.com/rdkit/rdkit
+  License:  BSD-3-Clause
+
+OpenMM
+  Molecular simulation toolkit. A dependency of the interaction profiler, used
+  for receptor preparation.
+  Upstream: OpenMM
+  URL:      https://openmm.org/  ·  https://github.com/openmm/openmm
+  License:  Mixed. The OpenMM API, the Reference Platform and the CPU Platform
+            are under the MIT License; other parts of the toolkit are under the
+            LGPL. See the OpenMM license file for the per-component breakdown.
+
+PDBFixer
+  Repairs PDB structures before profiling. Interaction profiler dependency.
+  Upstream: OpenMM
+  URL:      https://github.com/openmm/pdbfixer
+  License:  MIT (per the LICENSE file in the repository)
+
+MDAnalysis
+  Structure and trajectory analysis. Interaction profiler dependency.
+  Upstream: MDAnalysis
+  URL:      https://www.mdanalysis.org/  ·  https://github.com/MDAnalysis/mdanalysis
+  License:  LGPL-3.0-or-later for the distributed package. Individual source
+            components are LGPL-2.1-or-later.
+
+gemmi
+  Structural biology library. MDAnalysis uses it to read mmCIF files.
+  Upstream: Project Gemmi (Global Phasing Ltd.)
+  URL:      https://github.com/project-gemmi/gemmi
+  License:  MPL-2.0 (per the LICENSE.txt file in the repository)
+
+AccFG (accfg)
+  Functional-group extraction and molecular structure comparison. Provides the
+  fragment taxonomy in the interaction profiler.
+  Upstream: xuanliugit
+  URL:      https://github.com/xuanliugit/AccFG
+  License:  MIT (per the GitHub repository license metadata). The PyPI
+            distribution carries no license metadata of its own.
+
+Dimorphite-DL
+  Protonation-state enumeration at a given pH. Used by the interaction profiler
+  and both optional predictors.
+  Upstream: Durrant Lab
+  URL:      https://github.com/durrantlab/dimorphite_dl
+  License:  Apache-2.0
+
+SciPy
+  Numerical routines. Used by the interaction profiler geometry code and by
+  REINVENT4 in the agent image.
+  Upstream: SciPy developers
+  URL:      https://scipy.org/
+  License:  BSD-3-Clause
+
+Matplotlib (conda-forge matplotlib-base)
+  Plotting library. Installed into the interaction profiler image from
+  conda-forge because accfg imports it at run time. The blueprint does not
+  call it directly.
+  Upstream: Matplotlib Development Team
+  URL:      https://matplotlib.org/  ·  https://github.com/matplotlib/matplotlib
+  License:  Matplotlib License, an OSI-approved Python Software Foundation
+            License variant. Binary distributions bundle further components
+            under OFL-1.1, Apache-2.0, MIT, MIT-Modern-Variant, CC0-1.0,
+            Bitstream-Charter, Qhull, FTL OR GPL-2.0-or-later and BSD-style
+            terms; see the license file shipped with the package.
+
+NetworkX
+  Graph algorithms. Installed into the interaction profiler image from
+  conda-forge because accfg imports it at run time.
+  Upstream: NetworkX developers
+  URL:      https://networkx.org/  ·  https://github.com/networkx/networkx
+  License:  BSD-3-Clause
+
+Pillow
+  Imaging library. Installed into the interaction profiler image from
+  conda-forge because accfg imports it (as PIL) at run time.
+  Upstream: Jeffrey A. Clark and contributors
+  URL:      https://python-pillow.github.io/  ·  https://github.com/python-pillow/Pillow
+  License:  MIT-CMU (the SPDX expression the project publishes; historically
+            described as the HPND / PIL Software License)
+
+Loguru
+  Logging library. Installed into the interaction profiler image from
+  conda-forge because dimorphite-dl imports it at run time.
+  Upstream: Delgan
+  URL:      https://github.com/Delgan/loguru
+  License:  MIT
+
+  Note on the four packages above: accfg and dimorphite-dl are installed with
+  pip --no-deps in services/interaction-profiler/Dockerfile, so their runtime
+  imports are satisfied from the single conda-forge solve instead of from PyPI
+  wheels. See services/interaction-profiler/requirements-nodeps.txt.
+
+
+================================================================================
+3. MACHINE LEARNING
+================================================================================
+
+PyTorch
+  Deep-learning runtime. Reaches the blueprint in two different ways:
+    * the agent image takes the ROCm build of PyTorch from the rocm/pytorch
+      base image (see section 5). The Boltz-2 adapter image has no PyTorch;
+      PyTorch runs inside the Boltz2 AIM container;
+    * the two optional predictor services pip-install the CPU-only wheel
+      torch==2.7.1 from the PyTorch CPU wheel index
+      (https://download.pytorch.org/whl/cpu), because they run on CPU nodes.
+      See services/admet-predictor/requirements.txt and
+      services/retrodmta-predictor/requirements.txt. The same wheel is the
+      optional `gpu` extra of packages/interaction-profiler, which the shipped
+      image does not install.
+  Upstream: PyTorch Foundation
+  URL:      https://pytorch.org/  ·  https://github.com/pytorch/pytorch
+  License:  BSD-3-Clause for PyTorch itself. The distribution bundles components
+            under Apache-2.0, Apache-2.0 WITH LLVM-exception, BSD-2-Clause,
+            BSL-1.0 and MIT.
+
+Chemprop
+  Message-passing neural network. Part of the three-model consensus in the
+  optional ADMET and RetroDMTA predictors.
+  Upstream: chemprop
+  URL:      https://github.com/chemprop/chemprop
+  License:  MIT
+
+XGBoost
+  Gradient-boosted trees. Part of the same consensus as Chemprop.
+  Upstream: DMLC
+  URL:      https://github.com/dmlc/xgboost
+  License:  Apache-2.0
+
+NumPy
+  Upstream: NumPy developers
+  URL:      https://numpy.org/
+  License:  BSD-3-Clause, with bundled parts under 0BSD, MIT, Zlib and CC0-1.0
+
+pandas
+  Upstream: pandas development team
+  URL:      https://pandas.pydata.org/
+  License:  BSD-3-Clause
+
+
+================================================================================
+4. SERVICE AND AGENT RUNTIME
+================================================================================
+
+FastAPI
+  HTTP framework for the /health and /score endpoints of all five scoring
+  services, including the Boltz-2 adapter.
+  Upstream: Sebastián Ramírez and contributors
+  URL:      https://github.com/fastapi/fastapi
+  License:  MIT
+
+Uvicorn
+  ASGI server that runs the scoring services.
+  Upstream: Encode / Kludex
+  URL:      https://github.com/Kludex/uvicorn
+  License:  BSD-3-Clause
+
+Model Context Protocol Python SDK (mcp)
+  MCP server and client transport between the agent and the tool server.
+  Upstream: Model Context Protocol
+  URL:      https://github.com/modelcontextprotocol/python-sdk
+  License:  MIT
+
+OpenAI Python library
+  Client for the OpenAI-compatible endpoint the AIM LLM exposes. This is the
+  backend the blueprint uses by default.
+  Upstream: OpenAI
+  URL:      https://github.com/openai/openai-python
+  License:  Apache-2.0
+
+Anthropic Python SDK
+  Alternative agent backend, present in the agent package but not used by the
+  default configuration.
+  Upstream: Anthropic
+  URL:      https://github.com/anthropics/anthropic-sdk-python
+  License:  MIT
+
+Pydantic
+  Request and Therapeutic Target Profile schema validation.
+  Upstream: Pydantic
+  URL:      https://github.com/pydantic/pydantic
+  License:  MIT
+
+Rich
+  Terminal formatting in the agent session.
+  Upstream: Textualize
+  URL:      https://github.com/Textualize/rich
+  License:  MIT
+
+prompt_toolkit
+  Interactive line editing in the agent session.
+  Upstream: Jonathan Slenders
+  URL:      https://github.com/prompt-toolkit/python-prompt-toolkit
+  License:  BSD-3-Clause
+
+Typer
+  Command-line interface of the interaction profiler.
+  Upstream: Sebastián Ramírez and contributors
+  URL:      https://github.com/fastapi/typer
+  License:  MIT
+
+httpx
+  HTTP client of the Boltz-2 adapter, which calls the Boltz2 AIM.
+  Upstream: Encode
+  URL:      https://github.com/encode/httpx
+  License:  BSD-3-Clause
+
+Requests
+  HTTP client of the vendored ColabFold MSA client in the Boltz-2 adapter.
+  Upstream: Python Software Foundation
+  URL:      https://github.com/psf/requests
+  License:  Apache-2.0
+
+tqdm
+  Progress bar of the vendored ColabFold MSA client in the Boltz-2 adapter.
+  Upstream: tqdm developers
+  URL:      https://github.com/tqdm/tqdm
+  License:  MPL-2.0 AND MIT
+
+PyYAML
+  Reads the MCP server configuration.
+  Upstream: PyYAML
+  URL:      https://github.com/yaml/pyyaml
+  License:  MIT
+
+python-multipart
+  File-upload handling in the optional predictor services.
+  Upstream: Andrew Dunham and contributors
+  URL:      https://github.com/Kludex/python-multipart
+  License:  Apache-2.0
+
+
+--------------------------------------------------------------------------------
+Web interface (npm packages bundled into the ui image)
+--------------------------------------------------------------------------------
+
+The ui image is built from services/ui/frontend with npm. The exact versions are
+in services/ui/frontend/package-lock.json. The licenses below are the ones
+declared in each package's own package.json at the pinned version.
+
+Mol* (molstar)
+  3D structure viewer for the predicted protein-ligand complexes.
+  Upstream: Mol* contributors
+  URL:      https://github.com/molstar/molstar
+  License:  MIT
+
+Ketcher (ketcher-core, ketcher-react, ketcher-standalone)
+  Molecule sketcher in the web interface.
+  Upstream: EPAM Systems
+  URL:      https://github.com/epam/ketcher
+  License:  Apache-2.0
+
+RDKit.js (@rdkit/rdkit)
+  The RDKit toolkit compiled to WebAssembly. Draws the 2D structure of each
+  molecule in the browser.
+  Upstream: RDKit project
+  URL:      https://github.com/rdkit/rdkit-js  ·  https://www.rdkitjs.com
+  License:  BSD-3-Clause
+
+events
+  Event emitter that the Ketcher sketcher needs in the browser.
+  Upstream: Irakli Gozalishvili; code from Node.js (Joyent and Node contributors)
+  URL:      https://github.com/browserify/events
+  License:  MIT
+
+React and React DOM
+  User-interface library.
+  Upstream: Meta Platforms and contributors
+  URL:      https://react.dev/  ·  https://github.com/facebook/react
+  License:  MIT
+
+react-markdown and remark-gfm
+  Render the agent's answers, written in Markdown.
+  Upstream: remarkjs
+  URL:      https://github.com/remarkjs/react-markdown
+            https://github.com/remarkjs/remark-gfm
+  License:  MIT
+
+Tailwind CSS (tailwindcss, @tailwindcss/vite), Vite, TypeScript
+  Build-time tools. They are not part of the served files.
+  License:  MIT (Tailwind CSS, Vite), Apache-2.0 (TypeScript)
+
+Transitive npm packages
+  The production dependency tree has about 500 packages. The licenses declared
+  in their package metadata are MIT (most of them), ISC, Apache-2.0,
+  BSD-3-Clause, BSD, BlueOak-1.0.0, 0BSD, Unlicense and Python-2.0.
+  Two packages declare no license in their package metadata. Their own
+  LICENSE files state the license.
+  - eve-raphael comes from raphael, which comes from ketcher-core. Its LICENSE
+    file is the Apache License 2.0.
+  - asap comes from promise, which comes from font-face-observer, which comes
+    from ketcher-react. Its LICENSE.md file is the MIT license.
+
+
+================================================================================
+5. CONTAINER BASE IMAGES
+================================================================================
+
+ROCm PyTorch base image (rocm/pytorch)
+  Base image for the agent. Supplies ROCm, PyTorch and Ubuntu.
+  Upstream: AMD ROCm
+  URL:      https://hub.docker.com/r/rocm/pytorch  ·  https://github.com/ROCm/ROCm
+  License:  MIT for the ROCm software components. The image additionally bundles
+            Ubuntu and PyTorch, each under its own license; consult the license
+            files inside the image for the full set.
+
+python:3.12-slim and python:3.11-slim
+  Base images for the CPU-only services, including the Boltz-2 adapter.
+  Upstream: Docker Official Images / Python Software Foundation
+  URL:      https://hub.docker.com/_/python
+  License:  PSF License for CPython, plus the Debian license set for the
+            operating-system packages in the image.
+
+mambaorg/micromamba
+  Base image for the interaction profiler, which needs a conda environment for
+  OpenMM and PDBFixer.
+  Upstream: mamba-org
+  URL:      https://github.com/mamba-org/micromamba-docker
+  License:  BSD-3-Clause for micromamba-docker, plus the licenses of the
+            packages installed into the environment.
+
+nginx:1.27-alpine
+  Base image of the ui image. nginx is the web server and reverse proxy.
+  Upstream: F5 / nginx.org
+  URL:      https://nginx.org/  ·  https://hub.docker.com/_/nginx
+  License:  BSD-2-Clause for nginx, plus the Alpine Linux license set for the
+            operating-system packages in the image.
+
+busybox
+  Init container that creates the directory layout on the persistent volumes.
+  Upstream: BusyBox project
+  URL:      https://busybox.net/
+  License:  GPL-2.0-only
+
+
+================================================================================
+6. MODELS AND DATA NOT SHIPPED WITH THIS BLUEPRINT
+================================================================================
+
+Boltz2 AIM image (docker.io/amdenterpriseai/aim-instinct-model-mit-boltz2)
+  Serves Boltz-2 on one AMD Instinct GPU. The boltz Deployment pulls it at
+  deploy time. The blueprint does not build, copy or re-publish it. The image
+  downloads the Boltz-2 model files into the boltz-cache volume on its first
+  start. The AIM metadata names the image license as MIT and the model source as
+  https://huggingface.co/boltz-community/boltz-2. The image is a public preview
+  release. Check the license that comes with the tag you deploy.
+  URL:      https://huggingface.co/boltz-community/boltz-2
+
+AIM LLM images (amdenterpriseai/aim-*)
+  Deployed by the aimchart-llm subchart. The default for this blueprint is
+  docker.io/amdenterpriseai/aim-google-gemma-4-31b-it, which serves Gemma 4 31B
+  IT (google/gemma-4-31B-it). The model weights are released by Google under
+  the Apache License 2.0. The AIM image itself is subject to the AMD Enterprise
+  AI terms that accompany it.
+  Overriding llm.image brings that model's own licence with it.
+  URL:      https://huggingface.co/google/gemma-4-31B-it
+
+ADMET and RetroDMTA model weights
+  NOT distributed with this blueprint and NOT downloadable from a public
+  source. The two optional predictor services are disabled by default for this
+  reason. Obtain the weights from their owner and build the images yourself; the
+  terms that apply to those weights are set by their owner.
+  Licence to be confirmed — the weights are not covered by any license statement
+  in this repository.
+
+Therapeutic target sequences and alignments
+  The example multiple sequence alignment in examples/ was built from public
+  sequence databases (UniRef records). Any target sequence, alignment or
+  compound set that you supply at run time remains governed by whatever terms
+  you obtained it under.

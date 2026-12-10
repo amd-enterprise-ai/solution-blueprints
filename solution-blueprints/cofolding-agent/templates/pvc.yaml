@@ -1,0 +1,69 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+{{/*
+Three volumes:
+
+  shared       structures, batches and the MSA cache. Mounted by the agent AND by
+               every scoring service, which are separate Deployments and can land
+               on different nodes, so this claim MUST be ReadWriteMany.
+  agent-state  TTPs, jobs, logs and TensorBoard runs. Agent only, ReadWriteOnce.
+  boltz-cache  Boltz model weights. Boltz only, ReadWriteOnce.
+
+Each PVC is skipped when the matching storage.<key>.existingClaim is set.
+A storageClassName of "" or null is left out so the cluster default applies.
+*/}}
+{{- if not .Values.storage.shared.existingClaim }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "cofolding.componentName" (dict "root" . "component" "shared") }}
+  labels:
+    {{- include "cofolding.labels" (dict "root" . "component" "shared") | nindent 4 }}
+spec:
+  accessModes:
+    {{- toYaml .Values.storage.shared.accessModes | nindent 4 }}
+  {{- if .Values.storage.shared.storageClassName }}
+  storageClassName: {{ .Values.storage.shared.storageClassName | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.storage.shared.size }}
+{{- end }}
+{{- if not .Values.storage.agentState.existingClaim }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "cofolding.componentName" (dict "root" . "component" "agent-state") }}
+  labels:
+    {{- include "cofolding.labels" (dict "root" . "component" "agent") | nindent 4 }}
+spec:
+  accessModes:
+    {{- toYaml .Values.storage.agentState.accessModes | nindent 4 }}
+  {{- if .Values.storage.agentState.storageClassName }}
+  storageClassName: {{ .Values.storage.agentState.storageClassName | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.storage.agentState.size }}
+{{- end }}
+{{- if and .Values.boltz.enabled (not .Values.storage.boltzCache.existingClaim) }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "cofolding.componentName" (dict "root" . "component" "boltz-cache") }}
+  labels:
+    {{- include "cofolding.labels" (dict "root" . "component" "boltz") | nindent 4 }}
+spec:
+  accessModes:
+    {{- toYaml .Values.storage.boltzCache.accessModes | nindent 4 }}
+  {{- if .Values.storage.boltzCache.storageClassName }}
+  storageClassName: {{ .Values.storage.boltzCache.storageClassName | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.storage.boltzCache.size }}
+{{- end }}

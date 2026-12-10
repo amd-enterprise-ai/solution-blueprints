@@ -1,0 +1,46 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# Third-party components that this infra blueprint installs or deploys.
+# Mirrors the "Third-party Components" table in docs/README.md.
+#
+# This blueprint is Ansible automation, not a Helm chart, so utils/check-licenses.py
+# (which scans solution-blueprints/ only) does not read this file. It is kept in the
+# same format so the licenses can be reviewed and checked the same way.
+
+components:
+  - name: K3s
+    spdx: Apache-2.0
+  - name: MicroK8s
+    spdx: Apache-2.0
+  - name: Traefik
+    spdx: MIT
+  - name: Calico
+    spdx: Apache-2.0
+  - name: CoreDNS
+    spdx: Apache-2.0
+  - name: MetalLB
+    spdx: Apache-2.0
+  - name: Helm
+    spdx: Apache-2.0
+  - name: AMD GPU Operator
+    spdx: Apache-2.0
+  - name: Kernel Module Management
+    spdx: Apache-2.0
+  - name: Node Feature Discovery
+    spdx: Apache-2.0
+  - name: KServe
+    spdx: Apache-2.0
+  - name: AIM Engine
+    spdx: MIT
+  - name: cert-manager
+    spdx: Apache-2.0
+  - name: Gateway API
+    spdx: Apache-2.0
+  - name: NFS Ganesha server provisioner
+    spdx: Apache-2.0
+  - name: Docker Distribution
+    spdx: Apache-2.0
+  - name: Ansible
+    spdx: GPL-3.0-or-later

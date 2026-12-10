@@ -1,0 +1,47 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+{{/*
+Optional Ingress for the web UI.
+
+Off by default: the chat carries drug design work, and exposing it outside the
+cluster is a decision for the operator, not a default. When it is switched on,
+remember that the chat is a WebSocket and many ingress controllers need their
+own timeout annotations to keep it open through a long Boltz job.
+*/}}
+{{- if and .Values.ui.enabled .Values.ui.ingress.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "cofolding.componentName" (dict "root" . "component" "ui") }}
+  labels:
+    {{- include "cofolding.labels" (dict "root" . "component" "ui") | nindent 4 }}
+  {{- with .Values.ui.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.ui.ingress.className }}
+  ingressClassName: {{ . | quote }}
+  {{- end }}
+  {{- with .Values.ui.ingress.tls }}
+  tls:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  rules:
+    {{- range .Values.ui.ingress.hosts }}
+    - host: {{ .host | quote }}
+      http:
+        paths:
+          {{- range .paths }}
+          - path: {{ .path }}
+            pathType: {{ .pathType | default "Prefix" }}
+            backend:
+              service:
+                name: {{ include "cofolding.componentName" (dict "root" $ "component" "ui") }}
+                port:
+                  number: 80
+          {{- end }}
+    {{- end }}
+{{- end }}

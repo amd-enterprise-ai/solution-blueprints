@@ -1,0 +1,268 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+---
+# Step 8: Install AIM Engine
+#
+# Deploys AMD Inference Microservice (AIM) Engine:
+#   - Installs AIM Engine CRDs
+#   - Deploys AIM Engine controller
+#   - Configures AIMClusterRuntimeConfig for NFS storage
+#   - Creates Kubernetes secrets for model deployment
+#
+# Usage:
+#   ansible-playbook playbooks/08_install_aim.yml --ask-become-pass
+#
+# Or via site.yml:
+#   ansible-playbook site.yml --tags aim --ask-become-pass
+
+- name: Install AIM Engine
+  hosts: gpu_nodes
+  become: yes
+  gather_facts: yes
+  vars_files:
+    - ../vars/versions.yml
+    - ../vars/configuration.yml
+  vars:
+    huggingface_token: ""
+    dockerhub_username: ""
+    dockerhub_token: ""
+
+  pre_tasks:
+    - name: Load secrets if available
+      block:
+        - name: Check if secrets.yml exists
+          stat:
+            path: "{{ playbook_dir }}/../vars/secrets.yml"
+          register: secrets_file
+          delegate_to: localhost
+          become: false
+
+        - name: Load secrets
+          include_vars:
+            file: "{{ playbook_dir }}/../vars/secrets.yml"
+          when: secrets_file.stat.exists
+          no_log: true
+
+  tasks:
+    - name: Install AIM Engine
+      block:
+        - name: Install/Upgrade AIM Engine CRDs (using kubectl server-side apply per official docs)
+          shell: |
+            # Official method: Pull chart, template, and apply with --server-side flag
+            # Reference: https://enterprise-ai.docs.amd.com/en/latest/aim-engine/getting-started/installation.html
+            helm pull oci://docker.io/amdenterpriseai/aim-engine-crds-chart \
+              --version {{ aim_engine_version }} \
+              --untar --untardir /tmp
+            helm template aim-engine-crds /tmp/aim-engine-crds-chart | \
+              kubectl apply --server-side -f -
+            kubectl wait --for=condition=Established crd --all --timeout=60s
+            rm -rf /tmp/aim-engine-crds-chart
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          register: aim_crds_install
+
+        - name: Install/Upgrade AIM Engine
+          shell: |
+            helm upgrade --install aim-engine oci://docker.io/amdenterpriseai/aim-engine-chart \
+              --version {{ aim_engine_version }} \
+              --namespace aim-system \
+              --create-namespace
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          register: aim_engine_install
+
+        - name: Wait for AIM Engine controller to be ready
+          shell: kubectl wait --for=condition=ready pod -l app.kubernetes.io/name=aim-engine -n aim-system --timeout=300s
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          ignore_errors: yes
+
+        - name: Verify AIM Engine CRDs
+          shell: kubectl get crds | grep aim.eai.amd.com
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          register: aim_crds
+          changed_when: false
+
+        - name: Display AIM Engine CRDs
+          debug:
+            msg: "{{ aim_crds.stdout_lines }}"
+      tags: [aim, k3s-cluster-component]
+
+    - name: Configure AIM Cluster Runtime
+      block:
+        - name: Wait for default AIMClusterRuntimeConfig to be created
+          shell: |
+            for i in {1..90}; do
+              if kubectl get aimclusterruntimeconfig default -n aim-system 2>/dev/null || \
+                 kubectl get aimclusterruntimeconfig default 2>/dev/null; then
+                echo "AIMClusterRuntimeConfig found"
+                exit 0
+              fi
+              sleep 2
+            done
+            echo "AIMClusterRuntimeConfig not found after 180 seconds"
+            exit 1
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          register: aim_config_wait
+          ignore_errors: yes
+
+        - name: Patch AIM cluster runtime config for NFS storage
+          shell: |
+            kubectl patch aimclusterruntimeconfig default -n aim-system --type=merge \
+              -p '{"spec":{"storage":{"defaultStorageClassName":"{{ storage_class_name }}"}}}' 2>/dev/null || \
+            kubectl patch aimclusterruntimeconfig default --type=merge \
+              -p '{"spec":{"storage":{"defaultStorageClassName":"{{ storage_class_name }}"}}}'
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          when: aim_config_wait.rc == 0
+          ignore_errors: yes
+
+        - name: Patch AIM cluster runtime config with HuggingFace token for gated models
+          shell: |
+            kubectl patch aimclusterruntimeconfig default -n aim-system --type=merge \
+              -p '{"spec":{"env":[{"name":"HF_TOKEN","valueFrom":{"secretKeyRef":{"name":"hf-token","key":"token"}}}]}}' 2>/dev/null || \
+            kubectl patch aimclusterruntimeconfig default --type=merge \
+              -p '{"spec":{"env":[{"name":"HF_TOKEN","valueFrom":{"secretKeyRef":{"name":"hf-token","key":"token"}}}]}}'
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          when:
+            - aim_config_wait.rc == 0
+            - huggingface_token | default('') | length > 0
+          ignore_errors: yes
+
+        - name: Add AMD GPU fallback profile to AIMClusterRuntimeConfig
+          shell: |
+            kubectl patch aimclusterruntimeconfig default --type=merge -p '{
+              "spec": {
+                "model": {
+                  "profileGeneration": {
+                    "fallbacks": [
+                      {
+                        "name": "amd-vllm",
+                        "priority": 10,
+                        "type": "unoptimized",
+                        "autoSelectionPolicy": "any",
+                        "match": {
+                          "acceleratorType": "gpu",
+                          "acceleratorVendor": "amd"
+                        },
+                        "runtime": {
+                          "engine": "vllm",
+                          "image": "rocm/vllm-openai:v0.8.5",
+                          "engineArgs": {
+                            "gpu-memory-utilization": "0.9",
+                            "max-model-len": "8192"
+                          }
+                        }
+                      },
+                      {
+                        "name": "nvidia-vllm",
+                        "priority": 10,
+                        "type": "unoptimized",
+                        "autoSelectionPolicy": "any",
+                        "match": {
+                          "acceleratorType": "gpu",
+                          "acceleratorVendor": "nvidia"
+                        },
+                        "runtime": {
+                          "engine": "vllm",
+                          "image": "vllm/vllm-openai:v0.17.1-cu130",
+                          "engineArgs": {
+                            "gpu-memory-utilization": "0.9",
+                            "max-model-len": "8192"
+                          }
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }'
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          when: aim_config_wait.rc == 0
+          ignore_errors: yes
+      tags: [aim, k3s-cluster-component]
+
+    - name: Prepare namespaces and secrets for Solution Blueprints
+      block:
+        - name: Create blueprint namespaces
+          shell: |
+            kubectl create namespace {{ item }} --dry-run=client -o yaml | kubectl apply -f -
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          loop: "{{ blueprint_namespaces | default(['default']) }}"
+          changed_when: false
+
+        - name: Create HuggingFace token secret (hf-token) in each blueprint namespace
+          shell: |
+            kubectl create secret generic hf-token \
+              --from-literal=token={{ huggingface_token }} \
+              --namespace {{ item }} \
+              --dry-run=client -o yaml | kubectl apply -f -
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          loop: "{{ blueprint_namespaces | default(['default']) }}"
+          when: huggingface_token | default('') | length > 0
+          no_log: true
+
+        - name: Create Docker Hub registry secret (silogenai-registry) in each blueprint namespace
+          shell: |
+            kubectl create secret docker-registry silogenai-registry \
+              --docker-server=docker.io \
+              --docker-username={{ dockerhub_username }} \
+              --docker-password={{ dockerhub_token }} \
+              --namespace {{ item }} \
+              --dry-run=client -o yaml | kubectl apply -f -
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          loop: "{{ (blueprint_namespaces | default(['default'])) + ['aim-system'] }}"
+          when:
+            - dockerhub_username | default('') | length > 0
+            - dockerhub_token | default('') | length > 0
+          no_log: true
+
+        - name: Patch default service account in each blueprint namespace with imagePullSecrets
+          shell: |
+            kubectl patch serviceaccount default -n {{ item }} \
+              -p '{"imagePullSecrets": [{"name": "silogenai-registry"}]}'
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          loop: "{{ blueprint_namespaces | default(['default']) }}"
+          when:
+            - dockerhub_username | default('') | length > 0
+            - dockerhub_token | default('') | length > 0
+
+        - name: Patch AIM controller service account with imagePullSecrets
+          shell: |
+            kubectl patch serviceaccount aim-engine-controller-manager -n aim-system \
+              -p '{"imagePullSecrets": [{"name": "silogenai-registry"}]}'
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          when:
+            - dockerhub_username | default('') | length > 0
+            - dockerhub_token | default('') | length > 0
+          ignore_errors: yes
+
+        - name: Display secrets creation status
+          debug:
+            msg:
+              - "Blueprint namespaces: {{ blueprint_namespaces | default(['default']) | join(', ') }}"
+              - "  - hf-token: {{ 'Created' if (huggingface_token | default('') | length > 0) else 'Skipped (no token provided)' }}"
+              - "  - silogenai-registry: {{ 'Created' if (dockerhub_username | default('') | length > 0 and dockerhub_token | default('') | length > 0) else 'Skipped (no credentials provided)' }}"
+              - ""
+              - "Note: To provide credentials, create vars/secrets.yml from vars/secrets.yml.example"
+      tags: [aim, secrets]
+
+    - name: Display AIM Engine summary
+      debug:
+        msg:
+          - "AIM Engine installed:"
+          - "  Version: {{ aim_engine_version }}"
+          - "  Namespace: aim-system"
+          - "  Storage: {{ storage_class_name }}"
+      tags: [aim]

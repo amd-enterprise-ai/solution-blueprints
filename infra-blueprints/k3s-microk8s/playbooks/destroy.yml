@@ -1,0 +1,108 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+---
+# Destroy AIM Platform on K3S
+#
+# Complete teardown of AI infrastructure in reverse dependency order.
+# Uses individual uninstall playbooks to avoid code duplication.
+#
+# Usage:
+#   Full teardown (AI components only, keeps K3S):
+#     ansible-playbook playbooks/destroy.yml --ask-become-pass
+#
+#   Include K3S and driver removal:
+#     ansible-playbook playbooks/destroy.yml --ask-become-pass --tags all,k3s,driver
+#
+#   Include MicroK8s and driver removal:
+#     ansible-playbook playbooks/destroy.yml --ask-become-pass --tags all,microk8s,driver
+#
+#   Remove specific components:
+#     ansible-playbook playbooks/destroy.yml --tags aim --ask-become-pass
+#     ansible-playbook playbooks/destroy.yml --tags kserve --ask-become-pass
+#
+# Uninstall order (reverse of install):
+#   1. AIM Engine
+#   2. KServe
+#   3. GPU Operator
+#   4. Storage (NFS, Registry)
+#   5. Platform (cert-manager, Gateway API)
+#   6. K3S cluster (optional, requires --tags k3s)
+#   7. GPU driver (optional, requires --tags driver)
+
+- name: "Step 1 — Remove AIM Engine"
+  import_playbook: uninstall_aim.yml
+  tags: [all, step1, aim, remove-aim]
+
+- name: "Step 2 — Remove KServe"
+  import_playbook: uninstall_kserve.yml
+  tags: [all, step2, kserve, remove-kserve]
+
+- name: "Step 3 — Remove GPU Operator"
+  import_playbook: uninstall_gpu_operator.yml
+  tags: [all, step3, gpu-operator, remove-gpu-operator]
+
+- name: "Step 4 — Remove Storage (NFS, Registry)"
+  import_playbook: uninstall_storage.yml
+  tags: [all, step4, storage, remove-storage]
+
+- name: "Step 5 — Remove Platform (cert-manager, Gateway API)"
+  import_playbook: uninstall_platform.yml
+  tags: [all, step5, platform, remove-platform]
+
+- name: "Step 6 — Remove K3S cluster (optional)"
+  hosts: gpu_nodes
+  become: yes
+  gather_facts: yes
+  tags: [never, step6, k3s, remove-k3s]
+  vars_files:
+    - ../vars/configuration.yml
+
+  tasks:
+    - name: Uninstall K3S
+      block:
+        - name: Run K3S uninstall script
+          shell: /usr/local/bin/k3s-uninstall.sh
+          ignore_errors: yes
+
+        - name: Remove KUBECONFIG from environment
+          lineinfile:
+            path: /etc/environment
+            regexp: "^KUBECONFIG="
+            state: absent
+
+        - name: Remove KUBECONFIG from user's bashrc
+          lineinfile:
+            path: "/home/{{ ansible_user }}/.bashrc"
+            regexp: "^export KUBECONFIG="
+            state: absent
+          ignore_errors: yes
+
+        - name: Clean up Helm repositories
+          shell: |
+            helm repo remove jetstack || true
+            helm repo remove rocm || true
+            helm repo remove nfs-ganesha-server-and-external-provisioner || true
+            helm repo remove csi-driver-nfs || true
+          ignore_errors: yes
+
+        - name: Display K3S removal summary
+          debug:
+            msg:
+              - "K3S cluster removed"
+              - "  - K3S services stopped and uninstalled"
+              - "  - KUBECONFIG environment variables removed"
+              - "  - KUBECONFIG env/bashrc entries removed (~/.kube left untouched)"
+
+- name: "Step 6b — Remove MicroK8s cluster (optional)"
+  import_playbook: uninstall_microk8s.yml
+  tags: [never, step6b, microk8s, remove-microk8s]
+  vars:
+    skip_confirmation: true
+
+- name: "Step 7 — Remove GPU driver (optional)"
+  import_playbook: uninstall_driver.yml
+  tags: [never, step7, driver, remove-driver]
+  vars:
+    skip_confirmation: true

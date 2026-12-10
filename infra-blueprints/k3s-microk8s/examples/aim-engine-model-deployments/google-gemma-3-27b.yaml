@@ -1,0 +1,41 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# AIM Engine deployment for Google Gemma 3 27B IT model (AMD public image)
+# Deploy via: kubectl apply -f google-gemma-3-27b.yaml
+#
+# Prerequisites:
+#   - AIM Engine installed (aim-system namespace)
+#   - blueprints namespace (created by the infra playbooks, with hf-token and registry secrets)
+#   - NFS storage class configured
+#   - Traefik ingress controller (K3S built-in, MicroK8s addon)
+#   - hf-token secret created (optional, but recommended for model weights) in the blueprints namespace
+#
+# This uses the public AMD Enterprise AI image - no Docker registry secret required.
+#
+# Access via Ingress: KServe creates a Traefik Ingress automatically, with host
+# <aimservice-name>.<namespace>.<kserve_ingress_domain> (see vars/configuration.yml).
+# Add to /etc/hosts: <node-ip> google-gemma-3-27b.blueprints.local
+#   curl http://google-gemma-3-27b.blueprints.local/v1/models
+#   curl http://google-gemma-3-27b.blueprints.local/v1/chat/completions -H "Content-Type: application/json" \
+#     -d '{"model": "google/gemma-3-27b-it", "messages": [{"role": "user", "content": "Hello"}]}'
+---
+apiVersion: aim.eai.amd.com/v1alpha2
+kind: AIMService
+metadata:
+  name: google-gemma-3-27b
+  namespace: blueprints
+spec:
+  model:
+    image: docker.io/amdenterpriseai/aim-google-gemma-3-27b-it:0.13.0
+  profile:
+    selector:
+      minimumType: unoptimized
+  env:
+    - name: HF_TOKEN
+      valueFrom:
+        secretKeyRef:
+          name: hf-token
+          key: token
+          optional: true

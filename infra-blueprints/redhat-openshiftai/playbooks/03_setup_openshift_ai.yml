@@ -1,0 +1,202 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+---
+# Step 3: Configure OpenShift AI for AMD AIM model deployments
+#   - ai-workloads project (labelled for the RHOAI dashboard)
+#   - hf-token secret and optional dockerhub-pull-secret (from vars/secrets.yml, if set)
+#   - AMD Instinct GPU hardware profile
+#   - AMD AIM serving runtime templates for the dashboard
+#
+# Run after: 02_install_ai_components.yml
+# Usage:     ansible-playbook playbooks/03_setup_openshift_ai.yml
+
+- name: Setup OpenShift AI for AMD AIM Model Deployments
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - ../vars/configuration.yml
+  vars:
+    oc_binary: oc
+    huggingface_token: ""
+    dockerhub_username: ""
+    dockerhub_token: ""
+    ai_workloads_namespace: "{{ ai_namespace }}"
+    rhoai_namespace: "redhat-ods-applications"
+    remote_manifests_dir: "{{ playbook_dir }}/../cluster-config/applications/ai-workloads"
+  environment:
+    KUBECONFIG: "{{ kubeconfig_path }}"
+
+  pre_tasks:
+    - name: Check if vars/secrets.yml exists
+      ansible.builtin.stat:
+        path: "{{ playbook_dir }}/../vars/secrets.yml"
+      register: secrets_file
+
+    - name: Load vars/secrets.yml
+      ansible.builtin.include_vars:
+        file: "{{ playbook_dir }}/../vars/secrets.yml"
+      when: secrets_file.stat.exists
+      no_log: true
+
+  tasks:
+    # =========================================================================
+    # Step 1: Verify OpenShift Cluster Access
+    # =========================================================================
+
+    - name: Verify OpenShift cluster is accessible
+      ansible.builtin.command:
+        cmd: "{{ oc_binary }} whoami"
+      register: oc_whoami
+      changed_when: false
+      failed_when: oc_whoami.rc != 0
+
+    - name: Display current user
+      ansible.builtin.debug:
+        msg: "Connected to cluster as: {{ oc_whoami.stdout }}"
+
+    # =========================================================================
+    # Step 2: Create the ai-workloads namespace
+    # AIM containers run non-root under the default restricted-v2 SCC, so no
+    # anyuid SCC binding or dedicated ServiceAccount is created.
+    # =========================================================================
+
+    # Applied (not 'oc create') so the opendatahub.io/dashboard=true label is
+    # set, also on an existing namespace; without it the project does not
+    # appear in the RHOAI dashboard. Same manifest as guide §6.4 Step 1.
+    - name: Create or update ai-workloads namespace (with RHOAI dashboard label)
+      ansible.builtin.command:
+        cmd: "{{ oc_binary }} apply -f {{ remote_manifests_dir }}/namespace.yaml"
+      register: namespace_apply
+      changed_when: "'unchanged' not in namespace_apply.stdout"
+
+    # =========================================================================
+    # Step 2b: Secrets used by the AIM serving runtimes
+    # =========================================================================
+
+    # Applied with --dry-run=client -o yaml | oc apply, so a re-run updates them.
+    # hf-token is skipped when huggingface_token is empty (only gated models need
+    # it). The serving runtimes reference it with optional: true, so model pods
+    # still start without it.
+    - name: Create or update hf-token secret (Hugging Face token)
+      ansible.builtin.shell: |
+        set -o pipefail
+        oc create secret generic hf-token -n {{ ai_workloads_namespace }} \
+          --from-literal=token="$HF_TOKEN" --dry-run=client -o yaml | oc apply -f -
+      args:
+        executable: /bin/bash
+      environment:
+        HF_TOKEN: "{{ huggingface_token }}"
+      register: hf_secret
+      changed_when: "'unchanged' not in hf_secret.stdout"
+      no_log: true
+      when: huggingface_token | default('') | length > 0
+
+    # Optional: the AIM images are public. Docker Hub credentials only avoid the
+    # anonymous pull rate limit. The secret is linked to the project's default
+    # ServiceAccount (used by the model pods), so no manifest has to reference it.
+    - name: Create or update dockerhub-pull-secret (optional Docker Hub credentials)
+      ansible.builtin.shell: |
+        set -o pipefail
+        oc create secret docker-registry dockerhub-pull-secret -n {{ ai_workloads_namespace }} \
+          --docker-server=docker.io --docker-username="$DH_USER" --docker-password="$DH_TOKEN" \
+          --dry-run=client -o yaml | oc apply -f -
+        oc secrets link default dockerhub-pull-secret --for=pull -n {{ ai_workloads_namespace }}
+      args:
+        executable: /bin/bash
+      environment:
+        DH_USER: "{{ dockerhub_username }}"
+        DH_TOKEN: "{{ dockerhub_token }}"
+      register: pull_secret
+      changed_when: "'unchanged' not in pull_secret.stdout"
+      no_log: true
+      when:
+        - dockerhub_username | default('') | length > 0
+        - dockerhub_token | default('') | length > 0
+
+    - name: Report missing secrets
+      ansible.builtin.debug:
+        msg:
+          - "hf-token:            {{ 'created/updated' if huggingface_token | default('') | length > 0 else 'SKIPPED - set huggingface_token in vars/secrets.yml (needed only for gated models)' }}"
+          - "dockerhub-pull-secret: {{ 'created/updated and linked to the default ServiceAccount' if (dockerhub_username | default('') | length > 0 and dockerhub_token | default('') | length > 0) else 'not set (optional - the AIM images are public; credentials only avoid Docker Hub rate limits)' }}"
+
+    # =========================================================================
+    # Step 3: Add AMD Instinct Hardware Profile
+    # =========================================================================
+
+    - name: Apply AMD Instinct hardware profile (replaces deprecated AcceleratorProfile)
+      ansible.builtin.command:
+        cmd: >
+          {{ oc_binary }} apply -f {{ remote_manifests_dir }}/hardware-profile.yaml
+      register: hardware_profile_result
+
+    - name: Verify AMD Instinct hardware profile was created
+      ansible.builtin.command:
+        cmd: "{{ oc_binary }} get hardwareprofile.infrastructure.opendatahub.io amd-instinct-gpu -n {{ rhoai_namespace }}"
+      register: hardware_profile_check
+      changed_when: false
+
+    - name: Display hardware profile status
+      ansible.builtin.debug:
+        msg: "AMD Instinct hardware profile is configured in RHOAI dashboard"
+
+    # =========================================================================
+    # Step 4: Deploy AMD AIM Serving Runtime Templates
+    # =========================================================================
+
+    - name: Get list of AMD AIM serving runtime templates
+      ansible.builtin.find:
+        paths: "{{ remote_manifests_dir }}/serving-templates"
+        patterns: "amd-aim-*-template.yaml"
+      register: template_files
+
+    - name: Display number of templates found
+      ansible.builtin.debug:
+        msg: "Found {{ template_files.files | length }} AMD AIM serving runtime templates"
+
+    - name: Apply AMD AIM serving runtime templates
+      ansible.builtin.command:
+        cmd: "{{ oc_binary }} apply -f {{ item.path }}"
+      loop: "{{ template_files.files }}"
+      loop_control:
+        label: "{{ item.path | basename }}"
+      register: template_results
+
+    - name: Verify serving runtime templates are available
+      ansible.builtin.command:
+        cmd: "{{ oc_binary }} get template -n {{ rhoai_namespace }} -l opendatahub.io/dashboard=true"
+      register: templates_list
+      changed_when: false
+
+    - name: Display available AMD AIM serving runtime templates
+      ansible.builtin.debug:
+        msg: "{{ templates_list.stdout_lines }}"
+
+    # =========================================================================
+    # Summary
+    # =========================================================================
+
+    - name: Display setup summary
+      ansible.builtin.debug:
+        msg:
+          - "=========================================="
+          - "OpenShift AI Setup Complete!"
+          - "=========================================="
+          - ""
+          - "✅ AMD Instinct hardware profile added to RHOAI dashboard"
+          - "✅ {{ template_files.files | length }} AMD AIM serving runtime templates deployed"
+          - ""
+          - "Available serving runtimes:"
+          - "  - AMD AIM Google Gemma 4 26B A4B IT Runtime (bf16)"
+          - "  - AMD AIM Google Gemma 4 31B IT Runtime (bf16)"
+          - ""
+          - "Next steps:"
+          - "  1. Access RHOAI dashboard: https://rh-ai.<apps-domain> (oc get route data-science-gateway -n openshift-ingress)"
+          - "  2. Navigate to AI hub → Models → Deploy model"
+          - "  3. Model details: model location URI pvc://ai-model-cache"
+          - "  4. Model deployment: project ai-workloads, hardware profile 'AMD Instinct GPU',"
+          - "     and an AMD AIM serving runtime (manual selection)"
+          - "  5. Review and deploy (see guide Section 6.6)"
+          - ""
+          - "=========================================="

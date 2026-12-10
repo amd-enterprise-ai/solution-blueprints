@@ -4,13 +4,13 @@ Copyright © Advanced Micro Devices, Inc., or its affiliates.
 SPDX-License-Identifier: MIT
 -->
 
-# Fintech Fraud Detection
+# FinTech Fraud Detection
 
 ## Overview
 
-![Fintech Fraud Detection UI](ui.png)
+![FinTech Fraud Detection UI](fintech-fraud-detection-blueprint-ui.png)
 
-This blueprint demonstrates a real-time financial transaction fraud detection system running on AMD GPUs in Kubernetes. It combines a Graph Neural Network (GNN) and an XGBoost ensemble with a deterministic rules engine to score transactions and classify them as legitimate, requiring review, or fraudulent. A streaming demo UI replays a prepared transaction dataset in the browser at configurable speed, showing live fraud decisions, metrics, and financial impact totals.
+This blueprint demonstrates a real-time financial transaction fraud detection system running on AMD Instinct GPUs in Kubernetes. It combines a Graph Neural Network (GNN) and an XGBoost ensemble with a deterministic rules engine to score transactions and classify them as legitimate, requiring review, or fraudulent. A streaming demo UI replays a prepared transaction dataset in the browser at configurable speed, showing live fraud decisions, metrics, and financial impact totals.
 
 The system is trained and evaluated on the [IEEE-CIS Fraud Detection dataset](https://www.kaggle.com/competitions/ieee-fraud-detection/data) (590,540 transactions with a temporal 80/20 train/validation split by `TransactionDT`).
 
@@ -21,7 +21,7 @@ AMD Solution Blueprints are packaged as [helm charts](https://helm.sh/) for depl
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="architecture-diagram-light-scheme.png">
   <source media="(prefers-color-scheme: dark)" srcset="architecture-diagram-dark-scheme.png">
-  <img alt="Fintech Fraud Detection Architecture: middleware receives traffic and streams scored transactions to the browser; a FastAPI backend orchestrates a rules engine and dispatches to BentoML GNN and XGBoost services running on AMD GPUs." src="architecture-diagram-light-scheme.png">
+  <img alt="Fintech Fraud Detection Architecture: middleware receives traffic and streams scored transactions to the browser; a FastAPI backend orchestrates a rules engine and dispatches to a BentoML service serving the GNN and XGBoost models." src="architecture-diagram-light-scheme.png">
 </picture>
 
 External traffic reaches the middleware on port 8080 via `kubectl port-forward` or a Gateway API HTTPRoute (when `http_route.enabled=true`).
@@ -30,8 +30,7 @@ External traffic reaches the middleware on port 8080 via `kubectl port-forward` 
 
 | Component | Folder | Role |
 |---|---|---|
-| **GNN Service** | `backend/gnn/` | BentoML service running on AMD GPU. Accepts raw transaction features and graph edge context, returns fraud logits and embeddings. Exposed at `:3000`. |
-| **XGBoost Service** | `backend/xgb/` | BentoML service running on AMD GPU. Accepts raw features and GNN embeddings, returns calibrated fraud probabilities. Exposed at `:3001`. |
+| **Model Service** | `backend/models/` | BentoML service serving both models on one AMD GPU. `POST /models/fraud-gnn/infer` accepts raw transaction features and graph edge context and returns fraud logits and embeddings; `POST /models/fraud-xgb/infer` accepts raw features and GNN embeddings and returns calibrated fraud probabilities. Exposed at `:3000`. |
 | **Backend Orchestrator** | `backend/` | FastAPI service. Runs the rules engine first, then dispatches to GNN and/or XGBoost depending on the scoring mode. Exposes `GET /health`, `POST /score`, `POST /score/batch`. Runs at `:8000`. |
 | **Middleware** | `middleware/` | FastAPI service. Downloads and holds the transaction dataset in memory, streams scored rows to the browser via Server-Sent Events, and exposes stream control endpoints (start/pause/stop). Runs at `:8080`. |
 | **Frontend** | `frontend/` | React + TypeScript UI built with Vite, served as static files from the middleware container. Shows a live transaction feed, per-rule breakdowns, and financial impact metrics. |
@@ -47,15 +46,15 @@ External traffic reaches the middleware on port 8080 via `kubectl port-forward` 
 
 ## Getting Started
 
-This is a quick start guide on how to deploy the blueprint. For advanced options, such as providing a Hugging Face token, or overriding storage classes, see [Deploying Solution Blueprints with Helm](https://enterprise-ai.docs.amd.com/en/latest/solution-blueprints/deployment.html) or explore the [advanced deployment guide](./DEPLOYMENT.md).
+This is a quick start guide on how to deploy the blueprint. For advanced options, such as running the models on GPU or overriding storage classes, see [Deploying Solution Blueprints with Helm](https://enterprise-ai.docs.amd.com/en/latest/solution-blueprints/deployment.html) or explore the [advanced deployment guide](./DEPLOYMENT.md).
 
 ### Prerequisites
 
 - [kubectl](https://kubernetes.io/docs/tasks/tools/): Installed and configured to communicate with the cluster
 - [Helm](https://helm.sh/docs/intro/install/) 3.16 – 4.2.0: Installed on your local machine
-- **Kubernetes cluster** with at least 2 AMD GPUs (ROCm 7.1.1+) and the AMD GPU device plugin installed
-- A default **StorageClass** that can provision `ReadWriteOnce` volumes (9 Gi total across three PVCs)
-- A **Hugging Face token** (Read access) — see [DEPLOYMENT.md](DEPLOYMENT.md#hugging-face-token) for the repositories to access and the Secret to create
+- A **Kubernetes cluster** with **1 AMD GPU** (ROCm 7.1.1+) and the AMD GPU device plugin installed
+- A default **StorageClass** that can provision `ReadWriteOnce` volumes (5 Gi total across two PVCs)
+- **Outbound HTTPS** to `huggingface.co`, so the initContainers can fetch the model artifacts and demo dataset on first start. No token or Secret is needed; both repositories are public.
 
 #### System Requirements
 
@@ -63,16 +62,18 @@ This blueprint can be deployed on **AMD Instinct**. The blueprint requires the f
 
 | Resource | Requirement |
 |---|---|
-| AMD GPUs | **2** (one for GNN service, one for XGBoost service) |
+| AMD GPUs | **1** (both models are served from a single device) |
 | GPU type | AMD ROCm-capable GPU (validated with ROCm 7.1.1) |
 | Kubernetes | 1.26+ with the AMD GPU device plugin (`amd.com/gpu` resource) |
-| CPU | 8+ cores recommended across all pods |
-| Memory | 18+ Gi total (GNN: 8 Gi, XGB: 4 Gi, Backend: 4 Gi, Middleware: 2 Gi) |
-| Storage | 9+ Gi across three PVCs (GNN artifacts: 4 Gi, XGB artifacts: 4 Gi, transaction data: 1 Gi) |
+| CPU | 2+ cores across all pods (1.95 requested) |
+| Memory | 7+ Gi total (Models: 4 Gi, Backend: 1 Gi, Middleware: 2 Gi) |
+| Storage | 5+ Gi across two PVCs (model artifacts: 4 Gi, transaction data: 1 Gi) |
 | StorageClass | A default StorageClass that supports `ReadWriteOnce` |
 | Network | Outbound HTTPS to `huggingface.co` (initContainers download artifacts on first start) |
+| Secrets | None |
 
-> The GNN and XGBoost services will not schedule without an AMD GPU. If GPUs are unavailable, remove the `amd.com/gpu: "1"` resource requests in `values.yaml` to allow CPU-only scheduling — inference will be significantly slower.
+> Set `gpu.enabled=false` to run both models on CPU and schedule without an AMD GPU.
+> See [DEPLOYMENT.md](DEPLOYMENT.md#gpu-support-amd-rocm).
 
 ### Deployment
 
@@ -80,12 +81,11 @@ For advanced deployment options, explore the [advanced deployment guide](./DEPLO
 
 Find the deployment command below. Note: You can create a namespace using `kubectl create namespace <my-namespace>`.
 
-This blueprint downloads its model artifacts and transaction data from Hugging Face at startup. Create the `hf-token` secret before deploying, see [DEPLOYMENT.md](DEPLOYMENT.md#hugging-face-token) for details.
+This blueprint downloads its model artifacts and transaction data from two public Hugging Face repositories at startup, so no Secret is needed. See [DEPLOYMENT.md](DEPLOYMENT.md#hugging-face-artifacts) for the repositories involved.
 
 ```bash
 name="my-deployment"
 namespace="my-namespace"
-kubectl create secret generic hf-token --from-literal=hf-token=<YOUR_HF_TOKEN> -n $namespace
 
 helm template $name oci://registry-1.docker.io/amdenterpriseai/aimsb-fintech-fraud-detection \
   | kubectl apply -f - -n $namespace
@@ -120,14 +120,14 @@ helm template $name oci://registry-1.docker.io/amdenterpriseai/aimsb-fintech-fra
 
 ### Throughput and Latency
 
-Measured on the reference cluster (AMD ROCm-capable GPU) via the `/score/batch` endpoint with 5 000 transactions from the IEEE-CIS dataset (3-run average):
+Batch figures, measured on the reference cluster via the `/score/batch` endpoint with 5 000 transactions from the IEEE-CIS dataset (3-run average):
 
 | Mode | Throughput | Avg latency / tx | Notes |
 |---|---|---|---|
 | `gnn_only` | ~600 tx/s | ~1.7 ms | GNN softmax head only |
 | `xgb_ensemble` | ~570 tx/s | ~1.7 ms | GNN embeddings → XGBoost; highest accuracy |
 
-**Does the streaming UI affect throughput?** No. The live demo UI streams pre-scored rows from the middleware at a configurable replay rate (default 750 ms between rows) and calls the backend `/score` endpoint one transaction at a time on behalf of the stream. It runs independently of the `/score/batch` endpoint and does not compete for GPU resources at scale. For high-volume production use, send requests directly to `/score/batch` and ignore the streaming demo.
+These are batched figures and do not describe the live stream. The streaming UI calls `/score` one transaction at a time, which costs on the order of 100 ms per transaction end to end, against a default replay rate of 750 ms between rows. For high-volume use, send requests directly to `/score/batch`.
 
 > These numbers were measured through a `kubectl port-forward` tunnel and include round-trip network overhead. Direct cluster-to-service throughput will be higher.
 
@@ -182,6 +182,32 @@ env_vars.backend.XGB_API_TOKEN
 After deployment, port-forward to the middleware and open `http://localhost:8080` in a browser. Click **▶ Start** on the Live tab. Transactions from the IEEE-CIS validation split are replayed at ~750 ms each. The top panel shows a live feed with per-transaction decisions (`NOT_FRAUD` / `REVIEW` / `FRAUD`). The metrics panel accumulates accuracy %, missed fraud dollar value, and false positive dollar value as the stream runs.
 
 Rule firings are shown alongside each transaction. For example, a transaction matching R005 (duplicate transaction ID) is blocked immediately without invoking GNN or XGBoost.
+
+### Preset test transactions
+
+The **Try a transaction** panel on the Live tab holds four preset scenarios — an ordinary
+purchase, a high-risk profile, a credit card at a risky hour, and a new but busy card.
+Selecting one sends it to the middleware's `POST /transaction/score`, and the result opens
+in the same drawer the streamed rows use, showing the score, the decision and any rules it
+triggered. Each preset carries its own field values, so it can be submitted at any time and
+in any order, with or without the stream running.
+
+Preset transactions are scored with `record=false`: they are evaluated against the current
+velocity history and GNN rolling graph without being added to either. Submitting the same
+preset twice returns the same score, and the replayed stream is unaffected.
+
+The endpoint accepts any subset of the IEEE-CIS fields. Only `TransactionAmt` is required
+and it must be greater than zero; anything else is imputed by the backend.
+
+```bash
+# Requires port-forward to the middleware on :8080
+curl -X POST http://localhost:8080/transaction/score \
+  -H "Content-Type: application/json" \
+  -d '{"TransactionAmt": 820.0, "ProductCD": "C", "card1": 15885, "C1": 22}'
+```
+
+To score a transaction that *should* join the rolling state, call the backend's `/score`
+directly, which defaults to `record=true`.
 
 ### Batch evaluation
 

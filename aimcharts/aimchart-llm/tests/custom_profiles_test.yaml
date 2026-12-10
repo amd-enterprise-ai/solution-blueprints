@@ -1,0 +1,32 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+suite: custom profiles
+templates:
+  - configmap.yml
+tests:
+  - it: should render no ConfigMap without custom profiles
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: should render the custom profiles as a complete ConfigMap
+    set:
+      customProfiles:
+        my-profile.yaml:
+          aim_id: meta-llama/Llama-3.3-70B-Instruct
+          engine_args:
+            max-model-len: 131072
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: ConfigMap
+      - isAPIVersion:
+          of: v1
+      - exists:
+          path: data["my-profile.yaml"]
+      - matchRegex:
+          path: data["my-profile.yaml"]
+          pattern: "max-model-len: 131072"

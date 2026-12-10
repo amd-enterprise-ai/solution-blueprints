@@ -1,0 +1,323 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+---
+# Teardown LVMS (Logical Volume Manager Storage) and clean up resources
+#
+# Usage:
+#   ansible-playbook playbooks/uninstall_lvms_storage.yml
+# Normally run through playbooks/uninstall_model_storage.yml (model_storage_backend: lvms).
+#
+# What this playbook does:
+#   1. Deletes PVC for AI model cache
+#   2. Deletes LVMCluster
+#   3. Uninstalls LVMS Operator
+#   4. Optionally deletes ai-workloads namespace
+#
+# WARNING: This will delete all model cache data stored on LVMS volumes
+
+- name: Teardown LVMS Storage
+  hosts: localhost
+  become: false
+  vars_files:
+    - ../vars/configuration.yml
+    - ../vars/versions.yml
+  environment:
+    KUBECONFIG: "{{ kubeconfig_path }}"
+  vars:
+    delete_ai_namespace: false  # Set to true to delete the ai-workloads namespace
+
+  tasks:
+    - name: Display teardown plan
+      debug:
+        msg:
+          - "=============================================="
+          - "LVMS Storage Teardown"
+          - "=============================================="
+          - ""
+          - "This will remove:"
+          - "  - PVC: {{ ai_model_cache_pvc_name }} ({{ ai_namespace }})"
+          - "  - LVMCluster: lvms-cluster"
+          - "  - LVMS Operator subscription and CSV"
+          - "  - StorageClass: lvms-{{ lvms_device_class_name }}"
+          - "{{ '  - Namespace: ' + ai_namespace if delete_ai_namespace else '' }}"
+          - ""
+          - "⚠️  WARNING: All model cache data will be lost!"
+          - ""
+          - "Kubeconfig: {{ kubeconfig_path }}"
+
+    - name: Pause for confirmation
+      pause:
+        seconds: 10
+        prompt: |
+
+          ⚠️  This will delete all LVMS storage resources and data.
+          Press Ctrl+C to abort, or wait 10 seconds to continue...
+      when: not (skip_confirm | default(false) | bool)
+
+    # ========================================================================
+    # Guard: refuse to remove the StorageClass while other workloads use it
+    # ========================================================================
+    - name: List PVCs of other workloads on the LVMS StorageClasses
+      shell: |
+        set -o pipefail
+        oc get pvc -A -o json | jq -r '.items[]
+          | select(.spec.storageClassName=="lvms-{{ lvms_device_class_name }}"
+                   or .spec.storageClassName=="{{ extra_storage_class | default('') or '__none__' }}")
+          | select(.metadata.name != "{{ ai_model_cache_pvc_name }}" or .metadata.namespace != "{{ ai_namespace }}")
+          | "\(.metadata.namespace)/\(.metadata.name)"'
+      args:
+        executable: /bin/bash
+      register: other_pvcs
+      changed_when: false
+      until: other_pvcs.rc == 0 and (other_pvcs.stdout | trim == '' or (force_lvms_removal | default(false) | bool))
+      retries: 12
+      delay: 10
+      failed_when: other_pvcs.rc != 0
+
+    - name: Stop if other PVCs use the LVMS StorageClass
+      fail:
+        msg: |
+          These PVCs also use the LVMS storage (lvms-{{ lvms_device_class_name }}{{ ', ' + extra_storage_class if extra_storage_class | default('') else '' }}) and would lose their data:
+          {{ other_pvcs.stdout }}
+          Remove those workloads first (for example run the 'components' part of destroy.sh before 'storage'),
+          or re-run with -e force_lvms_removal=true.
+      when:
+        - other_pvcs.stdout | trim != ''
+        - not (force_lvms_removal | default(false) | bool)
+
+    # ========================================================================
+    # Step 1: Delete test pods if any
+    # ========================================================================
+    - name: Delete test pod if exists
+      command: oc delete pod lvms-test -n {{ ai_namespace }} --ignore-not-found
+      changed_when: false
+      ignore_errors: yes
+
+    # ========================================================================
+    # Step 2: Delete PVC
+    # ========================================================================
+    - name: Check if PVC exists
+      shell: |
+        oc get pvc {{ ai_model_cache_pvc_name }} -n {{ ai_namespace }} \
+          -o jsonpath='{.metadata.name}' 2>/dev/null || echo ""
+      register: pvc_check
+      changed_when: false
+
+    - name: Get pods using the PVC
+      shell: |
+        oc get pods -n {{ ai_namespace }} \
+          -o json | jq -r '.items[] | select(.spec.volumes[]?.persistentVolumeClaim.claimName=="{{ ai_model_cache_pvc_name }}") | .metadata.name' 2>/dev/null || echo ""
+      register: pods_using_pvc
+      changed_when: false
+      when: pvc_check.stdout != ""
+
+    - name: Display pods using PVC
+      debug:
+        msg:
+          - "Pods using {{ ai_model_cache_pvc_name }} PVC:"
+          - "{{ pods_using_pvc.stdout_lines }}"
+      when: pvc_check.stdout != "" and pods_using_pvc.stdout != ""
+
+    - name: Warn about active pods
+      debug:
+        msg:
+          - "⚠️  WARNING: {{ pods_using_pvc.stdout_lines | length }} pod(s) are using this PVC"
+          - "   Deleting PVC will cause these pods to fail"
+      when: pvc_check.stdout != "" and pods_using_pvc.stdout != ""
+
+    - name: Delete PersistentVolumeClaim
+      command: oc delete pvc {{ ai_model_cache_pvc_name }} -n {{ ai_namespace }} --wait=false
+      when: pvc_check.stdout != ""
+      register: pvc_delete
+      changed_when: true
+
+    - name: Wait for PVC deletion
+      shell: |
+        oc get pvc {{ ai_model_cache_pvc_name }} -n {{ ai_namespace }} 2>/dev/null || echo "Deleted"
+      register: pvc_delete_check
+      until: "'Deleted' in pvc_delete_check.stdout"
+      retries: 30
+      delay: 5
+      changed_when: false
+      when: pvc_check.stdout != ""
+
+    - name: Display PVC deletion status
+      debug:
+        msg: "✅ PVC {{ ai_model_cache_pvc_name }} deleted"
+      when: pvc_check.stdout != ""
+
+    # ========================================================================
+    # Step 3: Delete LVMCluster
+    # ========================================================================
+    - name: Check if LVMCluster exists
+      shell: |
+        oc get lvmcluster lvms-cluster -n {{ lvms_namespace }} \
+          -o jsonpath='{.metadata.name}' 2>/dev/null || echo ""
+      register: lvmcluster_check
+      changed_when: false
+
+    - name: Delete LVMCluster
+      command: oc delete lvmcluster lvms-cluster -n {{ lvms_namespace }} --wait=false
+      when: lvmcluster_check.stdout != ""
+      register: lvmcluster_delete
+      changed_when: true
+
+    - name: Wait for LVMCluster deletion
+      shell: |
+        oc get lvmcluster lvms-cluster -n {{ lvms_namespace }} 2>/dev/null || echo "Deleted"
+      register: lvmcluster_delete_check
+      until: "'Deleted' in lvmcluster_delete_check.stdout"
+      retries: 60
+      delay: 5
+      changed_when: false
+      when: lvmcluster_check.stdout != ""
+
+    - name: Display LVMCluster deletion status
+      debug:
+        msg: "✅ LVMCluster lvms-cluster deleted"
+      when: lvmcluster_check.stdout != ""
+
+    # ========================================================================
+    # Step 4: Delete LVMS Operator Subscription
+    # ========================================================================
+    - name: Check if LVMS subscription exists
+      shell: |
+        oc get subscription lvms-operator -n {{ lvms_namespace }} \
+          -o jsonpath='{.metadata.name}' 2>/dev/null || echo ""
+      register: sub_check
+      changed_when: false
+
+    - name: Delete LVMS Operator Subscription
+      command: oc delete subscription lvms-operator -n {{ lvms_namespace }}
+      when: sub_check.stdout != ""
+      register: sub_delete
+      changed_when: true
+
+    - name: Display subscription deletion status
+      debug:
+        msg: "✅ LVMS Operator subscription deleted"
+      when: sub_check.stdout != ""
+
+    # ========================================================================
+    # Step 5: Delete LVMS Operator CSV
+    # ========================================================================
+    - name: Get LVMS Operator CSV name
+      shell: |
+        oc get csv -n {{ lvms_namespace }} \
+          -l operators.coreos.com/lvms-operator.{{ lvms_namespace }} \
+          -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || echo ""
+      register: csv_name
+      changed_when: false
+
+    - name: Delete LVMS Operator CSV
+      command: oc delete csv {{ csv_name.stdout }} -n {{ lvms_namespace }}
+      when: csv_name.stdout != ""
+      register: csv_delete
+      changed_when: true
+
+    - name: Display CSV deletion status
+      debug:
+        msg: "✅ LVMS Operator CSV deleted"
+      when: csv_name.stdout != ""
+
+    # ========================================================================
+    # Step 6: Delete StorageClass
+    # ========================================================================
+    - name: Check if StorageClass exists
+      shell: |
+        oc get storageclass lvms-{{ lvms_device_class_name }} \
+          -o jsonpath='{.metadata.name}' 2>/dev/null || echo ""
+      register: sc_check
+      changed_when: false
+
+    - name: Delete LVMS StorageClass
+      command: oc delete storageclass lvms-{{ lvms_device_class_name }}
+      when: sc_check.stdout != ""
+      register: sc_delete
+      changed_when: true
+      ignore_errors: yes  # May be auto-deleted by operator
+
+    - name: Display StorageClass deletion status
+      debug:
+        msg: "✅ StorageClass lvms-{{ lvms_device_class_name }} deleted"
+      when: sc_check.stdout != ""
+
+    # The LVMS operator does not own the extra class (created by 04_setup_model_storage.yml),
+    # so remove it here. The label selector leaves a class of the same name alone if this
+    # blueprint did not create it.
+    - name: Delete extra StorageClass {{ extra_storage_class }}
+      command: >
+        oc delete storageclass -l app.kubernetes.io/managed-by=redhat-openshiftai-blueprint
+        --ignore-not-found=true
+      register: extra_sc_delete
+      changed_when: "'deleted' in extra_sc_delete.stdout"
+
+    # ========================================================================
+    # Step 7: Delete OperatorGroup
+    # ========================================================================
+    - name: Delete LVMS OperatorGroup
+      command: oc delete operatorgroup openshift-storage-operatorgroup -n {{ lvms_namespace }}
+      register: og_delete
+      changed_when: true
+      ignore_errors: yes
+
+    # ========================================================================
+    # Step 8: Optionally delete ai-workloads namespace
+    # ========================================================================
+    - name: Delete ai-workloads namespace
+      command: oc delete namespace {{ ai_namespace }} --wait=false
+      when: delete_ai_namespace | bool
+      register: ns_delete
+      changed_when: true
+
+    - name: Display namespace deletion status
+      debug:
+        msg: "✅ Namespace {{ ai_namespace }} deleted"
+      when: delete_ai_namespace | bool
+
+    - name: Display namespace preservation notice
+      debug:
+        msg:
+          - "ℹ️  Namespace {{ ai_namespace }} preserved (delete_ai_namespace=false)"
+          - "   To delete it, run with: -e delete_ai_namespace=true"
+      when: not (delete_ai_namespace | bool)
+
+    # ========================================================================
+    # Step 9: Wait for LVMS pods to terminate
+    # ========================================================================
+    - name: Wait for LVMS pods to terminate
+      shell: |
+        oc get pods -n {{ lvms_namespace }} --no-headers 2>/dev/null | wc -l
+      register: lvms_pods
+      until: lvms_pods.stdout | int == 0
+      retries: 30
+      delay: 5
+      changed_when: false
+      ignore_errors: yes
+
+    # ========================================================================
+    # Summary
+    # ========================================================================
+    - name: Display teardown summary
+      debug:
+        msg:
+          - ""
+          - "=============================================="
+          - "LVMS Storage Teardown Complete"
+          - "=============================================="
+          - ""
+          - "Removed:"
+          - "  ✅ PVC: {{ ai_model_cache_pvc_name }}"
+          - "  ✅ LVMCluster: lvms-cluster"
+          - "  ✅ LVMS Operator subscription and CSV"
+          - "  ✅ StorageClass: lvms-{{ lvms_device_class_name }} (removed with the LVMCluster)"
+          - "{{ '  ✅ StorageClass: ' + extra_storage_class if 'deleted' in (extra_sc_delete.stdout | default('')) else '' }}"
+          - "{{ '  ✅ Namespace: ' + ai_namespace if delete_ai_namespace else '  ℹ️  Namespace: ' + ai_namespace + ' (preserved)' }}"
+          - ""
+          - "Note: The openshift-storage namespace is preserved."
+          - "      Delete manually if needed: oc delete namespace {{ lvms_namespace }}"
+          - ""
+          - "To switch back to NFS storage, run:"
+          - "  ansible-playbook playbooks/setup_nfs_on_host.yml "

@@ -4,9 +4,9 @@ Copyright © Advanced Micro Devices, Inc., or its affiliates.
 SPDX-License-Identifier: MIT
 -->
 
-# Fintech Fraud Detection
+# FinTech Fraud Detection
 
-Real-time financial transaction fraud detection system deployed on AMD GPUs in Kubernetes. Each transaction is scored through a three-stage pipeline: a configurable rules engine applies deterministic fraud rules, a three-layer GraphSAGE Graph Neural Network extracts relational features from a transaction graph built on shared card and identity keys, and an XGBoost classifier combines tabular features with GNN embeddings to produce a final fraud probability. Both ML models are exported as ONNX artifacts and served via BentoML with ROCm GPU acceleration. A FastAPI backend orchestrates scoring and a React streaming frontend replays the IEEE-CIS dataset at configurable speed, displaying live fraud decisions, rule matches, escalations, and financial impact metrics.
+Real-time financial transaction fraud detection system deployed on AMD Instinct GPUs in Kubernetes. Each transaction is scored through a three-stage pipeline: a configurable rules engine applies deterministic fraud rules, a three-layer GraphSAGE Graph Neural Network extracts relational features from a transaction graph built on shared card and identity keys, and an XGBoost classifier combines tabular features with GNN embeddings to produce a final fraud probability. Both ML models are served from a single AMD GPU by one BentoML service, with a CPU fallback. A FastAPI backend orchestrates scoring and a React streaming frontend replays the IEEE-CIS dataset at configurable speed, displaying live fraud decisions, rule matches, escalations, and financial impact metrics.
 
 ## Documentation
 

@@ -1,0 +1,82 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+{{/*
+The web UI: nginx serving the built single-page app and proxying the agent
+gateway. It holds no state and needs no GPU, so it is an ordinary Deployment
+with a RollingUpdate strategy and can be scaled freely.
+*/}}
+{{- if .Values.ui.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "cofolding.componentName" (dict "root" . "component" "ui") }}
+  labels:
+    {{- include "cofolding.labels" (dict "root" . "component" "ui") | nindent 4 }}
+spec:
+  replicas: {{ .Values.ui.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "cofolding.selectorLabels" (dict "root" . "component" "ui") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "cofolding.labels" (dict "root" . "component" "ui") | nindent 8 }}
+    spec:
+      {{- include "cofolding.imagePullSecrets" . | nindent 6 }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: ui
+          image: {{ include "cofolding.image" (dict "root" . "repository" .Values.ui.repository) | quote }}
+          imagePullPolicy: {{ .Values.images.pullPolicy | quote }}
+          ports:
+            - name: http
+              containerPort: {{ include "cofolding.containerPort" (dict "component" "ui") }}
+          env:
+            # nginx renders its config from a template at start-up, so the
+            # gateway Service name reaches the proxy through this variable
+            # rather than being baked into the image.
+            - name: AGENT_UPSTREAM
+              value: {{ printf "%s:80" (include "cofolding.componentName" (dict "root" . "component" "agent")) | quote }}
+            {{- if .Values.agent.web.tokenSecretRef.name }}
+            # The proxy adds the gateway access token to every request it forwards.
+            - name: AGENT_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.agent.web.tokenSecretRef.name }}
+                  key: {{ required "agent.web.tokenSecretRef.key is required with a name" .Values.agent.web.tokenSecretRef.key }}
+            {{- end }}
+          resources:
+            {{- include "cofolding.resources" .Values.ui | nindent 12 }}
+          # Only nginx's own health is probed. The gateway has a much longer
+          # start-up than nginx, and a UI that is up can at least explain that
+          # the agent is not ready yet.
+          readinessProbe:
+            httpGet:
+              path: /nginx-health
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /nginx-health
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 20
+            timeoutSeconds: 3
+          volumeMounts:
+            # nginx writes its cache and pid under /var; the rest of the
+            # filesystem can stay read-only.
+            - name: nginx-cache
+              mountPath: /var/cache/nginx
+            - name: nginx-run
+              mountPath: /var/run
+      volumes:
+        - name: nginx-cache
+          emptyDir: {}
+        - name: nginx-run
+          emptyDir: {}
+{{- end }}

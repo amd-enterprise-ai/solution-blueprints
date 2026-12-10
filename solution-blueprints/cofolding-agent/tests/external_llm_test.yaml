@@ -1,0 +1,215 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# The agent reaches its LLM through the URL helper of the aimchart-llm subchart.
+# This suite pins that URL for an external LLM, the subchart resources that
+# must disappear in that case, and the way the API key reaches the agent.
+suite: external llm
+templates:
+  - templates/agent-deployment.yaml
+  - templates/configmap-mcp.yaml  # included by the agent deployment checksum
+  - templates/secret.yaml
+  - charts/llm/templates/deployment.yml
+  - charts/llm/templates/service.yml
+release:
+  name: rel
+tests:
+  - it: should dial the in-cluster llm service by default
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: REINVENT4_AGENT_BASE_URL
+            value: http://llm-rel/v1
+        template: templates/agent-deployment.yaml
+      - equal:
+          path: metadata.name
+          value: llm-rel
+        template: charts/llm/templates/service.yml
+      - equal:
+          path: metadata.name
+          value: llm-rel
+        template: charts/llm/templates/deployment.yml
+
+  - it: should append /v1 to an external URL
+    set:
+      llm.existingService: https://llm.example.com
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: REINVENT4_AGENT_BASE_URL
+            value: https://llm.example.com/v1
+        template: templates/agent-deployment.yaml
+
+  - it: should not double the /v1 suffix of an external URL
+    set:
+      llm.existingService: https://llm.example.com/v1
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: REINVENT4_AGENT_BASE_URL
+            value: https://llm.example.com/v1
+        template: templates/agent-deployment.yaml
+
+  - it: should prefix a bare service name with http
+    set:
+      llm.existingService: my-llm
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: REINVENT4_AGENT_BASE_URL
+            value: http://my-llm/v1
+        template: templates/agent-deployment.yaml
+
+  - it: should render no llm deployment or service for an external llm
+    set:
+      llm.existingService: https://llm.example.com
+    asserts:
+      - hasDocuments:
+          count: 0
+        template: charts/llm/templates/deployment.yml
+      - hasDocuments:
+          count: 0
+        template: charts/llm/templates/service.yml
+      - hasDocuments:
+          count: 1
+        template: templates/agent-deployment.yaml
+
+  - it: should read the api key from the referenced secret
+    set:
+      llm.existingService: https://llm.example.com
+      agent.apiKeySecretRef:
+        name: llm-key
+        key: token
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: REINVENT4_AGENT_API_KEY
+            valueFrom:
+              secretKeyRef:
+                name: llm-key
+                key: token
+        template: templates/agent-deployment.yaml
+
+  - it: should read the api key of the llm from the chart secret
+    set:
+      llm.existingService: https://llm.example.com
+      llm.apiKey: llm-plain
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: REINVENT4_AGENT_API_KEY
+            valueFrom:
+              secretKeyRef:
+                name: aimsb-cofolding-agent-rel-llm
+                key: api-key
+        template: templates/agent-deployment.yaml
+      - equal:
+          path: stringData.api-key
+          value: llm-plain
+        template: templates/secret.yaml
+
+  - it: should read the api key from the secret referenced by llm
+    set:
+      llm.existingService: https://llm.example.com
+      llm.apiKeySecretRef:
+        name: llm-ref
+        key: tok
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: REINVENT4_AGENT_API_KEY
+            valueFrom:
+              secretKeyRef:
+                name: llm-ref
+                key: tok
+        template: templates/agent-deployment.yaml
+      - hasDocuments:
+          count: 0
+        template: templates/secret.yaml
+
+  - it: should prefer the agent secret reference over the llm key
+    set:
+      llm.existingService: https://llm.example.com
+      llm.apiKey: llm-plain
+      agent.apiKeySecretRef:
+        name: agent-ref
+        key: tok
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: REINVENT4_AGENT_API_KEY
+            valueFrom:
+              secretKeyRef:
+                name: agent-ref
+                key: tok
+        template: templates/agent-deployment.yaml
+      - hasDocuments:
+          count: 0
+        template: templates/secret.yaml
+
+  - it: should store the agent key in the secret when both plain keys are set
+    set:
+      llm.existingService: https://llm.example.com
+      llm.apiKey: llm-plain
+      agent.apiKey: agent-plain
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: REINVENT4_AGENT_API_KEY
+            valueFrom:
+              secretKeyRef:
+                name: aimsb-cofolding-agent-rel-llm
+                key: api-key
+        template: templates/agent-deployment.yaml
+      - equal:
+          path: stringData.api-key
+          value: agent-plain
+        template: templates/secret.yaml
+
+  - it: should use a placeholder api key by default
+    set:
+      llm.existingService: https://llm.example.com
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: REINVENT4_AGENT_API_KEY
+            value: not-required
+        template: templates/agent-deployment.yaml
+      - hasDocuments:
+          count: 0
+        template: templates/secret.yaml
+
+  - it: should render an extra env entry given as a map as a secret reference
+    set:
+      agent.extraEnv:
+        LLM_GATEWAY_KEY:
+          name: gw
+          key: key
+        LLM_GATEWAY_REGION: eu
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: LLM_GATEWAY_KEY
+            valueFrom:
+              secretKeyRef:
+                name: gw
+                key: key
+        template: templates/agent-deployment.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: LLM_GATEWAY_REGION
+            value: eu
+        template: templates/agent-deployment.yaml

@@ -1,0 +1,275 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+---
+# Uninstall Storage Components
+#
+# Removes storage components for clean reinstallation:
+#   - Local container registry (if deployed)
+#   - NFS server provisioner
+#   - Associated PVCs and namespaces
+#
+# WARNING: This will delete all data stored in NFS and registry!
+#
+# Use Case: Version upgrades or storage reconfiguration
+#   1. Run: ansible-playbook playbooks/uninstall_storage.yml --ask-become-pass
+#   2. Run: ansible-playbook playbooks/05_install_storage.yml --ask-become-pass
+#
+# Usage:
+#   ansible-playbook playbooks/uninstall_storage.yml --ask-become-pass
+#
+# Options:
+#   -e skip_confirmation=true       # Skip confirmation prompt
+#   -e keep_pvcs=true               # Keep PVCs (data preserved)
+#   -e uninstall_registry=true      # Uninstall registry (default: true)
+#   -e uninstall_nfs=true           # Uninstall NFS (default: true)
+
+- name: Uninstall Storage Components
+  hosts: gpu_nodes
+  become: yes
+  gather_facts: yes
+  vars_files:
+    - ../vars/versions.yml
+    - ../vars/configuration.yml
+  vars:
+    skip_confirmation: false
+    keep_pvcs: false
+    uninstall_registry: true
+    uninstall_nfs: true
+
+  tasks:
+    - name: Display uninstall plan
+      debug:
+        msg:
+          - "Storage Uninstall Plan:"
+          - "  - Uninstall registry: {{ uninstall_registry }}"
+          - "  - Uninstall NFS: {{ uninstall_nfs }}"
+          - "  - Keep PVCs: {{ keep_pvcs }}"
+          - ""
+          - "WARNING: This will delete stored data unless keep_pvcs=true!"
+
+    - name: Pause for confirmation
+      pause:
+        prompt: "Press ENTER to continue with storage uninstall, or Ctrl+C to abort"
+      when: not (skip_confirmation | default(false) | bool)
+
+    - name: Uninstall local registry
+      block:
+        - name: Delete registry deployment
+          shell: kubectl delete deployment registry -n {{ registry_namespace | default('registry') }} --ignore-not-found --timeout=60s
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          ignore_errors: yes
+
+        - name: Delete registry service
+          shell: kubectl delete service registry -n {{ registry_namespace | default('registry') }} --ignore-not-found
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          ignore_errors: yes
+
+        - name: Delete registry PVC
+          shell: kubectl delete pvc registry-storage -n {{ registry_namespace | default('registry') }} --ignore-not-found --timeout=60s
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          when: not keep_pvcs
+          ignore_errors: yes
+
+        - name: Wait for registry pods to terminate
+          shell: kubectl wait --for=delete pod -l app=registry -n {{ registry_namespace | default('registry') }} --timeout=60s
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          ignore_errors: yes
+
+        - name: Delete registry namespace
+          shell: |
+            kubectl delete namespace {{ registry_namespace | default('registry') }} --timeout=60s || true
+            # If namespace stuck, remove finalizers
+            kubectl get namespace {{ registry_namespace | default('registry') }} -o json 2>/dev/null | \
+              jq '.spec.finalizers = []' | \
+              kubectl replace --raw "/api/v1/namespaces/{{ registry_namespace | default('registry') }}/finalize" -f - 2>/dev/null || true
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          when: not keep_pvcs
+          ignore_errors: yes
+
+        - name: Remove registry from /etc/hosts
+          lineinfile:
+            path: /etc/hosts
+            regexp: 'registry\.{{ registry_namespace | default("registry") }}\.svc\.cluster\.local'
+            state: absent
+
+        - name: Remove K3S registry configuration
+          file:
+            path: /etc/rancher/k3s/registries.yaml
+            state: absent
+          when: kubernetes_distribution | default('k3s') == 'k3s'
+
+        - name: Restart K3S to apply registry config removal
+          systemd:
+            name: k3s
+            state: restarted
+          when: kubernetes_distribution | default('k3s') == 'k3s'
+          ignore_errors: yes
+
+        - name: Wait for K3S to be ready
+          shell: kubectl wait --for=condition=ready node --all --timeout=120s
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          when: kubernetes_distribution | default('k3s') == 'k3s'
+          ignore_errors: yes
+
+        # 05_install_storage.yml trusts the registry via containerd's config_path
+        # (args/certs.d/<registry>/hosts.toml), so remove that directory.
+        - name: Remove MicroK8s registry configuration (certs.d hosts.toml)
+          file:
+            path: "/var/snap/microk8s/current/args/certs.d/registry.{{ registry_namespace | default('registry') }}.svc.cluster.local:5000"
+            state: absent
+          when: kubernetes_distribution | default('k3s') == 'microk8s'
+          ignore_errors: yes
+
+        # Older versions of this blueprint wrote the registry into containerd-template.toml
+        - name: Remove legacy MicroK8s registry entry from containerd-template.toml
+          shell: |
+            sed -i '/registry\.{{ registry_namespace | default("registry") }}\.svc\.cluster\.local/,/insecure_skip_verify/d' /var/snap/microk8s/current/args/containerd-template.toml || true
+          when: kubernetes_distribution | default('k3s') == 'microk8s'
+          ignore_errors: yes
+
+        - name: Restart MicroK8s to apply registry config removal
+          shell: microk8s stop && microk8s start
+          when: kubernetes_distribution | default('k3s') == 'microk8s'
+          ignore_errors: yes
+
+        # "status --wait-ready" can return while the API server is still
+        # restarting; wait until it answers several times in a row so the
+        # following kubectl calls (here and in later uninstall steps) work.
+        - name: Wait for MicroK8s to be ready
+          shell: |
+            microk8s status --wait-ready
+            ok=0
+            for i in $(seq 1 60); do
+              if microk8s kubectl get --raw=/readyz >/dev/null 2>&1; then
+                ok=$((ok + 1))
+                [ "$ok" -ge 3 ] && exit 0
+              else
+                ok=0
+              fi
+              sleep 5
+            done
+            echo "MicroK8s API server did not become stable within 5 minutes" >&2
+            exit 1
+          when: kubernetes_distribution | default('k3s') == 'microk8s'
+          changed_when: false
+          ignore_errors: yes
+      when: uninstall_registry
+      tags: [storage, registry]
+
+    - name: Uninstall NFS server provisioner
+      block:
+        - name: Delete PVCs using NFS storage class
+          shell: |
+            # List PVCs using nfs storage class
+            kubectl get pvc -A -o json | jq -r '.items[] | select(.spec.storageClassName=="{{ storage_class_name }}") | "\(.metadata.namespace)/\(.metadata.name)"' | \
+            while read pvc; do
+              if [ -n "$pvc" ]; then
+                ns=$(echo $pvc | cut -d'/' -f1)
+                name=$(echo $pvc | cut -d'/' -f2)
+                echo "Deleting PVC $name in namespace $ns"
+                kubectl delete pvc $name -n $ns --ignore-not-found --timeout=60s || true
+              fi
+            done
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          when: not keep_pvcs
+          ignore_errors: yes
+
+        - name: Uninstall NFS server provisioner Helm release
+          shell: helm uninstall nfs-server --namespace nfs
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          register: nfs_uninstall
+          failed_when: nfs_uninstall.rc != 0 and 'not found' not in nfs_uninstall.stderr
+          ignore_errors: yes
+
+        - name: Force delete stuck NFS pods
+          shell: |
+            kubectl get pods -n nfs -o name 2>/dev/null | xargs -r kubectl delete -n nfs --force --grace-period=0 || true
+            kubectl get pods -n nfs -o name 2>/dev/null | xargs -r -I {} kubectl patch {} -n nfs -p '{"metadata":{"finalizers":[]}}' --type=merge 2>/dev/null || true
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          ignore_errors: yes
+
+        - name: Wait for NFS pods to terminate
+          shell: kubectl wait --for=delete pod --all -n nfs --timeout=60s
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          ignore_errors: yes
+
+        - name: Delete NFS namespace
+          shell: |
+            kubectl delete namespace nfs --timeout=60s || true
+            # If namespace stuck, remove finalizers
+            kubectl get namespace nfs -o json 2>/dev/null | \
+              jq '.spec.finalizers = []' | \
+              kubectl replace --raw "/api/v1/namespaces/nfs/finalize" -f - 2>/dev/null || true
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          when: not keep_pvcs
+          ignore_errors: yes
+
+        - name: Restore the distribution's default storage class
+          shell: |
+            if kubectl get storageclass {{ base_sc }} >/dev/null 2>&1; then
+              kubectl patch storageclass {{ base_sc }} \
+                -p '{"metadata": {"annotations":{"storageclass.kubernetes.io/is-default-class":"true"}}}'
+            else
+              echo "StorageClass {{ base_sc }} not found, nothing to restore"
+            fi
+          vars:
+            base_sc: "{{ 'microk8s-hostpath' if kubernetes_distribution | default('k3s') == 'microk8s' else 'local-path' }}"
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          ignore_errors: yes
+
+        - name: Remove NFS storage class default annotation
+          shell: |
+            kubectl patch storageclass {{ storage_class_name }} \
+              -p '{"metadata": {"annotations":{"storageclass.kubernetes.io/is-default-class":"false"}}}' 2>/dev/null || true
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          ignore_errors: yes
+      when: uninstall_nfs
+      tags: [storage, nfs]
+
+    - name: Verify uninstallation
+      block:
+        - name: Check remaining storage resources
+          shell: |
+            echo "=== Namespaces ==="
+            kubectl get ns | grep -E "nfs|registry" || echo "None"
+            echo ""
+            echo "=== Storage Classes ==="
+            kubectl get storageclass
+            echo ""
+            echo "=== PVCs (all namespaces) ==="
+            kubectl get pvc -A
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          register: remaining_resources
+          changed_when: false
+          ignore_errors: yes
+
+        - name: Display remaining resources
+          debug:
+            msg: "{{ remaining_resources.stdout_lines }}"
+
+    - name: Display uninstall summary
+      debug:
+        msg:
+          - "Storage uninstall complete"
+          - "  Registry uninstalled: {{ uninstall_registry }}"
+          - "  NFS uninstalled: {{ uninstall_nfs }}"
+          - "  PVCs kept: {{ keep_pvcs }}"
+          - ""
+          - "To reinstall, run:"
+          - "  ansible-playbook playbooks/05_install_storage.yml --ask-become-pass"

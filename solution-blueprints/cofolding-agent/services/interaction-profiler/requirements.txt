@@ -1,0 +1,13 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# Pure-python packages for the interaction-profiler service that conda-forge
+# does not carry. Everything binary (rdkit, openmm, mdanalysis, gemmi, numpy, scipy,
+# pandas, matplotlib, pillow) comes from the conda solve in the Dockerfile.
+#
+# Exact pins: the package itself declares open ranges, which makes two builds of
+# the same commit resolve differently.
+fastapi==0.141.1
+typer==0.27.2
+uvicorn[standard]==0.53.0

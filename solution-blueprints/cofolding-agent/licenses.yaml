@@ -1,0 +1,107 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# Third-party components that this blueprint builds into its images or runs.
+# NOTICE has the full list, with upstream URLs and notes.
+components:
+  - name: REINVENT4
+    spdx: Apache-2.0
+  - name: REINVENT4 prior models
+    spdx: Apache-2.0
+  - name: Boltz / Boltz-2
+    spdx: MIT
+  - name: Boltz2 AIM image
+    spdx: MIT
+  - name: PoseBusters
+    spdx: MIT
+  - name: RDKit
+    spdx: BSD-3-Clause
+  - name: OpenMM (API, Reference Platform, CPU Platform)
+    spdx: MIT
+  - name: OpenMM (other parts of the toolkit)
+    spdx: LGPL-3.0-or-later
+  - name: PDBFixer
+    spdx: MIT
+  - name: MDAnalysis
+    spdx: LGPL-3.0-or-later
+  - name: gemmi
+    spdx: MPL-2.0
+  - name: AccFG
+    spdx: MIT
+  - name: Dimorphite-DL
+    spdx: Apache-2.0
+  - name: SciPy
+    spdx: BSD-3-Clause
+  - name: NumPy
+    spdx: BSD-3-Clause
+  - name: pandas
+    spdx: BSD-3-Clause
+  - name: NetworkX
+    spdx: BSD-3-Clause
+  - name: Pillow
+    spdx: MIT-CMU
+  - name: PyTorch
+    spdx: BSD-3-Clause
+  - name: ROCm PyTorch base image
+    spdx: MIT
+  - name: Chemprop
+    spdx: MIT
+  - name: XGBoost
+    spdx: Apache-2.0
+  - name: FastAPI
+    spdx: MIT
+  - name: Uvicorn
+    spdx: BSD-3-Clause
+  - name: Model Context Protocol Python SDK
+    spdx: MIT
+  - name: OpenAI Python library
+    spdx: Apache-2.0
+  - name: Anthropic Python SDK
+    spdx: MIT
+  - name: Pydantic
+    spdx: MIT
+  - name: httpx
+    spdx: BSD-3-Clause
+  - name: Requests
+    spdx: Apache-2.0
+  - name: tqdm (code under MPL-2.0)
+    spdx: MPL-2.0
+  - name: tqdm (code under MIT)
+    spdx: MIT
+  - name: PyYAML
+    spdx: MIT
+  - name: Mol* (molstar)
+    spdx: MIT
+  - name: Ketcher (ketcher-core, ketcher-react, ketcher-standalone)
+    spdx: Apache-2.0
+  - name: RDKit.js (@rdkit/rdkit)
+    spdx: BSD-3-Clause
+  - name: React and React DOM
+    spdx: MIT
+  - name: react-markdown
+    spdx: MIT
+  - name: remark-gfm
+    spdx: MIT
+  - name: events (npm)
+    spdx: MIT
+  - name: eve-raphael (npm, Ketcher dependency)
+    spdx: Apache-2.0
+  - name: asap (npm)
+    spdx: MIT
+  - name: Tailwind CSS and Vite (build time)
+    spdx: MIT
+  - name: TypeScript (build time)
+    spdx: Apache-2.0
+  - name: npm transitive dependencies (ISC)
+    spdx: ISC
+  - name: npm transitive dependencies (BlueOak)
+    spdx: BlueOak-1.0.0
+  - name: npm transitive dependencies (0BSD)
+    spdx: 0BSD
+  - name: npm transitive dependencies (Unlicense)
+    spdx: Unlicense
+  - name: npm transitive dependencies (Python-2.0)
+    spdx: Python-2.0
+  - name: nginx (ui image base)
+    spdx: BSD-2-Clause

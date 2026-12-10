@@ -1,0 +1,20 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+{{- if .Values.interactionProfiler.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "cofolding.componentName" (dict "root" . "component" "interaction-profiler") }}
+  labels:
+    {{- include "cofolding.labels" (dict "root" . "component" "interaction-profiler") | nindent 4 }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 80
+      targetPort: {{ include "cofolding.containerPort" (dict "component" "interaction-profiler") }}
+  selector:
+    {{- include "cofolding.selectorLabels" (dict "root" . "component" "interaction-profiler") | nindent 4 }}
+{{- end }}

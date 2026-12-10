@@ -1,0 +1,162 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# CLI deployment for AMD AIM Meta Muse Glimmer 30B model (dense vision-language model, bf16)
+# Deploy via: oc apply -f meta-models-muse-glimmer-30b.yaml -n ai-workloads
+#
+# Prerequisites:
+#   - ai-model-cache PVC bound
+#   - hf-token secret: optional, only for gated models (from huggingface_token)
+#   (playbooks/04_setup_model_storage.yml creates the PVC, 03_setup_openshift_ai.yml the secret)
+#
+# Uses the public AMD Enterprise AI image - no registry credentials required.
+#
+# The ServingRuntime and InferenceService are wrapped in one Kubernetes List so the
+# file stays a single YAML document; oc apply/delete handle them as separate resources.
+---
+apiVersion: v1
+kind: List
+items:
+  - apiVersion: serving.kserve.io/v1alpha1
+    kind: ServingRuntime
+    metadata:
+      name: amd-aims-meta-models-muse-glimmer-30b-runtime
+      namespace: ai-workloads
+      labels:
+        opendatahub.io/dashboard: "true"
+      annotations:
+        opendatahub.io/template-display-name: "AMD AIM Meta Muse Glimmer 30B Runtime"
+        opendatahub.io/recommended-accelerators: '["amd.com/gpu"]'
+    spec:
+      protocolVersions:
+        - v1
+      supportedModelFormats:
+        - name: vLLM
+          version: "1"
+          autoSelect: true
+        - name: aim
+          version: "1"
+          autoSelect: true
+      volumes:
+        - name: model-cache
+          persistentVolumeClaim:
+            claimName: ai-model-cache
+        # Scratch space for compiler temp files (TMPDIR); not persisted
+        - name: scratch
+          emptyDir:
+            sizeLimit: 10Gi
+      containers:
+        - name: kserve-container
+          image: docker.io/amdenterpriseai/aim-meta-models-muse-glimmer-30b:2026.22.0
+          imagePullPolicy: IfNotPresent
+          # Non-root: OpenShift assigns a UID from the namespace range (restricted-v2 SCC).
+          # No anyuid SCC or dedicated ServiceAccount is needed.
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+          env:
+            - name: PYTORCH_ROCM_ARCH
+              value: gfx950
+            - name: HOME
+              value: /workspace/model-cache/
+            - name: AIM_ALLOW_UNOPTIMIZED
+              value: "true"
+            - name: HF_HOME
+              value: /workspace/model-cache/
+            - name: HF_DATASETS_CACHE
+              value: /workspace/model-cache/
+            - name: VLLM_CACHE_ROOT
+              value: /workspace/model-cache/vllm-cache
+            - name: AITER_JIT_DIR
+              value: /workspace/model-cache/.aiter
+            # Triton / XDG caches on the PVC too (persisted; the default
+            # locations are not writable for a non-root user)
+            - name: TRITON_CACHE_DIR
+              value: /workspace/model-cache/.triton
+            - name: XDG_CACHE_HOME
+              value: /workspace/model-cache/.cache
+            # Compiler temp files (hipcc/clang) on the scratch emptyDir
+            - name: TMPDIR
+              value: /scratch
+            - name: HF_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: hf-token
+                  key: token
+                  # Only gated models need a token; without the hf-token secret
+                  # HF_TOKEN is left unset instead of blocking the pod from starting.
+                  optional: true
+          volumeMounts:
+            - name: model-cache
+              mountPath: /workspace/model-cache
+            - name: scratch
+              mountPath: /scratch
+          startupProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            periodSeconds: 20
+            failureThreshold: 180
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            periodSeconds: 30
+            failureThreshold: 3
+          ports:
+            - containerPort: 8000
+              name: http
+              protocol: TCP
+          resources:
+            requests:
+              cpu: "8"
+              memory: 64Gi
+              amd.com/gpu: "1"
+            limits:
+              cpu: "32"
+              memory: 96Gi
+              amd.com/gpu: "1"
+  - apiVersion: serving.kserve.io/v1beta1
+    kind: InferenceService
+    metadata:
+      name: meta-models-muse-glimmer-30b
+      namespace: ai-workloads
+      labels:
+        opendatahub.io/dashboard: "true"
+        networking.kserve.io/visibility: exposed
+      annotations:
+        serving.kserve.io/deploymentMode: RawDeployment
+        openshift.io/display-name: "Meta Muse Glimmer 30B"
+    spec:
+      predictor:
+        # fsGroup is assigned by the restricted-v2 SCC; only re-chgrp the PVC
+        # when its top-level group is wrong instead of on every pod start
+        securityContext:
+          fsGroupChangePolicy: OnRootMismatch
+        minReplicas: 1
+        maxReplicas: 1
+        model:
+          modelFormat:
+            name: vLLM
+          runtime: amd-aims-meta-models-muse-glimmer-30b-runtime
+          storageUri: pvc://ai-model-cache
+          resources:
+            requests:
+              cpu: "8"
+              memory: 64Gi
+              amd.com/gpu: "1"
+            limits:
+              cpu: "32"
+              memory: 96Gi
+              amd.com/gpu: "1"

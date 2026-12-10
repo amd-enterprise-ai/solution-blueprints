@@ -51,12 +51,16 @@ class XGBPredictor:
         # CPU-only ORT is discarded: native amd-xgboost+ROCm is faster than ONNX+CPU.
         self._ort_session = None
         onnx_path = os.path.join(artifacts_dir, "xgb.onnx")
-        if os.path.exists(onnx_path):
+        if os.path.exists(onnx_path) and self._amd_gpu_available():
             try:
                 import onnxruntime as ort
 
+                so = ort.SessionOptions()
+                so.intra_op_num_threads = int(os.environ.get("OMP_NUM_THREADS", "1"))
+                so.inter_op_num_threads = 1
                 _sess = ort.InferenceSession(
                     onnx_path,
+                    sess_options=so,
                     providers=["ROCMExecutionProvider", "CPUExecutionProvider"],
                 )
                 active = _sess.get_providers()[0]
@@ -74,7 +78,7 @@ class XGBPredictor:
 
         # ── sklearn XGBoost model — only when ONNX is not available ──────────
         self.xgb_model = None
-        self.xgb_device = "cpu"
+        self.xgb_device = "rocm (onnxruntime)" if self._ort_session is not None else "cpu"
         if self._ort_session is None:
             xgb_path = os.path.join(artifacts_dir, "xgb_model.joblib")
             self.xgb_model = joblib.load(xgb_path)

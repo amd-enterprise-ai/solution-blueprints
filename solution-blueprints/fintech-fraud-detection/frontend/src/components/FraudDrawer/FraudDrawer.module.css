@@ -245,3 +245,16 @@ SPDX-License-Identifier: MIT
   border-color: rgba(59, 158, 255, 0.3);
   color: var(--blue);
 }
+
+.testBadge {
+  margin-left: 10px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--purple);
+  background: var(--purple-dim);
+  border-radius: 4px;
+  padding: 2px 7px;
+  vertical-align: middle;
+}

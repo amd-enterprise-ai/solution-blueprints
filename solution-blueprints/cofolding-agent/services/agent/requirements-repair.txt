@@ -1,0 +1,25 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# REPAIR SET — installed twice in services/agent/Dockerfile, with --upgrade.
+#
+# REINVENT4's own installer (install.py) runs under constraints.txt, which holds
+# the same versions as this file. It still leaves scipy at the base image's
+# version, because REINVENT4 does not declare scipy, and REINVENT4 cannot run on
+# that version (the RL start-up imports scipy.stats.gaussian_kde). These pins
+# upgrade what the installer does not touch, so they are load-bearing: do not
+# drop them.
+#
+# Installed a second time after dd-mcp and dd-agent, because those two can pull
+# a transitive numpy back down.
+#
+# Exact pins, per repo policy. They must satisfy the ranges this file replaced
+# (numpy>=2,<3 and scipy>=1.13) AND stay compatible with whatever REINVENT4
+# resolves. numpy is kept identical to the pin in
+# packages/reinvent4_mcp/pyproject.toml, so the two cannot disagree. Bump this
+# file as a set and re-run the build: the version assertions in the Dockerfile
+# fail loudly on any mismatch.
+numpy==2.5.3
+rdkit==2026.3.6
+scipy==1.18.1

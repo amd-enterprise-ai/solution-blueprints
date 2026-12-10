@@ -4,23 +4,50 @@ Copyright © Advanced Micro Devices, Inc., or its affiliates.
 SPDX-License-Identifier: MIT
 -->
 
-# Fintech Fraud Detection Deployment Guide
+# FinTech Fraud Detection Deployment Guide
 
 Solution Blueprints are provided as Helm Charts. The recommended approach to deploy them is to pipe the output of `helm template` to `kubectl apply -f -`.
 We do not recommend `helm install`, which by default uses a Secret to keep track of the related resources.
 This does not work well with Enterprise clusters that often have limitations on the kinds of resources that regular users are allowed to create.
 
-This blueprint is designed to run on **AMD Instinct** GPUs.
+## GPU Support (AMD ROCm)
 
-## Hugging Face token
+The deployment requests **1 AMD GPU**. Both the GraphSAGE GNN and the XGBoost classifier
+are served from that single device by one BentoML service, and the AMD GPU device plugin
+(`amd.com/gpu`) must be installed on the cluster. Set `gpu.enabled=false` to run both
+models on CPU instead.
 
-InitContainers download model artifacts and data from Hugging Face at pod startup. The chart expects a Kubernetes Secret named `hf-token` (key: `hf-token`).
+The service picks its execution path at startup. With a GPU it runs `gnn.onnx` and
+`xgb.onnx` through ONNX Runtime's `ROCMExecutionProvider`, falling back to PyTorch and
+native XGBoost on ROCm when that provider is unavailable. Without a GPU it loads
+`model.pt` for the GNN and `xgb_model.joblib` for XGBoost and runs both on CPU. The
+chosen path is logged at startup, for example
+`[gnn-predictor] ONNX loaded provider=ROCMExecutionProvider`.
 
-1. Create a token at [https://huggingface.co/settings/tokens](https://huggingface.co/settings/tokens) (Read access).
-2. Ensure you can access the Hugging Face repositories downloaded at pod startup (configured in `values.yaml`):
-   - [dklestov-cloud/gnn-fraud](https://huggingface.co/dklestov-cloud/gnn-fraud) (model) — GNN and XGBoost ONNX artifacts (`artifacts.gnn.hfRepo`, `artifacts.xgb.hfRepo`)
-   - [dklestov-cloud/gnn-fraud-transactions](https://huggingface.co/datasets/dklestov-cloud/gnn-fraud-transactions) (dataset) — demo transaction CSVs (`artifacts.transactions.hfRepo`)
-3. Create the Secret in your target namespace before deploying:
+Set `gpu.enabled=false` to run both models on CPU and schedule on a cluster with no GPU:
+
+```bash
+helm template $name oci://registry-1.docker.io/amdenterpriseai/aimsb-fintech-fraud-detection \
+  --set gpu.enabled=false \
+  | kubectl apply -f - -n $namespace
+```
+
+## Hugging Face artifacts
+
+InitContainers download the model artifacts and the demo dataset from Hugging Face at
+pod startup, from these public repositories (configured in `values.yaml`):
+
+- [dklestov-cloud/gnn-fraud](https://huggingface.co/dklestov-cloud/gnn-fraud) (model) — GNN and XGBoost ONNX artifacts (`artifacts.models.hfRepo`)
+- [dklestov-cloud/gnn-fraud-transactions](https://huggingface.co/datasets/dklestov-cloud/gnn-fraud-transactions) (dataset, 142 MB) — demo transaction CSVs (`artifacts.transactions.hfRepo`)
+
+**No token or Secret is required for the default deployment** — both repositories are
+public and the download runs unauthenticated. The cluster does need outbound HTTPS to
+`huggingface.co` on first start; the download is skipped on later restarts, since the
+artifacts persist on the PersistentVolumeClaims.
+
+To point the chart at a private repository instead, create a Secret with a Read token
+from [https://huggingface.co/settings/tokens](https://huggingface.co/settings/tokens)
+before deploying. The chart mounts it optionally, so it is only consumed when present:
 
 ```bash
 namespace="my-namespace"

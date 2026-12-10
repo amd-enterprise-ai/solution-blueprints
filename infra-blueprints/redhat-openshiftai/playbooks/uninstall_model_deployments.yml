@@ -1,0 +1,304 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+---
+# Teardown model deployments (InferenceServices and ServingRuntimes)
+#
+# Run this FIRST, before any other teardown playbook. Running model pods hold
+# the GPUs, keep the amdgpu kernel module in use and mount the ai-model-cache
+# PVC. Removing any of those underneath them leaves pods that fail on their
+# next restart.
+#
+# Deletes, in the blueprint namespace (ai_namespace, default ai-workloads):
+#   - InferenceServices (and LLMInferenceServices, if that CRD exists)
+#   - ServingRuntimes created for those deployments (CLI or dashboard)
+# and waits until the model pods are gone and the GPUs are released.
+#
+# Other projects are left alone by default, because the cluster can be shared
+# with unrelated applications. Cluster-wide deletion (all user namespaces;
+# openshift-*, kube-* and redhat-ods-* are always skipped) needs an explicit
+# -e model_all_namespaces=true, and always pauses after listing what it will
+# delete, even with skip_confirm=true.
+#
+# Does NOT delete: the ai-workloads namespace, the ai-model-cache PVC, the
+# HardwareProfile or the dashboard serving runtime templates
+# (use uninstall_openshift_ai_setup.yml and uninstall_model_storage.yml for those).
+#
+# Usage:
+#   ansible-playbook playbooks/uninstall_model_deployments.yml
+#
+# Options:
+#   -e model_namespace=<ns>             Namespace to clean up (default: ai_namespace)
+#   -e model_all_namespaces=true        ALL user namespaces, including other applications'
+#                                       models (always pauses 30s after the inventory)
+#   -e delete_serving_runtimes=false    Keep ServingRuntimes
+#   -e skip_confirm=true                No 10-second pause before deleting
+#
+# Recommended teardown order (scripts/destroy.sh runs it):
+#   1. playbooks/uninstall_model_deployments.yml   (this playbook)
+#   2. playbooks/uninstall_openshift_ai_setup.yml
+#   3. playbooks/uninstall_model_storage.yml
+#   4. playbooks/uninstall_ai_components.yml       (ends with a node reboot)
+
+- name: Teardown model deployments
+  hosts: localhost
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../vars/configuration.yml
+  environment:
+    KUBECONFIG: "{{ kubeconfig_path }}"
+
+  vars:
+    oc: oc
+    model_namespace: "{{ ai_namespace }}"
+    model_all_namespaces: false
+    delete_serving_runtimes: true
+    skip_confirm: false
+    # Wait up to 5 minutes for InferenceServices and model pods to go away
+    wait_retries: 30
+    wait_delay: 10
+    # Namespaces that are never touched
+    system_ns_regex: '^(openshift-|kube-|redhat-ods-)'
+    scope_args: "{{ '-A' if (model_all_namespaces | bool) else ('-n ' + model_namespace) }}"
+    scope_label: "{{ 'ALL user namespaces' if (model_all_namespaces | bool) else ('namespace ' + model_namespace) }}"
+    # Prints one "<Kind> <namespace> <name>" line per object
+    list_jsonpath: '{range .items[*]}{.kind}{" "}{.metadata.namespace}{" "}{.metadata.name}{"\n"}{end}'
+
+  tasks:
+    # ========================================================================
+    # Pre-flight
+    # ========================================================================
+    - name: Require a namespace unless cluster-wide deletion was requested
+      ansible.builtin.assert:
+        that: model_all_namespaces | bool or (model_namespace | default('') | trim | length > 0)
+        fail_msg: >-
+          model_namespace is empty. Set -e model_namespace=<ns>, or pass
+          -e model_all_namespaces=true to delete model deployments in all user namespaces.
+        quiet: true
+
+    # KUBECONFIG can be a colon-separated list (as 01_preflight.yml accepts):
+    # check every non-empty entry
+    - name: Verify kubeconfig exists
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop: "{{ kubeconfig_path.split(':') | select | list }}"
+      register: kubeconfig_stat
+      failed_when: not kubeconfig_stat.stat.exists
+
+    - name: Verify OpenShift cluster is accessible
+      ansible.builtin.command: "{{ oc }} whoami"
+      register: oc_whoami
+      changed_when: false
+
+    - name: Check which KServe CRDs exist
+      ansible.builtin.command: "{{ oc }} get crd {{ item }}"
+      loop:
+        - inferenceservices.serving.kserve.io
+        - llminferenceservices.serving.kserve.io
+        - servingruntimes.serving.kserve.io
+      register: crd_check
+      changed_when: false
+      failed_when: false
+
+    - name: Determine resource types to process
+      ansible.builtin.set_fact:
+        model_kinds: >-
+          {{ crd_check.results | selectattr('rc', 'equalto', 0) | map(attribute='item')
+             | reject('equalto', 'servingruntimes.serving.kserve.io') | list }}
+        servingruntime_crd: >-
+          {{ crd_check.results | selectattr('rc', 'equalto', 0) | map(attribute='item')
+             | select('equalto', 'servingruntimes.serving.kserve.io') | list | length > 0 }}
+
+    - name: Nothing to do - KServe is not installed
+      when: model_kinds | length == 0
+      block:
+        - name: Report KServe not installed
+          ansible.builtin.debug:
+            msg: "InferenceService CRD not found - KServe is not installed, so there are no model deployments to remove."
+
+        - name: End play
+          ansible.builtin.meta: end_play
+
+    # ========================================================================
+    # Inventory
+    # ========================================================================
+    - name: List model deployments
+      ansible.builtin.command: >-
+        {{ oc }} get {{ model_kinds | join(',') }} {{ scope_args }}
+        -o jsonpath='{{ list_jsonpath }}'
+      register: models_raw
+      changed_when: false
+
+    - name: List ServingRuntimes
+      ansible.builtin.command: >-
+        {{ oc }} get servingruntimes.serving.kserve.io {{ scope_args }}
+        -o jsonpath='{{ list_jsonpath }}'
+      register: runtimes_raw
+      changed_when: false
+      when: servingruntime_crd | bool and delete_serving_runtimes | bool
+
+    - name: Filter out system namespaces
+      ansible.builtin.set_fact:
+        model_items: >-
+          {{ models_raw.stdout_lines | select | map('split', ' ') | list
+             | rejectattr(1, 'match', system_ns_regex) | list }}
+        runtime_items: >-
+          {{ (runtimes_raw.stdout_lines | default([])) | select | map('split', ' ') | list
+             | rejectattr(1, 'match', system_ns_regex) | list }}
+
+    - name: Show what will be deleted
+      ansible.builtin.debug:
+        msg:
+          - "Cluster user: {{ oc_whoami.stdout }}"
+          - "Scope: {{ scope_label }}"
+          - "Model deployments ({{ model_items | length }}):"
+          - "{{ model_items | map('join', ' ') | list or ['  none'] }}"
+          - "ServingRuntimes ({{ runtime_items | length }}){{ '' if delete_serving_runtimes | bool else ' - kept (delete_serving_runtimes=false)' }}:"
+          - "{{ runtime_items | map('join', ' ') | list or ['  none'] }}"
+
+    - name: Nothing to do - no model deployments found
+      when: model_items | length == 0 and runtime_items | length == 0
+      block:
+        - name: Report no deployments
+          ansible.builtin.debug:
+            msg: "No model deployments or ServingRuntimes found in {{ scope_label }}."
+
+        - name: End play
+          ansible.builtin.meta: end_play
+
+    - name: Pause before deleting (Ctrl+C then A to abort)
+      ansible.builtin.pause:
+        seconds: 10
+        prompt: "Deleting the resources listed above in 10 seconds"
+      when: not skip_confirm | bool and not model_all_namespaces | bool
+
+    # Cluster-wide deletion can hit other applications' models, so it always
+    # pauses after the inventory, even when skip_confirm=true (destroy.sh -y).
+    - name: Pause before cluster-wide deletion (Ctrl+C then A to abort)
+      ansible.builtin.pause:
+        seconds: 30
+        prompt: >-
+          model_all_namespaces=true: deleting the model deployments listed above in
+          ALL user namespaces in 30 seconds (Ctrl+C then A to abort)
+      when: model_all_namespaces | bool
+
+    # ========================================================================
+    # Delete InferenceServices
+    # Done while KServe is still running so its finalizers are processed.
+    # ========================================================================
+    - name: Delete model deployments
+      ansible.builtin.command: >-
+        {{ oc }} delete {{ item[0] }} {{ item[2] }} -n {{ item[1] }}
+        --wait=false --ignore-not-found
+      loop: "{{ model_items }}"
+      loop_control:
+        label: "{{ item | join(' ') }}"
+      register: model_delete
+      changed_when: "'deleted' in model_delete.stdout"
+
+    - name: Wait for model deployments to be removed
+      ansible.builtin.command: >-
+        {{ oc }} get {{ model_kinds | join(',') }} {{ scope_args }}
+        -o jsonpath='{{ list_jsonpath }}'
+      register: models_left_raw
+      changed_when: false
+      retries: "{{ wait_retries }}"
+      delay: "{{ wait_delay }}"
+      until: >-
+        models_left_raw.stdout_lines | select | map('split', ' ') | list
+        | rejectattr(1, 'match', system_ns_regex) | list | length == 0
+      failed_when: false
+      when: model_items | length > 0
+
+    - name: Fail if model deployments are stuck
+      ansible.builtin.fail:
+        msg:
+          - "Some model deployments were not removed after {{ (wait_retries | int) * (wait_delay | int) }}s:"
+          - "{{ models_left_raw.stdout_lines }}"
+          - "Check their finalizers and the KServe controller:"
+          - "  oc get inferenceservice <name> -n <ns> -o jsonpath='{.metadata.finalizers}'"
+          - "  oc get pods -n redhat-ods-applications | grep -E 'kserve|odh-model-controller'"
+          - "Do not run the other teardowns until these are gone."
+      when:
+        - model_items | length > 0
+        - >-
+          models_left_raw.stdout_lines | default([]) | select | map('split', ' ') | list
+          | rejectattr(1, 'match', system_ns_regex) | list | length > 0
+
+    # ========================================================================
+    # Wait for model pods to terminate (releases GPUs and the PVC)
+    # ========================================================================
+    - name: Wait for model pods to terminate
+      ansible.builtin.command: >-
+        {{ oc }} get pods {{ scope_args }} -l serving.kserve.io/inferenceservice
+        -o jsonpath='{range .items[*]}{.metadata.namespace}{" "}{.metadata.name}{"\n"}{end}'
+      register: pods_left_raw
+      changed_when: false
+      retries: "{{ wait_retries }}"
+      delay: "{{ wait_delay }}"
+      until: >-
+        pods_left_raw.stdout_lines | select | map('split', ' ') | list
+        | rejectattr(0, 'match', system_ns_regex) | list | length == 0
+      failed_when: false
+      when: model_items | length > 0
+
+    - name: Fail if model pods are still running
+      ansible.builtin.fail:
+        msg:
+          - "Model pods are still present after {{ (wait_retries | int) * (wait_delay | int) }}s:"
+          - "{{ pods_left_raw.stdout_lines }}"
+          - "Inspect with: oc describe pod <name> -n <ns>"
+      when:
+        - model_items | length > 0
+        - >-
+          pods_left_raw.stdout_lines | default([]) | select | map('split', ' ') | list
+          | rejectattr(0, 'match', system_ns_regex) | list | length > 0
+
+    # ========================================================================
+    # Delete ServingRuntimes
+    # Dashboard templates are OpenShift Templates in redhat-ods-applications
+    # and are not affected (uninstall_openshift_ai_setup.yml removes those).
+    # ========================================================================
+    - name: Delete ServingRuntimes
+      ansible.builtin.command: >-
+        {{ oc }} delete servingruntime {{ item[2] }} -n {{ item[1] }} --ignore-not-found
+      loop: "{{ runtime_items }}"
+      loop_control:
+        label: "{{ item[1] }}/{{ item[2] }}"
+      register: runtime_delete
+      changed_when: "'deleted' in runtime_delete.stdout"
+      when: delete_serving_runtimes | bool
+
+    # ========================================================================
+    # Summary
+    # ========================================================================
+    - name: Show GPU allocation on nodes
+      ansible.builtin.shell: >-
+        {{ oc }} describe nodes | grep -E '^Name:|amd.com/gpu' || true
+      register: gpu_alloc
+      changed_when: false
+
+    - name: Teardown summary
+      ansible.builtin.debug:
+        msg:
+          - "=========================================="
+          - "Model deployments removed"
+          - "=========================================="
+          - "Scope: {{ scope_label }}"
+          - "Model deployments deleted: {{ model_items | length }}"
+          - "ServingRuntimes deleted:   {{ runtime_items | length if delete_serving_runtimes | bool else 'kept' }}"
+          - ""
+          - "GPU capacity/allocation (amd.com/gpu should show 0 allocated):"
+          - "{{ gpu_alloc.stdout_lines }}"
+          - ""
+          - "Not removed: ai-workloads namespace, ai-model-cache PVC,"
+          - "HardwareProfile and dashboard serving runtime templates."
+          - ""
+          - "Next teardown steps, in this order (as needed):"
+          - "  ansible-playbook playbooks/uninstall_openshift_ai_setup.yml"
+          - "  ansible-playbook playbooks/uninstall_model_storage.yml"
+          - "  ansible-playbook playbooks/uninstall_ai_components.yml   (ends with a node reboot)"
+          - "  (or ./scripts/destroy.sh runs all of them)"
+          - "=========================================="

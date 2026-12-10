@@ -57,14 +57,21 @@ def _build_worker_payload(row: dict) -> dict:
         v = row.get(k)
         if v is not None:
             payload[k] = v
-    # TransactionAmt is required and must be > 0
-    if "TransactionAmt" not in payload or payload["TransactionAmt"] <= 0:
-        payload["TransactionAmt"] = 1.0
+    # TransactionAmt is required and must be a number > 0
+    try:
+        amt = float(payload["TransactionAmt"])
+    except (KeyError, TypeError, ValueError):
+        amt = 0.0
+    payload["TransactionAmt"] = amt if amt > 0 else 1.0
     return payload
 
 
-async def score_real(client: httpx.AsyncClient, row: dict) -> tuple[float, int, list[dict]]:
-    """Call the real worker's /score endpoint. Returns (probability, latency_ms, rules_matched)."""
+async def score_real(client: httpx.AsyncClient, row: dict, record: bool = True) -> tuple[float, int, list[dict]]:
+    """Call the real worker's /score endpoint. Returns (probability, latency_ms, rules_matched).
+
+    With *record* false the row is not added to the velocity history or the GNN
+    rolling graph.
+    """
     payload = _build_worker_payload(row)
     url = f"{WORKER_URL}/score"
     _log.info("→ POST %s  amt=%.2f  fields=%s", url, payload.get("TransactionAmt", 0), list(payload.keys()))
@@ -72,7 +79,7 @@ async def score_real(client: httpx.AsyncClient, row: dict) -> tuple[float, int, 
     try:
         resp = await client.post(
             url,
-            params={"mode": "xgb_ensemble"},
+            params={"mode": "xgb_ensemble", "record": record},
             json=payload,
             timeout=120.0,
         )
@@ -165,10 +172,10 @@ class Scorer:
     def mode(self) -> str:
         return self._mode
 
-    async def score(self, row: dict) -> tuple[float, int, list[dict]]:
+    async def score(self, row: dict, record: bool = True) -> tuple[float, int, list[dict]]:
         if self._mode == "real":
             assert self._client is not None
-            return await score_real(self._client, row)
+            return await score_real(self._client, row, record=record)
         return await score_fake(row)
 
     async def reset(self) -> None:

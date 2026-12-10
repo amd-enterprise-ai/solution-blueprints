@@ -1,0 +1,279 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+---
+# Step 6: Install AMD GPU Operator
+#
+# Deploys the AMD GPU Operator and configures DeviceConfig:
+#   - Installs GPU Operator via Helm
+#   - Detects GPU type (physical vs vGPU)
+#   - Generates and applies DeviceConfig from template
+#   - Verifies node GPU labels
+#
+# DeviceConfig behavior depends on rocm_install_method:
+#   - "direct": driver.enable=false (use host DKMS driver)
+#   - "gpu-operator": driver.enable=true (operator manages driver via KMM)
+#
+# NOTE: When using KMM (rocm_install_method: gpu-operator), run 05_install_storage.yml
+#       first to deploy the local registry for driver images.
+#
+# Usage:
+#   ansible-playbook playbooks/06_install_gpu_operator.yml --ask-become-pass
+#
+# Or via site.yml:
+#   ansible-playbook site.yml --tags gpu-operator --ask-become-pass
+
+- name: Install AMD GPU Operator
+  hosts: gpu_nodes
+  become: yes
+  gather_facts: yes
+  vars_files:
+    - ../vars/versions.yml
+    - ../vars/configuration.yml
+  vars:
+    huggingface_token: ""
+    dockerhub_username: ""
+    dockerhub_token: ""
+
+  pre_tasks:
+    - name: Load secrets if available
+      block:
+        - name: Check if secrets.yml exists
+          stat:
+            path: "{{ playbook_dir }}/../vars/secrets.yml"
+          register: secrets_file
+          delegate_to: localhost
+          become: false
+
+        - name: Load secrets
+          include_vars:
+            file: "{{ playbook_dir }}/../vars/secrets.yml"
+          when: secrets_file.stat.exists
+          no_log: true
+
+  tasks:
+    - name: Install AMD GPU Operator
+      block:
+        - name: Add ROCm Helm repository
+          shell: helm repo add rocm https://rocm.github.io/gpu-operator --force-update
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+
+        - name: Update Helm repositories
+          shell: helm repo update
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+
+        - name: Install GPU operator
+          shell: |
+            helm install amd-gpu-operator rocm/gpu-operator-charts \
+              --namespace kube-amd-gpu \
+              --create-namespace \
+              --version={{ gpu_operator_version }}
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          register: gpu_operator_install
+          failed_when: gpu_operator_install.rc != 0 and 'already exists' not in gpu_operator_install.stderr and 'cannot re-use a name' not in gpu_operator_install.stderr
+
+        - name: Wait for KMM webhook certificate to be issued by cert-manager
+          shell: |
+            kubectl wait --for=condition=Ready certificate/amd-gpu-operator-kmm-serving-cert -n kube-amd-gpu --timeout=120s
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          retries: 6
+          delay: 10
+          until: kmm_cert_wait.rc == 0
+          register: kmm_cert_wait
+
+        - name: Display GPU operator mode
+          debug:
+            msg:
+              - "GPU Operator {{ gpu_operator_version }} installed"
+              - "Deployment mode: {{ rocm_install_method }}"
+
+        - name: Wait for GPU operator pods to be ready
+          shell: kubectl wait --for=condition=ready pod -l app.kubernetes.io/instance=amd-gpu-operator -n kube-amd-gpu --timeout=600s
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          ignore_errors: yes
+      when: install_gpu_operator | default(true)
+      tags: [gpu-operator, k3s-cluster-component]
+
+    - name: Detect GPU type (vGPU vs physical GPU)
+      shell: |
+        kubectl get nodes -o jsonpath='{.items[*].metadata.labels}' | grep -o 'amd-vgpu'
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      register: vgpu_detection
+      changed_when: false
+      failed_when: false
+      tags: [gpu-operator, verify]
+
+    - name: Display GPU type
+      debug:
+        msg: "{{ 'Virtual GPU (vGPU) detected' if vgpu_detection.rc == 0 else 'Physical GPU detected' }}"
+      tags: [gpu-operator]
+
+    - name: Fix vGPU selector in DeviceConfig
+      block:
+        - name: Wait for default DeviceConfig to be created
+          shell: kubectl get deviceconfig default -n kube-amd-gpu
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          register: deviceconfig_check
+          until: deviceconfig_check.rc == 0
+          retries: 30
+          delay: 10
+
+        - name: Patch DeviceConfig for vGPU selector
+          shell: |
+            kubectl patch deviceconfig default -n kube-amd-gpu --type=json \
+              -p '[{"op": "replace", "path": "/spec/selector", "value": {"feature.node.kubernetes.io/amd-vgpu": "true"}}]'
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+
+        - name: Wait for device plugin daemonset
+          shell: kubectl wait --for=condition=ready pod -l app=amd-gpu -n kube-amd-gpu --timeout=300s
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          ignore_errors: yes
+      when: vgpu_detection.rc == 0
+      tags: [gpu-operator, k3s-cluster-component]
+
+    - name: Set driver_image to local registry when using gpu-operator mode
+      set_fact:
+        driver_image: "registry.{{ registry_namespace | default('registry') }}.svc.cluster.local:5000/amdgpu-driver"
+      when:
+        - install_local_registry | default(rocm_install_method == 'gpu-operator')
+        - driver_image is not defined or driver_image == ""
+      tags: [gpu-operator]
+
+    - name: Verify local registry is accessible (required for KMM)
+      shell: |
+        kubectl run test-registry-{{ ansible_date_time.epoch }} --rm -i --restart=Never \
+          --image=busybox --timeout=60s \
+          --command -- wget -qO- http://registry.{{ registry_namespace | default('registry') }}.svc.cluster.local:5000/v2/_catalog
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      register: registry_test
+      when:
+        - install_local_registry | default(rocm_install_method == 'gpu-operator')
+      failed_when: registry_test.rc != 0
+      tags: [gpu-operator]
+
+    - name: Blacklist conflicting DRM modules for KMM
+      block:
+        - name: Create blacklist for inbox DRM modules
+          copy:
+            dest: /etc/modprobe.d/blacklist-amdgpu-kmm.conf
+            content: |
+              # Blacklist inbox DRM modules that conflict with KMM-built AMD driver
+              # The AMD out-of-tree driver provides its own versions (amddrm_*, amdttm, etc.)
+              # that export the same symbols, causing "duplicate symbol" errors
+              blacklist amdgpu
+              blacklist drm_suballoc_helper
+              blacklist drm_display_helper
+            mode: '0644'
+          register: blacklist_created
+
+        - name: Update initramfs after blacklist changes
+          shell: update-initramfs -u
+          when: blacklist_created.changed
+
+        - name: Unload conflicting DRM modules if loaded
+          shell: |
+            modprobe -r drm_display_helper 2>/dev/null || true
+            modprobe -r drm_suballoc_helper 2>/dev/null || true
+            modprobe -r cec 2>/dev/null || true
+          ignore_errors: yes
+
+        - name: Display blacklist info
+          debug:
+            msg:
+              - "KMM DRM module blacklist configured"
+              - "Blacklisted: amdgpu, drm_suballoc_helper, drm_display_helper"
+              - "NOTE: Reboot may be required if modules cannot be unloaded"
+      when:
+        - rocm_install_method == "gpu-operator"
+        - install_gpu_operator | default(true)
+      tags: [gpu-operator, k3s-cluster-component]
+
+    - name: Configure GPU Operator DeviceConfig
+      block:
+        - name: Display DeviceConfig configuration
+          debug:
+            msg:
+              - "Configuring GPU Operator DeviceConfig:"
+              - "  Method: {{ rocm_install_method }}"
+              - "  Driver enabled: {{ 'false' if rocm_install_method == 'direct' else 'true' }}"
+              - "  Driver version: {{ amdgpu_version }}"
+              - "  Driver image: {{ driver_image | default('(default)') }}"
+
+        - name: Delete auto-created 'default' DeviceConfig to avoid conflict
+          shell: kubectl delete deviceconfig default -n kube-amd-gpu --ignore-not-found
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          register: default_dc_delete
+          ignore_errors: yes
+
+        - name: Generate DeviceConfig from template
+          template:
+            src: ../templates/deviceconfig.yml.j2
+            dest: /tmp/deviceconfig.yml
+            mode: '0644'
+
+        - name: Apply DeviceConfig
+          shell: kubectl apply -f /tmp/deviceconfig.yml
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          register: deviceconfig_apply
+
+        - name: Display DeviceConfig apply result
+          debug:
+            msg: "{{ deviceconfig_apply.stdout }}"
+
+        - name: Wait for DeviceConfig to be Ready
+          shell: |
+            status=$(kubectl get deviceconfig gpu-config -n kube-amd-gpu -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')
+            error=$(kubectl get deviceconfig gpu-config -n kube-amd-gpu -o jsonpath='{.status.conditions[?(@.type=="Error")].message}')
+            echo "Ready: $status, Error: $error"
+            [ "$status" = "True" ]
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          register: deviceconfig_status
+          until: deviceconfig_status.rc == 0
+          retries: 30
+          delay: 10
+          changed_when: false
+          failed_when: false
+      when:
+        - install_gpu_operator | default(true)
+        - vgpu_detection.rc != 0
+      tags: [gpu-operator, k3s-cluster-component]
+
+    - name: Verify node GPU labels
+      shell: kubectl describe node | grep -i "amd.com/gpu"
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      register: node_gpu_labels
+      changed_when: false
+      failed_when: false
+      until: node_gpu_labels.rc == 0
+      retries: 30
+      delay: 10
+      tags: [gpu-operator, verify]
+
+    - name: Display node GPU labels
+      debug:
+        msg: "{{ node_gpu_labels.stdout_lines if node_gpu_labels.rc == 0 else 'No GPU labels found yet - GPU operator may still be starting' }}"
+      tags: [gpu-operator, verify]
+
+    - name: Display GPU Operator summary
+      debug:
+        msg:
+          - "AMD GPU Operator configured:"
+          - "  Version: {{ gpu_operator_version }}"
+          - "  Driver mode: {{ rocm_install_method }}"
+          - "  DeviceConfig: gpu-config"
+      tags: [gpu-operator]

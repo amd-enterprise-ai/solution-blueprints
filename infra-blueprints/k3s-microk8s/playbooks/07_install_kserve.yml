@@ -1,0 +1,144 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+---
+# Step 7: Install KServe
+#
+# Deploys KServe for model serving:
+#   - Installs KServe CRDs
+#   - Deploys KServe controller with AIM Engine compatible configuration
+#   - Configures RawDeployment mode (no Istio/Knative)
+#   - Configures KServe to create Traefik Ingresses with stable hostnames
+#     (hostname suffix: kserve_ingress_domain in vars/configuration.yml)
+#
+# Usage:
+#   ansible-playbook playbooks/07_install_kserve.yml --ask-become-pass
+#
+# Or via site.yml:
+#   ansible-playbook site.yml --tags kserve --ask-become-pass
+
+- name: Install KServe
+  hosts: gpu_nodes
+  become: yes
+  gather_facts: yes
+  vars_files:
+    - ../vars/versions.yml
+    - ../vars/configuration.yml
+
+  vars:
+    # Helm values for the kserve-resources chart. The chart renders these into the
+    # kserve/inferenceservice-config ConfigMap, so Helm stays the single owner of it.
+    #
+    # Ingress: KServe creates one Ingress per InferenceService with this class and host.
+    # The class is fixed to "traefik", the only supported ingress controller; that
+    # IngressClass exists on both K3S (built-in Traefik) and MicroK8s ('ingress' addon).
+    #   - AIM Engine InferenceServices carry the stable label aim.eai.amd.com/service.name,
+    #     so the host is <aimservice-name>.<namespace>.<domain> (no dynamic hash;
+    #     the namespace keeps same-named AIMServices in different namespaces distinct).
+    #   - Any other InferenceService falls back to <isvc-name>-<namespace>.<domain>.
+    # domainTemplate is a Go template evaluated by the KServe controller:
+    #   - {% raw %} keeps Ansible from treating its braces as Jinja (and avoids a
+    #     custom YAML tag, which the repo's check-yaml pre-commit hook rejects).
+    #   - The label key is a Go raw string (backticks) because the chart pastes this
+    #     value verbatim into a JSON string, where double quotes would break it.
+    kserve_helm_values:
+      kserve:
+        controller:
+          deploymentMode: RawDeployment
+          gateway:
+            domain: "{{ kserve_ingress_domain }}"
+            domainTemplate: "{% raw %}{{ with index .Labels `aim.eai.amd.com/service.name` }}{{ . }}.{{ $.Namespace }}{{ else }}{{ .Name }}-{{ .Namespace }}{{ end }}.{{ .IngressDomain }}{% endraw %}"
+            disableIstioVirtualHost: true
+            ingressGateway:
+              enableGatewayApi: false
+              className: traefik
+        localmodel:
+          enabled: false
+        inferenceservice:
+          resources:
+            limits:
+              cpu: ""
+              memory: ""
+            requests:
+              cpu: ""
+              memory: ""
+
+  tasks:
+    - name: Install KServe (AIM Engine compatible configuration)
+      block:
+        - name: Create KServe values file for AIM Engine
+          copy:
+            dest: /tmp/kserve-values.yaml
+            content: "{{ kserve_helm_values | to_nice_yaml(indent=2, width=1000) }}"
+            owner: "{{ ansible_user }}"
+            group: "{{ ansible_user }}"
+            mode: '0644'
+
+        # Install only, never upgrade: the kserve-crd chart renders the
+        # ClusterStorageContainer CRD only when it does not exist yet, so a
+        # "helm upgrade" drops it from the release and Helm deletes the CRD
+        # (and every ClusterStorageContainer with it).
+        - name: Install KServe CRDs
+          shell: |
+            helm install kserve-crd oci://ghcr.io/kserve/charts/kserve-crd \
+              --namespace kserve \
+              --create-namespace \
+              --version {{ kserve_version }}
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          register: kserve_crd_install
+          changed_when: kserve_crd_install.rc == 0
+          failed_when: kserve_crd_install.rc != 0 and 'already exists' not in kserve_crd_install.stderr and 'cannot re-use a name' not in kserve_crd_install.stderr
+
+        # "upgrade --install" installs on the first run and re-applies the values
+        # on later runs, so configuration changes also reach existing clusters.
+        - name: Install KServe controller with AIM Engine configuration
+          shell: |
+            helm upgrade --install kserve oci://ghcr.io/kserve/charts/kserve-resources \
+              --namespace kserve \
+              --version {{ kserve_version }} \
+              --values /tmp/kserve-values.yaml
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+
+        - name: Wait for KServe controller to be ready
+          shell: kubectl wait --for=condition=ready pod -l control-plane=kserve-controller-manager -n kserve --timeout=300s
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          ignore_errors: yes
+
+        - name: Verify KServe configuration
+          shell: kubectl get configmap -n kserve inferenceservice-config -o jsonpath='{.data.inferenceService}'
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          register: kserve_config
+          changed_when: false
+          ignore_errors: yes
+
+        - name: Display KServe configuration
+          debug:
+            msg: "{{ kserve_config.stdout }}"
+          when: kserve_config.rc == 0
+      tags: [kserve, k3s-cluster-component]
+
+    - name: Verify KServe CRDs
+      shell: kubectl get crds | grep kserve
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      register: kserve_crds
+      changed_when: false
+      failed_when: false
+      tags: [kserve, verify]
+
+    - name: Display KServe summary
+      debug:
+        msg:
+          - "KServe installed:"
+          - "  Version: {{ kserve_version }}"
+          - "  Deployment mode: RawDeployment"
+          - "  Istio: disabled"
+          - "  Gateway API: disabled"
+          - "  Ingress: class 'traefik', hosts <aimservice-name>.<namespace>.{{ kserve_ingress_domain }} (AIM Engine)"
+          - "           or <isvc-name>-<namespace>.{{ kserve_ingress_domain }} (KServe direct)"
+      tags: [kserve]

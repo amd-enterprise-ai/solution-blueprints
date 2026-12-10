@@ -1,0 +1,163 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+---
+# Cleanup OpenShift AI AMD AIM Model Deployment Configuration
+# Removes the configuration created by playbooks/03_setup_openshift_ai.yml
+#
+# Usage: ansible-playbook playbooks/uninstall_openshift_ai_setup.yml
+#
+# WARNING: This will remove:
+#   - All AMD AIM serving runtime templates from RHOAI dashboard
+#   - AMD Instinct hardware profile (amd-instinct-gpu)
+#   - legacy anyuid SCC bindings and aim-runtime ServiceAccount in ai-workloads
+#     (created by older versions of this automation; AIM now runs non-root)
+#
+# Keeps the ai-workloads project, its secrets and the model cache PVC.
+
+- name: Cleanup OpenShift AI AMD AIM Model Deployment Configuration
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - ../vars/configuration.yml
+
+  vars:
+    oc_binary: oc
+    ai_workloads_namespace: "{{ ai_namespace }}"
+    rhoai_namespace: "redhat-ods-applications"
+
+  tasks:
+    - name: Verify OpenShift cluster is accessible
+      ansible.builtin.command:
+        cmd: "{{ oc_binary }} whoami"
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      register: oc_whoami
+      changed_when: false
+      failed_when: oc_whoami.rc != 0
+
+    - name: Display current user
+      ansible.builtin.debug:
+        msg: "Connected to cluster as: {{ oc_whoami.stdout }}"
+
+    # =========================================================================
+    # Step 1: Remove AMD AIM Serving Runtime Templates
+    # =========================================================================
+
+    - name: Get list of AMD AIM serving runtime templates to delete
+      ansible.builtin.command:
+        cmd: >
+          {{ oc_binary }} get template -n {{ rhoai_namespace }} -o name
+          -l opendatahub.io/dashboard=true
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      register: all_templates
+      changed_when: false
+      failed_when: false
+
+    - name: Filter AMD AIM templates
+      ansible.builtin.set_fact:
+        aim_templates: >-
+          {{ all_templates.stdout_lines |
+             select('search', 'amd-aims-') |
+             list }}
+      when: all_templates.rc == 0 and all_templates.stdout_lines | length > 0
+
+    - name: Display templates to be deleted
+      ansible.builtin.debug:
+        msg: "Found {{ aim_templates | default([]) | length }} AMD AIM templates to delete"
+      when: aim_templates is defined
+
+    - name: Delete AMD AIM serving runtime templates
+      ansible.builtin.command:
+        cmd: "{{ oc_binary }} delete {{ item }} -n {{ rhoai_namespace }}"
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      loop: "{{ aim_templates | default([]) }}"
+      when: aim_templates is defined and aim_templates | length > 0
+      register: delete_templates_result
+      ignore_errors: yes
+
+    - name: Display template deletion results
+      ansible.builtin.debug:
+        msg: "Deleted {{ aim_templates | default([]) | length }} AMD AIM serving runtime templates"
+      when: aim_templates is defined and aim_templates | length > 0
+
+    # =========================================================================
+    # Step 2: Remove AMD Instinct Hardware Profile
+    # (created by 03_setup_openshift_ai.yml from hardware-profile.yaml;
+    #  replaces the AcceleratorProfile API removed in RHOAI 3.x)
+    # =========================================================================
+
+    - name: Check if AMD Instinct hardware profile exists
+      ansible.builtin.command:
+        cmd: "{{ oc_binary }} get hardwareprofile.infrastructure.opendatahub.io amd-instinct-gpu -n {{ rhoai_namespace }}"
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      register: hardware_profile_check
+      changed_when: false
+      failed_when: false
+
+    - name: Delete AMD Instinct hardware profile
+      ansible.builtin.command:
+        cmd: "{{ oc_binary }} delete hardwareprofile.infrastructure.opendatahub.io amd-instinct-gpu -n {{ rhoai_namespace }}"
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      when: hardware_profile_check.rc == 0
+      register: delete_hardware_profile_result
+
+    - name: Display hardware profile deletion status
+      ansible.builtin.debug:
+        msg: "AMD Instinct hardware profile (amd-instinct-gpu) deleted"
+      when: hardware_profile_check.rc == 0
+
+    - name: Display hardware profile not found message
+      ansible.builtin.debug:
+        msg: "AMD Instinct hardware profile (amd-instinct-gpu) not found (may have been deleted already)"
+      when: hardware_profile_check.rc != 0
+
+    # =========================================================================
+    # Step 3: LEGACY CLEANUP - anyuid bindings and aim-runtime ServiceAccount
+    # Older versions of this automation ran AIM as root via the anyuid SCC.
+    # Safe no-op if not present.
+    # =========================================================================
+
+    - name: Delete anyuid RoleBindings and aim-runtime ServiceAccount
+      ansible.builtin.command:
+        cmd: "{{ oc_binary }} delete {{ item }} -n {{ ai_workloads_namespace }} --ignore-not-found=true"
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      loop:
+        - rolebinding/aim-runtime-anyuid
+        - rolebinding/default-anyuid
+        - serviceaccount/aim-runtime
+      register: delete_rolebinding_result
+      changed_when: "'deleted' in delete_rolebinding_result.stdout"
+
+    - name: Display anyuid cleanup status
+      ansible.builtin.debug:
+        msg: "aim-runtime ServiceAccount and anyuid RoleBindings removed from {{ ai_workloads_namespace }} (if present)"
+
+    # =========================================================================
+    # Summary
+    # =========================================================================
+
+    - name: Display cleanup summary
+      ansible.builtin.debug:
+        msg:
+          - "=========================================="
+          - "OpenShift AI Cleanup Complete!"
+          - "=========================================="
+          - ""
+          - "✅ Removed {{ aim_templates | default([]) | length }} AMD AIM serving runtime templates"
+          - "✅ Removed AMD Instinct hardware profile from RHOAI dashboard"
+          - "✅ Removed legacy anyuid bindings (if any) from {{ ai_workloads_namespace }}"
+          - ""
+          - "Note: The ai-workloads namespace was NOT deleted."
+          - "      If you want to remove it, run: oc delete namespace {{ ai_workloads_namespace }}"
+          - ""
+          - "To re-setup OpenShift AI for AIM deployments, run:"
+          - "  ansible-playbook playbooks/03_setup_openshift_ai.yml"
+          - ""
+          - "=========================================="

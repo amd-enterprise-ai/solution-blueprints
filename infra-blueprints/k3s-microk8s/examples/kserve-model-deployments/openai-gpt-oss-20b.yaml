@@ -1,0 +1,131 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# KServe deployment for OpenAI GPT-OSS 20B model (AMD public image)
+# Deploy via: kubectl apply -f openai-gpt-oss-20b.yaml
+#
+# Prerequisites:
+#   - KServe installed (kserve namespace)
+#   - blueprints namespace (created by the infra playbooks, with hf-token and registry secrets)
+#   - NFS storage class configured
+#   - model-cache PVC created: kubectl apply -f model-cache-pvc.yaml
+#   - Traefik ingress controller (K3S built-in, MicroK8s addon)
+#   - hf-token secret created (optional)
+#
+# This uses the public AMD Enterprise AI image - no Docker registry secret required.
+#
+# Access via Ingress: KServe creates a Traefik Ingress automatically, with host
+# <inferenceservice-name>-<namespace>.<kserve_ingress_domain> (see vars/configuration.yml).
+# Add to /etc/hosts: <node-ip> openai-gpt-oss-20b-blueprints.local
+#   curl http://openai-gpt-oss-20b-blueprints.local/v1/models
+---
+apiVersion: v1
+kind: List
+items:
+  - apiVersion: serving.kserve.io/v1alpha1
+    kind: ServingRuntime
+    metadata:
+      name: openai-gpt-oss-20b-runtime
+      namespace: blueprints
+    spec:
+      protocolVersions:
+        - v1
+      supportedModelFormats:
+        - name: vLLM
+          version: "1"
+          autoSelect: true
+        - name: aim
+          version: "1"
+          autoSelect: true
+      volumes:
+        - name: model-cache
+          persistentVolumeClaim:
+            claimName: model-cache
+        - name: dshm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 16Gi
+      containers:
+        - name: kserve-container
+          image: docker.io/amdenterpriseai/aim-openai-gpt-oss-20b:0.11.1
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: HOME
+              value: /workspace/model-cache/
+            - name: AIM_ALLOW_UNOPTIMIZED
+              value: "true"
+            - name: HF_HOME
+              value: /workspace/model-cache/
+            - name: HF_DATASETS_CACHE
+              value: /workspace/model-cache/
+            - name: VLLM_CACHE_ROOT
+              value: /workspace/model-cache/vllm-cache
+            - name: AITER_JIT_DIR
+              value: /workspace/model-cache/.aiter
+            - name: HF_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: hf-token
+                  key: token
+                  optional: true
+          volumeMounts:
+            - name: model-cache
+              mountPath: /workspace/model-cache
+            - name: dshm
+              mountPath: /dev/shm
+          startupProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            periodSeconds: 20
+            failureThreshold: 180
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            periodSeconds: 30
+            failureThreshold: 3
+          ports:
+            - containerPort: 8000
+              name: http
+              protocol: TCP
+          resources:
+            requests:
+              cpu: "12"
+              memory: 256Gi
+              amd.com/gpu: "1"
+            limits:
+              cpu: "32"
+              memory: 256Gi
+              amd.com/gpu: "1"
+  - apiVersion: serving.kserve.io/v1beta1
+    kind: InferenceService
+    metadata:
+      name: openai-gpt-oss-20b
+      namespace: blueprints
+      annotations:
+        serving.kserve.io/deploymentMode: RawDeployment
+    spec:
+      predictor:
+        minReplicas: 1
+        maxReplicas: 1
+        model:
+          modelFormat:
+            name: vLLM
+          runtime: openai-gpt-oss-20b-runtime
+          resources:
+            requests:
+              cpu: "12"
+              memory: 256Gi
+              amd.com/gpu: "1"
+            limits:
+              cpu: "32"
+              memory: 256Gi
+              amd.com/gpu: "1"

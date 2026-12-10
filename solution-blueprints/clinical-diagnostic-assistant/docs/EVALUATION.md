@@ -74,6 +74,7 @@ Each case's `eval_targets` flags decide which metric(s) it's scored on:
 | DDx precision | Sufficient input **and** has a golden differential | 30 |
 | Insufficient-input degradation | Insufficient input **and** has rubric scores | 8 |
 
+Intake gate visibility is not routed by eval_targets; it runs on every case (see Metrics).
 The full routing table, including one deliberate edge case (an insufficient-input case that has a
 golden differential but is intentionally excluded from the precision metric), is documented with
 the dataset in the blueprint source repository.

@@ -1,0 +1,54 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+{{- if .Values.retrodmta.enabled }}
+{{/*
+RetroDMTA project-endpoint predictor. Off by default: AMD publishes no image for
+it, so `retrodmta.image` must name an image you built and pushed yourself. The
+values schema rejects `enabled: true` with an empty image.
+
+No /shared mount: this service scores SMILES strings only, which matches the
+source deployment.
+*/}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "cofolding.componentName" (dict "root" . "component" "retrodmta") }}
+  labels:
+    {{- include "cofolding.labels" (dict "root" . "component" "retrodmta") | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "cofolding.selectorLabels" (dict "root" . "component" "retrodmta") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "cofolding.labels" (dict "root" . "component" "retrodmta") | nindent 8 }}
+    spec:
+      {{- include "cofolding.imagePullSecrets" . | nindent 6 }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: retrodmta
+          image: {{ .Values.retrodmta.image | quote }}
+          imagePullPolicy: {{ .Values.images.pullPolicy | quote }}
+          ports:
+            - name: http
+              containerPort: {{ include "cofolding.containerPort" (dict "component" "retrodmta") }}
+          resources:
+            {{- include "cofolding.resources" .Values.retrodmta | nindent 12 }}
+          {{- with .Values.retrodmta.startupProbe }}
+          startupProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.retrodmta.readinessProbe }}
+          readinessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.retrodmta.livenessProbe }}
+          livenessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+{{- end }}

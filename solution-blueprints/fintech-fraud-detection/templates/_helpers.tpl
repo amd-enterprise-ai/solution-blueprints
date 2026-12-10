@@ -22,6 +22,33 @@ imagePullSecrets:
 {{- end -}}
 
 {{/*
+Resources for a model service. Adds the amd.com/gpu request and limit only when
+gpu.enabled is set.
+Call as: include "fintech.modelResources" (dict "resources" .Values.resources.models "root" .)
+*/}}
+{{- define "fintech.modelResources" -}}
+{{- $res := deepCopy .resources -}}
+{{- if .root.Values.gpu.enabled -}}
+{{- $_ := set $res "requests" (merge (dict "amd.com/gpu" "1") (default dict $res.requests)) -}}
+{{- $_ := set $res "limits" (merge (dict "amd.com/gpu" "1") (default dict $res.limits)) -}}
+{{- end -}}
+{{- toYaml $res -}}
+{{- end -}}
+
+{{/*
+HF_TOKEN env entry for the artifact-download initContainers. Optional: a missing
+Secret leaves the variable unset.
+*/}}
+{{- define "fintech.hfTokenEnv" -}}
+- name: HF_TOKEN
+  valueFrom:
+    secretKeyRef:
+      name: {{ .Values.hfSecret.name }}
+      key: {{ .Values.hfSecret.key }}
+      optional: true
+{{- end -}}
+
+{{/*
 Common labels
 */}}
 {{- define "fintech.labels" -}}
@@ -41,12 +68,8 @@ http://{{ include "fintech.complexName" . }}-backend:{{ .Values.ports.backend }}
 http://{{ include "fintech.complexName" . }}-middleware:{{ .Values.ports.middleware }}
 {{- end -}}
 
-{{- define "fintech.gnnUrl" -}}
-http://{{ include "fintech.complexName" . }}-gnn:{{ .Values.ports.gnn }}
-{{- end -}}
-
-{{- define "fintech.xgbUrl" -}}
-http://{{ include "fintech.complexName" . }}-xgb:{{ .Values.ports.xgb }}
+{{- define "fintech.modelsUrl" -}}
+http://{{ include "fintech.complexName" . }}-models:{{ .Values.ports.models }}
 {{- end -}}
 
 

@@ -6,7 +6,7 @@ apiVersion: v2
 name: aimsb-mri-analysis
 description: MRI analysis blueprint
 type: application
-version: 0.4.1
+version: 0.4.3
 maintainers:
 - name: AMD
   url: https://www.amd.com/

@@ -1,0 +1,143 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+---
+# Step 9: Validate Installation
+#
+# Gathers and displays installed component versions:
+#   - K3S, amdgpu driver
+#   - Helm, cert-manager, GPU Operator
+#   - Gateway API, KServe, NFS, AIM Engine
+#
+# Usage:
+#   ansible-playbook playbooks/09_validate.yml --ask-become-pass
+#
+# Or via site.yml:
+#   ansible-playbook site.yml --tags validate --ask-become-pass
+
+- name: Validate Installation
+  hosts: gpu_nodes
+  become: yes
+  gather_facts: yes
+  vars_files:
+    - ../vars/versions.yml
+    - ../vars/configuration.yml
+
+  tasks:
+    - name: Gather installed versions
+      block:
+        - name: Get K3S version
+          shell: |
+            /usr/local/bin/k3s --version 2>/dev/null | grep -o 'k3s version [^ ]*' | awk '{print $3}'
+          register: final_k3s_version
+          changed_when: false
+          failed_when: false
+
+        - name: Get amdgpu driver version
+          shell: |
+            modinfo amdgpu 2>/dev/null | grep '^version:' | awk '{print $2}'
+          register: final_amdgpu_version
+          changed_when: false
+          failed_when: false
+
+        - name: Get Helm version
+          shell: |
+            helm version --short 2>/dev/null | grep -o 'v[0-9.]*' | head -1
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          register: final_helm_version
+          changed_when: false
+          failed_when: false
+
+        - name: Get cert-manager version
+          shell: |
+            helm list -n cert-manager -o json 2>/dev/null | grep -o '"app_version":"[^"]*"' | cut -d'"' -f4
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          register: final_certmanager_version
+          changed_when: false
+          failed_when: false
+
+        - name: Get AMD GPU Operator version
+          shell: |
+            helm list -n kube-amd-gpu -o json 2>/dev/null | grep -o '"app_version":"[^"]*"' | cut -d'"' -f4
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          register: final_gpuoperator_version
+          changed_when: false
+          failed_when: false
+
+        - name: Get Gateway API version
+          shell: |
+            kubectl get crd gateways.gateway.networking.k8s.io -o jsonpath='{.metadata.labels.gateway\.networking\.k8s\.io/bundle-version}' 2>/dev/null
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          register: final_gatewayapi_version
+          changed_when: false
+          failed_when: false
+
+        - name: Get KServe version
+          shell: |
+            helm list -n kserve -o json 2>/dev/null | grep -o '"app_version":"[^"]*"' | cut -d'"' -f4 | head -1
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          register: final_kserve_version
+          changed_when: false
+          failed_when: false
+
+        - name: Get NFS Provisioner version
+          shell: |
+            helm list -n nfs -o json 2>/dev/null | grep -o '"app_version":"[^"]*"' | cut -d'"' -f4
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          register: final_nfs_version
+          changed_when: false
+          failed_when: false
+
+        - name: Get AIM Engine version
+          shell: |
+            helm list -n aim-system -o json 2>/dev/null | grep -o '"app_version":"[^"]*"' | cut -d'"' -f4 | head -1
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          register: final_aim_version
+          changed_when: false
+          failed_when: false
+      tags: [validate, always]
+
+    - name: Display installation summary
+      debug:
+        msg:
+          - "=========================================="
+          - "AMD Enterprise AI Stack Installation Complete"
+          - "=========================================="
+          - ""
+          - "Components Installed:"
+          - "  - K3S Kubernetes           : {{ final_k3s_version.stdout if (final_k3s_version.rc == 0 and final_k3s_version.stdout != '') else 'NA' }}"
+          - "  - AMD GPU Driver (amdgpu)  : {{ final_amdgpu_version.stdout if (final_amdgpu_version.rc == 0 and final_amdgpu_version.stdout != '') else 'NA' }}"
+          - "  - Helm package manager     : {{ final_helm_version.stdout if (final_helm_version.rc == 0 and final_helm_version.stdout != '') else 'NA' }}"
+          - "  - cert-manager             : {{ final_certmanager_version.stdout if (final_certmanager_version.rc == 0 and final_certmanager_version.stdout != '') else 'NA' }}"
+          - "  - AMD GPU Operator         : {{ final_gpuoperator_version.stdout if (final_gpuoperator_version.rc == 0 and final_gpuoperator_version.stdout != '') else 'NA' }}"
+          - "  - Gateway API              : {{ final_gatewayapi_version.stdout if (final_gatewayapi_version.rc == 0 and final_gatewayapi_version.stdout != '') else 'NA' }}"
+          - "  - KServe                   : {{ final_kserve_version.stdout if (final_kserve_version.rc == 0 and final_kserve_version.stdout != '') else 'NA' }}"
+          - "  - NFS Storage Provisioner  : {{ final_nfs_version.stdout if (final_nfs_version.rc == 0 and final_nfs_version.stdout != '') else 'NA' }}"
+          - "  - AIM Engine               : {{ final_aim_version.stdout if (final_aim_version.rc == 0 and final_aim_version.stdout != '') else 'NA' }}"
+          - ""
+          - "Next Steps - Deploy a model:"
+          - ""
+          - "  Option 1: Interactive menu"
+          - "    ./deploy-models.sh"
+          - ""
+          - "  Option 2: Apply YAML directly (AIM Engine)"
+          - "    kubectl apply -f examples/aim-engine-model-deployments/openai-gpt-oss-20b.yaml"
+          - ""
+          - "  Option 3: Apply YAML directly (KServe)"
+          - "    kubectl apply -f examples/kserve-model-deployments/model-cache-pvc.yaml"
+          - "    kubectl apply -f examples/kserve-model-deployments/openai-gpt-oss-20b.yaml"
+          - ""
+          - "Monitor deployments:"
+          - "    kubectl get aimservice -n blueprints -w"
+          - "    kubectl get inferenceservice -n blueprints -w"
+          - ""
+          - "KUBECONFIG: {{ kubeconfig_path }}"
+          - "=========================================="
+      tags: [validate, always]

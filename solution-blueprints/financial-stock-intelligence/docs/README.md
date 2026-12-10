@@ -12,6 +12,8 @@ SPDX-License-Identifier: MIT
 
 This Solution Blueprint provides a financial analysis workflow through a web interface. It combines market data, technical indicators, news, and Large Language Model (LLM) analysis to produce stock insights and answer follow-up questions about the latest analysis.
 
+Financial Stock Intelligence was previously published under the chart name `aimsb-fsi`.
+
 AMD Solution Blueprints are packaged as [Helm charts](https://helm.sh/) for deployment on a Kubernetes cluster. For development or further exploration, the source code is public and available in the [Solution Blueprints GitHub repository](https://github.com/amd-enterprise-ai/solution-blueprints/tree/main/solution-blueprints/financial-stock-intelligence).
 
 ## Architecture

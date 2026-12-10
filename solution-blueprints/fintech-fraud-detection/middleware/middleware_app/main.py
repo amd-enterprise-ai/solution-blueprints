@@ -3,18 +3,27 @@
 # SPDX-License-Identifier: MIT
 
 """FastAPI app: control endpoints (REST) + SSE stream for live transactions."""
+import itertools
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 import httpx
-from app.config import ALLOWED_ORIGINS, WORKER_URL
+from app.config import ALLOWED_ORIGINS, APP_TITLE, WORKER_URL
 from app.data_loader import get_dataset, init_dataset
-from app.stream import _card_label, _decide, engine, sse_event_stream
+from app.stream import (
+    _card_label,
+    _card_type_label,
+    _decide,
+    _product_label,
+    _str_or_none,
+    engine,
+    sse_event_stream,
+)
 from fastapi import FastAPI, HTTPException, Query, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from sse_starlette.sse import EventSourceResponse
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
@@ -47,6 +56,11 @@ app.add_middleware(
 @app.get("/health")
 async def health():
     return {"status": "ok", "scorer_mode": engine._scorer.mode if engine._scorer else None}
+
+
+@app.get("/config")
+async def ui_config():
+    return {"app_title": APP_TITLE}
 
 
 @app.get("/warmup/status")
@@ -113,6 +127,58 @@ class ThresholdPatch(BaseModel):
 async def patch_thresholds(body: ThresholdPatch):
     await engine.set_thresholds(body.review, body.fraud)
     return engine.status()
+
+
+_TEST_TX_ID_BASE = 900_000_000
+_test_tx_counter = itertools.count(1)
+
+
+class TestTransaction(BaseModel):
+    """A caller-supplied transaction for the what-if scorer.
+
+    Only the amount is required; the backend imputes every other field. Extra
+    fields are allowed and forwarded, so a caller can send as much or as little
+    of the IEEE-CIS schema as it has.
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    TransactionAmt: float = Field(..., gt=0)
+
+
+@app.post("/transaction/score")
+async def score_transaction(body: TestTransaction):
+    """Score a single caller-supplied transaction and shape it like a stream row.
+
+    Scored with record=false: the transaction does not join the velocity history
+    or the GNN rolling graph.
+    """
+    if engine._scorer is None:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail="Scorer not ready")
+
+    tx = body.model_dump()
+    prob, latency_ms, rules_matched = await engine._scorer.score(tx, record=False)
+    th = engine.thresholds
+    return {
+        "transaction_id": _TEST_TX_ID_BASE + next(_test_tx_counter),
+        "transaction_dt": tx.get("TransactionDT"),
+        "transaction_amt": body.TransactionAmt,
+        "card_label": _card_label(tx),
+        "score": round(prob, 4),
+        "decision": _decide(prob, th),
+        "latency_ms": latency_ms,
+        "is_fraud_gt": None,
+        "ground_truth_match": None,
+        "product": _product_label(tx),
+        "card_type": _card_type_label(tx),
+        "billing_region_code": tx.get("addr1"),
+        "billing_country_code": tx.get("addr2"),
+        "email_domain": _str_or_none(tx.get("P_emaildomain")),
+        "device_type": _str_or_none(tx.get("DeviceType")),
+        "device_info": _str_or_none(tx.get("DeviceInfo")),
+        "source": "test",
+        "explainability": ({"triggered_rules": rules_matched} if rules_matched else None),
+    }
 
 
 @app.post("/batch/score")

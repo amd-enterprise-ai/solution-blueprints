@@ -1,0 +1,61 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+{{- if .Values.posebusters.enabled }}
+{{/*
+PoseBusters physical pose validation. CPU only.
+
+No command override: the image starts its own server on port 8080.
+*/}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "cofolding.componentName" (dict "root" . "component" "posebusters") }}
+  labels:
+    {{- include "cofolding.labels" (dict "root" . "component" "posebusters") | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "cofolding.selectorLabels" (dict "root" . "component" "posebusters") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "cofolding.labels" (dict "root" . "component" "posebusters") | nindent 8 }}
+    spec:
+      {{- with include "cofolding.sharedVolumeAffinity" . }}
+      {{- . | nindent 6 }}
+      {{- end }}
+      {{- include "cofolding.imagePullSecrets" . | nindent 6 }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: posebusters
+          image: {{ include "cofolding.image" (dict "root" . "repository" .Values.posebusters.repository) | quote }}
+          imagePullPolicy: {{ .Values.images.pullPolicy | quote }}
+          ports:
+            - name: http
+              containerPort: {{ include "cofolding.containerPort" (dict "component" "posebusters") }}
+          resources:
+            {{- include "cofolding.resources" .Values.posebusters | nindent 12 }}
+          {{- with .Values.posebusters.startupProbe }}
+          startupProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.posebusters.readinessProbe }}
+          readinessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.posebusters.livenessProbe }}
+          livenessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: shared
+              mountPath: /shared
+      volumes:
+        - name: shared
+          persistentVolumeClaim:
+            claimName: {{ include "cofolding.claimName" (dict "root" . "key" "shared" "suffix" "shared") }}
+{{- end }}

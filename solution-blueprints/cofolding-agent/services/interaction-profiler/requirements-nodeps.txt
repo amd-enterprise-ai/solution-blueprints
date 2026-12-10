@@ -1,0 +1,20 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# Installed with --no-deps, because the declared dependencies of these two
+# packages fight the conda-forge solve:
+#
+#   dimorphite-dl declares rdkit<2026, which the conda rdkit=2026.03.6 pin
+#   violates, so a normal pip install fails.
+#   accfg declares numpy, pandas, rdkit, matplotlib, Pillow, networkx, swifter
+#   and tqdm, which makes pip replace conda binaries with PyPI wheels.
+#
+# Their real runtime imports are covered by the conda environment: accfg imports
+# rdkit, networkx, matplotlib and PIL; dimorphite-dl imports rdkit and loguru.
+# accfg never imports numpy, pandas, swifter or tqdm.
+#
+# accfg is pinned to the 0.0.9 the profiler was developed against, because it is
+# a 0.x project where a minor bump can change the API.
+accfg==0.0.9
+dimorphite-dl==2.0.2

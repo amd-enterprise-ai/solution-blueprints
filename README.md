@@ -8,7 +8,7 @@ SPDX-License-Identifier: MIT
 
 Reference applications for AMD Inference Microservices (AIM). Each blueprint is a complete workload  containing models, orchestration, and a user interface, that you can deploy as a starting point for your own application. Kubernetes applications live in `solution-blueprints/` and are packaged as Helm charts named `aimsb-*`. Shared components, such as LLM, embedding, speech, and vector-store charts, live in `aimcharts/`.
 
-Single-machine applications live in `platform-blueprints/`.
+Single-machine applications live in `platform-blueprints/`. Infrastructure automation that builds the cluster these blueprints run on lives in `infra-blueprints/`.
 
 Charts are published to `registry-1.docker.io/amdenterpriseai`. Deployment instructions, platform support, and configuration options are in each blueprints documentation folder.
 
@@ -18,6 +18,7 @@ Charts are published to `registry-1.docker.io/amdenterpriseai`. Deployment instr
 |------|-------------|
 | [`solution-blueprints/`](solution-blueprints/README.md) | Kubernetes applications. Each directory is a Helm chart. |
 | [`platform-blueprints/`](platform-blueprints/deskside-secure-agent-gateway/README.md) | Single-machine applications. |
+| [`infra-blueprints/`](infra-blueprints/README.md) | Automation that builds the Kubernetes infrastructure (cluster, GPU stack, storage, AIM Engine) for solution blueprints. |
 | [`aimcharts/`](aimcharts/aimchart-llm/README.md) | Reusable Helm charts for AIM models and supporting services. |
 
 ## Solution Blueprints

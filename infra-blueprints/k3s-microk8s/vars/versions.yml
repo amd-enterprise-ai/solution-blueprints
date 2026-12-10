@@ -1,0 +1,39 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+---
+# =============================================================================
+# Component Versions
+# =============================================================================
+# Centralized version management for all deployed components.
+# Update versions here before upgrading the stack.
+
+# Kubernetes
+k3s_version: "v1.36.6+k3s1"  # v1.36 channel latest as of 2026-11 (v1.36.1 crash-looped: cloud-controller RBAC error)
+microk8s_channel: "1.36/stable"  # MicroK8s snap channel (latest stable as of 2026-10)
+
+# AMD GPU Driver
+# Two versioning schemas:
+#   - Package version (30.x.x, 31.x.x): Used in DeviceConfig and amdgpu-install packages
+#   - Kernel module version (6.x.x): From modinfo amdgpu
+#
+# Reference: https://rocm.docs.amd.com/en/latest/compatibility/compatibility-matrix.html
+amdgpu_version: "31.40"  # Repo format: https://repo.radeon.com/amdgpu/31.40/
+
+# Platform Components
+cert_manager_version: "v1.15.1"
+gateway_api_version: "v1.5.0"  # Minimum: installed only if CRDs are missing or older (K3s's bundled Traefik may already provide newer ones)
+
+# GPU Operator
+gpu_operator_version: "v1.5.1"
+# Device plugin / node labeller images (pinned; the operator chart defaults to the
+# mutable :latest / :labeller-latest tags). Tags: https://hub.docker.com/r/rocm/k8s-device-plugin/tags
+k8s_device_plugin_version: "1.31.0.12"
+
+# Inference Stack
+kserve_version: "v0.18.0"
+aim_engine_version: "0.2.7"
+
+# Storage
+nfs_server_provisioner_version: "1.8.0"  # NFS Ganesha server provisioner Helm chart

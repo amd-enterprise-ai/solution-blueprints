@@ -1,0 +1,14 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# Namespace for AI workloads
+# Apply once before deploying any InferenceServices:
+#   oc apply -f namespace.yaml
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ai-workloads
+  labels:
+    opendatahub.io/dashboard: "true"

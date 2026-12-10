@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+Copyright © Advanced Micro Devices, Inc., or its affiliates.
+
+SPDX-License-Identifier: MIT
+-->
+<!--
+Architecture diagram of the K3s / MicroK8s Infra Blueprint.
+The light and dark variants are identical except for the `color` attribute on the root
+element (black for the light scheme, white for the dark scheme); every stroke and text
+uses currentColor. To regenerate the dark variant from the light one:
+  sed 's/\(color="#\)000000/\1ffffff/' architecture-diagram-light-scheme.svg > architecture-diagram-dark-scheme.svg
+To render a PNG (transparent background): cairosvg architecture-diagram-light-scheme.svg -o architecture-diagram-light-scheme.png
+Then set the RGB of every pixel to the scheme colour and keep only the alpha channel (this removes the
+coloured sub-pixel fringes that cairo adds to text on transparent backgrounds).
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="1148" height="750" viewBox="0 0 1148 750" color="#000000" role="img" aria-labelledby="title desc">
+  <title id="title">K3s / MicroK8s Infra Blueprint architecture</title>
+  <desc id="desc">Ansible playbooks install a K3s or MicroK8s cluster on an AMD Instinct GPU node. The cluster runs the AIM Engine, KServe, Traefik ingress, the AMD GPU Operator, NFS storage, cert-manager and a local driver registry, and serves model endpoints and Solution Blueprints.</desc>
+  <style>
+    text { font-family: "DejaVu Sans", Verdana, Arial, sans-serif; fill: currentColor; }
+    .title { font-size: 34px; font-weight: bold; }
+    .head { font-size: 19px; font-weight: bold; }
+    .sub, .label { font-size: 14px; }
+    .box { fill: none; stroke: currentColor; stroke-width: 3; }
+    .dashed { stroke-dasharray: 14 9; }
+    .line { stroke: currentColor; stroke-width: 3; fill: none; }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="14" markerHeight="14" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="currentColor"/>
+    </marker>
+  </defs>
+  <text x="574" y="62" class="title" text-anchor="middle">K3s / MicroK8s Infra Blueprint</text>
+  <rect x="69" y="92" width="310" height="78" class="box"/>
+  <text x="224" y="128" class="head" text-anchor="middle">Ansible playbooks</text>
+  <text x="224" y="156" class="sub" text-anchor="middle">./scripts/deploy.sh</text>
+  <rect x="769" y="92" width="310" height="78" class="box"/>
+  <text x="924" y="128" class="head" text-anchor="middle">Client</text>
+  <text x="924" y="156" class="sub" text-anchor="middle">curl, UI, Solution Blueprint apps</text>
+  <rect x="40" y="222" width="1068" height="418" class="box dashed"/>
+  <text x="60" y="248" class="head">K3s or MicroK8s cluster</text>
+  <rect x="69" y="268" width="310" height="90" class="box"/>
+  <text x="224" y="304" class="head" text-anchor="middle">Solution Blueprints</text>
+  <text x="224" y="332" class="sub" text-anchor="middle">Helm charts deployed in</text>
+  <text x="224" y="352" class="sub" text-anchor="middle">namespace blueprints</text>
+  <rect x="419" y="268" width="310" height="90" class="box"/>
+  <text x="574" y="304" class="head" text-anchor="middle">AIM Engine</text>
+  <text x="574" y="332" class="sub" text-anchor="middle">AIMService creates the</text>
+  <text x="574" y="352" class="sub" text-anchor="middle">model pods</text>
+  <rect x="769" y="268" width="310" height="90" class="box"/>
+  <text x="924" y="304" class="head" text-anchor="middle">Traefik Ingress</text>
+  <text x="924" y="332" class="sub" text-anchor="middle">&lt;model&gt;.local hostnames</text>
+  <rect x="69" y="393" width="310" height="90" class="box"/>
+  <text x="224" y="429" class="head" text-anchor="middle">AMD GPU Operator</text>
+  <text x="224" y="457" class="sub" text-anchor="middle">device plugin, node labeller,</text>
+  <text x="224" y="477" class="sub" text-anchor="middle">metrics exporter</text>
+  <rect x="419" y="393" width="310" height="90" class="box"/>
+  <text x="574" y="429" class="head" text-anchor="middle">KServe</text>
+  <text x="574" y="457" class="sub" text-anchor="middle">RawDeployment</text>
+  <text x="574" y="477" class="sub" text-anchor="middle">InferenceServices</text>
+  <rect x="769" y="393" width="310" height="90" class="box"/>
+  <text x="924" y="429" class="head" text-anchor="middle">Model endpoints</text>
+  <text x="924" y="457" class="sub" text-anchor="middle">vLLM pods on</text>
+  <text x="924" y="477" class="sub" text-anchor="middle">AMD Instinct GPUs</text>
+  <rect x="69" y="518" width="310" height="90" class="box"/>
+  <text x="224" y="554" class="head" text-anchor="middle">NFS provisioner</text>
+  <text x="224" y="582" class="sub" text-anchor="middle">mlstorage StorageClass</text>
+  <rect x="419" y="518" width="310" height="90" class="box"/>
+  <text x="574" y="554" class="head" text-anchor="middle">cert-manager</text>
+  <text x="574" y="582" class="sub" text-anchor="middle">certificates, Gateway API CRDs</text>
+  <rect x="769" y="518" width="310" height="90" class="box"/>
+  <text x="924" y="554" class="head" text-anchor="middle">Local registry</text>
+  <text x="924" y="582" class="sub" text-anchor="middle">driver images built by KMM</text>
+  <rect x="40" y="662" width="1068" height="76" class="box"/>
+  <text x="574" y="698" class="head" text-anchor="middle">Ubuntu 22.04 / 24.04 GPU node</text>
+  <text x="574" y="726" class="sub" text-anchor="middle">amdgpu driver (installed by the GPU Operator or on the host)  |  AMD Instinct GPUs</text>
+  <line x1="224" y1="170" x2="224" y2="214" class="line" marker-end="url(#arrow)"/>
+  <text x="238" y="198" class="label">installs and configures (steps 1-9)</text>
+  <line x1="924" y1="170" x2="924" y2="260" class="line" marker-end="url(#arrow)"/>
+  <line x1="379" y1="313" x2="411" y2="313" class="line" marker-end="url(#arrow)"/>
+  <line x1="574" y1="358" x2="574" y2="385" class="line" marker-end="url(#arrow)"/>
+  <line x1="729" y1="438" x2="761" y2="438" class="line" marker-end="url(#arrow)"/>
+  <line x1="924" y1="358" x2="924" y2="385" class="line" marker-end="url(#arrow)"/>
+</svg>

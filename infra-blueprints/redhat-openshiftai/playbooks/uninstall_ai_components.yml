@@ -1,0 +1,709 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+---
+# Teardown AI/GPU components installed by 02_install_ai_components.yml
+# Run after cluster is deployed if you need to clean up operators
+#
+# Remove everything:
+#   ansible-playbook playbooks/uninstall_ai_components.yml
+#
+# Remove specific components:
+#   ansible-playbook playbooks/uninstall_ai_components.yml --tags gpu
+#   ansible-playbook playbooks/uninstall_ai_components.yml --tags openshift-ai
+#   ansible-playbook playbooks/uninstall_ai_components.yml --tags nfd
+#
+# A full run (no --tags) also deletes the rendered manifests in work_dir.
+#
+# InferenceServices: only those in ai_namespace (default ai-workloads) are
+# deleted. Removing OpenShift AI and the GPU operator breaks model deployments
+# in every project, so if InferenceServices exist in other projects the
+# playbook stops before changing anything and lists them. Remove them first,
+# or delete them too with -e model_all_namespaces=true (pauses 30s after
+# listing them, even with skip_confirm=true / destroy.sh -y).
+#
+# GPU workloads that are not InferenceServices (any pod requesting amd.com/gpu)
+# also block the teardown: the amdgpu driver cannot be unloaded while a pod uses
+# it. The playbook stops with the list before touching the GPU operator.
+#
+# Legacy cleanup (NOT part of a normal run, scripts/destroy.sh never runs it):
+# older versions of this automation installed OpenShift Serverless and
+# OpenShift Service Mesh 3.x. The current blueprint does not, and on an
+# existing cluster these may be managed by someone else. Remove them only
+# if you know this automation installed them, by naming the tag explicitly:
+#   ansible-playbook playbooks/uninstall_ai_components.yml --tags serverless
+#   ansible-playbook playbooks/uninstall_ai_components.yml --tags servicemesh
+
+- name: Teardown AI and GPU components
+  hosts: localhost
+  become: false
+  vars_files:
+    - ../vars/configuration.yml
+  environment:
+    KUBECONFIG: "{{ kubeconfig_path }}"
+  vars:
+    model_all_namespaces: false
+    isvc_scope_args: "{{ '-A' if (model_all_namespaces | bool) else ('-n ' + ai_namespace) }}"
+  tasks:
+    - name: Verify kubeconfig exists
+      stat:
+        path: "{{ item }}"
+      loop: "{{ kubeconfig_path.split(':') | select | list }}"
+      register: kubeconfig_stat
+      failed_when: not kubeconfig_stat.stat.exists
+      tags: [always]
+
+    - name: Show kubeconfig in use
+      debug:
+        msg: "Using KUBECONFIG={{ kubeconfig_path }}"
+      tags: [always]
+
+    # ========================================================================
+    # InferenceServices - Remove BEFORE OpenShift AI and the GPU operator
+    # - InferenceServices carry finalizers that only the KServe / odh-model
+    #   controllers can clear. Once RHOAI is removed, those controllers are
+    #   gone and the InferenceService (and its predictor pods) hang forever.
+    # - Running model pods keep the amdgpu kernel module in use, so the KMM
+    #   unload (triggered by deleting the DeviceConfig) fails with
+    #   "Module amdgpu is in use" and the GPU operator teardown hangs.
+    # ========================================================================
+    - name: Remove InferenceServices (model deployments)
+      block:
+        - name: Check if InferenceService CRD exists
+          command: oc get crd inferenceservices.serving.kserve.io
+          register: isvc_crd
+          changed_when: false
+          failed_when: false
+
+        # Listed cluster-wide so InferenceServices of other projects are found
+        # before anything is removed (they would break with OpenShift AI).
+        - name: List InferenceServices in all namespaces
+          command: >
+            oc get inferenceservice -A
+            -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name}{"\n"}{end}'
+          register: isvc_list
+          changed_when: false
+          when: isvc_crd.rc == 0
+
+        - name: Split InferenceServices into blueprint and other projects
+          set_fact:
+            isvc_other: >-
+              {{ isvc_list.stdout_lines | select | reject('match', '^' ~ (ai_namespace | regex_escape) ~ '/') | list }}
+          when: isvc_crd.rc == 0
+
+        - name: Stop if other projects still have InferenceServices
+          fail:
+            msg:
+              - "These InferenceServices are outside the blueprint namespace ({{ ai_namespace }}):"
+              - "{{ isvc_other }}"
+              - "Removing OpenShift AI and the GPU operator would break them (their finalizers hang"
+              - "and their pods keep the amdgpu module in use). Nothing has been changed."
+              - "Delete them first, or re-run with -e model_all_namespaces=true to delete them as well."
+          when:
+            - isvc_crd.rc == 0
+            - isvc_other | length > 0
+            - not (model_all_namespaces | bool)
+
+        - name: Show InferenceServices to be deleted
+          debug:
+            msg: "{{ isvc_list.stdout_lines | select | list or ['No InferenceServices found'] }}"
+          when: isvc_crd.rc == 0
+
+        - name: Pause before cluster-wide deletion (Ctrl+C then A to abort)
+          pause:
+            seconds: 30
+            prompt: >-
+              model_all_namespaces=true: deleting the InferenceServices listed above in
+              ALL namespaces in 30 seconds (Ctrl+C then A to abort)
+          when:
+            - isvc_crd.rc == 0
+            - isvc_other | length > 0
+            - model_all_namespaces | bool
+
+        - name: Delete InferenceServices (KServe controller still running, finalizers processed normally)
+          command: oc delete inferenceservice --all {{ isvc_scope_args }} --wait=false
+          when:
+            - isvc_crd.rc == 0
+            - isvc_list.stdout | default('') | length > 0
+
+        - name: Wait for InferenceServices to be removed
+          shell: oc get inferenceservice {{ isvc_scope_args }} --no-headers 2>/dev/null | wc -l
+          register: isvc_remaining
+          retries: 12
+          delay: 10
+          until: isvc_remaining.stdout | int == 0
+          changed_when: false
+          failed_when: false
+          when:
+            - isvc_crd.rc == 0
+            - isvc_list.stdout | default('') | length > 0
+
+        # Fallback: if the KServe controller is unavailable (e.g. RHOAI already
+        # removed by an earlier partial teardown), finalizers are never cleared.
+        # Remove them so deletion completes; the Deployment and pods are then
+        # garbage-collected through their ownerReference to the InferenceService.
+        - name: Clear finalizers on InferenceServices stuck in deletion
+          shell: |
+            oc get inferenceservice {{ isvc_scope_args }} \
+              -o jsonpath='{range .items[*]}{.metadata.namespace}{" "}{.metadata.name}{"\n"}{end}' |
+            while read -r ns name; do
+              [ -z "$name" ] && continue
+              echo "Clearing finalizers on $ns/$name"
+              oc patch inferenceservice "$name" -n "$ns" --type=merge \
+                -p '{"metadata":{"finalizers":null}}'
+            done
+          register: isvc_finalizers
+          when:
+            - isvc_crd.rc == 0
+            - isvc_remaining.stdout | default('0') | int > 0
+
+        - name: Show finalizer cleanup result
+          debug:
+            var: isvc_finalizers.stdout_lines
+          when: isvc_finalizers is changed
+
+        - name: Wait for model predictor pods to terminate (releases GPUs)
+          shell: oc get pods {{ isvc_scope_args }} -l serving.kserve.io/inferenceservice --no-headers 2>/dev/null | wc -l
+          register: predictor_pods
+          retries: 30
+          delay: 10
+          until: predictor_pods.stdout | int == 0
+          changed_when: false
+          when: isvc_crd.rc == 0
+
+        - debug:
+            msg: "✅ InferenceServices removed and GPUs released"
+      tags: [openshift-ai, ai, gpu, gpu-operator, inference-services]
+
+    # ========================================================================
+    # OpenShift AI (RHOAI) - Remove first as it depends on other operators
+    # ========================================================================
+    - name: Remove OpenShift AI
+      block:
+        - name: Delete DataScienceCluster
+          command: oc delete datasciencecluster --all -n redhat-ods-operator --ignore-not-found=true
+          ignore_errors: true
+
+        - name: Delete DataScienceCluster initialization
+          command: oc delete dsci --all --ignore-not-found=true
+          ignore_errors: true
+
+        - name: Wait for OpenShift AI resources to terminate
+          pause:
+            seconds: 30
+
+        - name: Delete OpenShift AI subscription
+          command: oc delete subscription rhods-operator -n redhat-ods-operator --ignore-not-found=true
+          ignore_errors: true
+
+        - name: Delete OpenShift AI CSV
+          command: >
+            oc delete csv
+            -n redhat-ods-operator
+            -l operators.coreos.com/rhods-operator.redhat-ods-operator
+            --ignore-not-found=true
+          ignore_errors: true
+
+        - name: Delete OpenShift AI OperatorGroup
+          command: oc delete operatorgroup -n redhat-ods-operator --all --ignore-not-found=true
+          ignore_errors: true
+
+        - name: Delete OpenShift AI namespace
+          command: oc delete namespace redhat-ods-operator --ignore-not-found=true
+          ignore_errors: true
+
+        - name: Delete OpenShift AI application and monitoring namespaces
+          command: oc delete namespace {{ item }} --ignore-not-found=true
+          loop:
+            - redhat-ods-applications
+            - redhat-ods-monitoring
+            - rhoai-model-registries
+          ignore_errors: true
+
+        - debug:
+            msg: "✅ OpenShift AI removed"
+      tags: [openshift-ai, ai]
+
+    # ========================================================================
+    # OpenShift Serverless - LEGACY CLEANUP
+    # No longer installed by 02_install_ai_components.yml (RHOAI 3.x KServe runs in
+    # Standard/RawDeployment mode only). Kept to clean up clusters installed with
+    # older versions of this automation. Tagged 'never': runs only with an
+    # explicit --tags serverless, so it cannot remove a Serverless install
+    # managed by someone else during normal teardown.
+    # ========================================================================
+    - name: Remove OpenShift Serverless
+      block:
+        - name: Check if KnativeServing CRD exists
+          command: oc get crd knativeservings.operator.knative.dev
+          register: knative_crd
+          failed_when: false
+          changed_when: false
+
+        - name: Delete KnativeServing instance
+          command: oc delete knativeserving knative-serving -n knative-serving --ignore-not-found=true
+          when: knative_crd.rc == 0
+          ignore_errors: true
+
+        - name: Wait for KnativeServing resources to terminate
+          pause:
+            seconds: 30
+          when: knative_crd.rc == 0
+
+        - name: Delete knative-serving namespace
+          command: oc delete namespace knative-serving --ignore-not-found=true
+          ignore_errors: true
+
+        - name: Delete Serverless subscription
+          command: oc delete subscription serverless-operator -n openshift-serverless --ignore-not-found=true
+          ignore_errors: true
+
+        - name: Delete Serverless CSV
+          shell: oc delete csv -n openshift-serverless -l operators.coreos.com/serverless-operator.openshift-serverless --ignore-not-found=true
+          ignore_errors: true
+
+        - name: Delete Serverless OperatorGroup
+          command: oc delete operatorgroup -n openshift-serverless --all --ignore-not-found=true
+          ignore_errors: true
+
+        - name: Delete Serverless namespace
+          command: oc delete namespace openshift-serverless --ignore-not-found=true
+          ignore_errors: true
+
+        - debug:
+            msg: "✅ OpenShift Serverless removed"
+      tags: [never, serverless]
+
+    # ========================================================================
+    # OpenShift Service Mesh 3.x - LEGACY CLEANUP
+    # No longer installed by 02_install_ai_components.yml. Removes the Istio CR in
+    # istio-system and the servicemeshoperator3 subscription created by older
+    # versions of this automation. Does NOT affect OpenShift's own Gateway API
+    # istiod (istiod-openshift-gateway in openshift-ingress). Tagged 'never':
+    # runs only with an explicit --tags servicemesh, so it cannot remove a
+    # Service Mesh managed by someone else during normal teardown.
+    # ========================================================================
+    - name: Remove OpenShift Service Mesh 3.x
+      block:
+        - name: Check if Istio CRD exists (Service Mesh 3.x)
+          command: oc get crd istios.sailoperator.io
+          register: istio_crd
+          failed_when: false
+          changed_when: false
+
+        - name: Delete Istio control plane (Service Mesh 3.x)
+          command: oc delete istio default -n istio-system --ignore-not-found=true
+          when: istio_crd.rc == 0
+          ignore_errors: true
+
+        - name: Wait for Istio resources to terminate
+          pause:
+            seconds: 30
+          when: istio_crd.rc == 0
+
+        - name: Delete istio-system namespace
+          command: oc delete namespace istio-system --ignore-not-found=true
+          ignore_errors: true
+
+        - name: Delete Service Mesh 3 subscription
+          command: oc delete subscription servicemeshoperator3 -n openshift-operators --ignore-not-found=true
+          ignore_errors: true
+
+        - name: Delete Service Mesh 3 CSV
+          shell: oc delete csv -n openshift-operators -l operators.coreos.com/servicemeshoperator3.openshift-operators --ignore-not-found=true
+          ignore_errors: true
+
+        - debug:
+            msg: "✅ OpenShift Service Mesh 3.x removed"
+      tags: [never, servicemesh]
+
+    # ========================================================================
+    # AMD GPU Operator (OLM installation via certified-operators)
+    # ========================================================================
+    - name: Remove AMD GPU operator
+      block:
+        # Deleting the DeviceConfig makes KMM unload the amdgpu driver, which the
+        # kernel refuses while any pod has a GPU open. The InferenceService step
+        # above only covers KServe models; this catches every other workload (for
+        # example Deployments from other blueprints). Without it the DeviceConfig
+        # deletion hangs, with the KMM worker in CrashLoopBackOff.
+        - name: Check if an AMD GPU DeviceConfig exists
+          command: oc get deviceconfig -A --no-headers
+          register: deviceconfig_present
+          changed_when: false
+          failed_when: false
+
+        - name: List pods that use AMD GPUs
+          shell: |
+            set -o pipefail
+            oc get pods -A -o json | jq -r '
+              .items[]
+              | select(.status.phase != "Succeeded" and .status.phase != "Failed")
+              | select([(.spec.containers[]?, .spec.initContainers[]?)
+                        | (.resources.limits["amd.com/gpu"], .resources.requests["amd.com/gpu"])
+                        | select(. != null and . != "0")] | length > 0)
+              | "\(.metadata.namespace)/\(.metadata.name) (\(.status.phase))"'
+          args:
+            executable: /bin/bash
+          register: gpu_pods
+          changed_when: false
+          # Pods of a model that was just deleted may still be terminating
+          until: gpu_pods.rc == 0 and gpu_pods.stdout | trim == ''
+          retries: 12
+          delay: 10
+          failed_when: gpu_pods.rc != 0
+          when: deviceconfig_present.rc == 0 and deviceconfig_present.stdout | trim | length > 0
+
+        - name: Stop if pods still use the AMD GPUs
+          fail:
+            msg:
+              - "These pods still use AMD GPUs, so the amdgpu driver cannot be unloaded:"
+              - "{{ gpu_pods.stdout_lines }}"
+              - "Deleting the DeviceConfig now would hang (the KMM worker fails with 'Module amdgpu is in use')."
+              - "Nothing has been changed in the GPU operator. Stop or delete those workloads, then re-run."
+          when:
+            - gpu_pods is not skipped
+            - gpu_pods.stdout | default('') | trim | length > 0
+
+        - name: Delete AMD GPU DeviceConfig
+          command: oc delete deviceconfig --all -n openshift-amd-gpu --ignore-not-found=true
+          ignore_errors: true
+
+        - name: Wait for GPU driver pods to terminate
+          pause:
+            seconds: 30
+
+        - name: Delete AMD GPU subscription
+          command: oc delete subscription amd-gpu-operator -n openshift-amd-gpu --ignore-not-found=true
+          ignore_errors: true
+
+        - name: Delete AMD GPU operator CSV
+          command: >
+            oc delete csv
+            -n openshift-amd-gpu
+            -l operators.coreos.com/amd-gpu-operator.openshift-amd-gpu
+            --ignore-not-found=true
+          ignore_errors: true
+
+        - name: Wait for operator resources to terminate
+          pause:
+            seconds: 30
+
+        - name: Delete AMD GPU OperatorGroup
+          command: oc delete operatorgroup -n openshift-amd-gpu --all --ignore-not-found=true
+          ignore_errors: true
+
+        - name: Remove cluster monitoring label from GPU namespace
+          command: oc label namespace openshift-amd-gpu openshift.io/cluster-monitoring- --overwrite
+          ignore_errors: true
+
+        - name: Delete AMD GPU operator namespace
+          command: oc delete namespace openshift-amd-gpu --ignore-not-found=true
+          ignore_errors: true
+
+        - debug:
+            msg: "✅ AMD GPU operator removed (OLM-based)"
+      tags: [gpu, gpu-operator]
+
+    # ========================================================================
+    # KMM (Kernel Module Management) - Remove after GPU operator
+    # ========================================================================
+    - name: Remove KMM operator
+      block:
+        # Deleting a Module waits for KMM to unload the kernel module (finalizer).
+        # If the operator/namespace that owned it is already gone, that never
+        # completes, so bound the wait and clear the finalizers as a fallback.
+        - name: Delete all KMM Modules
+          command: oc delete modules.kmm.sigs.x-k8s.io --all -A --ignore-not-found=true --timeout=120s
+          register: kmm_module_delete
+          ignore_errors: true
+
+        - name: Clear finalizers on KMM Modules stuck in deletion
+          shell: |
+            oc get modules.kmm.sigs.x-k8s.io -A \
+              -o jsonpath='{range .items[*]}{.metadata.namespace}{" "}{.metadata.name}{"\n"}{end}' |
+            while read -r ns name; do
+              [ -z "$name" ] && continue
+              echo "Clearing finalizers on $ns/$name"
+              oc patch modules.kmm.sigs.x-k8s.io "$name" -n "$ns" --type=merge \
+                -p '{"metadata":{"finalizers":null}}'
+            done
+          register: kmm_module_finalizers
+          when: kmm_module_delete.rc != 0
+          ignore_errors: true
+
+        - name: Show KMM Module finalizer cleanup result
+          debug:
+            var: kmm_module_finalizers.stdout_lines
+          when: kmm_module_finalizers is changed
+
+        - name: Wait for KMM module resources to terminate
+          pause:
+            seconds: 20
+
+        - name: Delete KMM subscription
+          command: oc delete subscription kernel-module-management -n openshift-kmm --ignore-not-found=true
+          ignore_errors: true
+
+        - name: Delete KMM CSV
+          command: >
+            oc delete csv
+            -n openshift-kmm
+            -l operators.coreos.com/kernel-module-management.openshift-kmm
+            --ignore-not-found=true
+          ignore_errors: true
+
+        - name: Delete KMM OperatorGroup
+          command: oc delete operatorgroup -n openshift-kmm --all --ignore-not-found=true
+          ignore_errors: true
+
+        - name: Delete KMM namespace
+          command: oc delete namespace openshift-kmm --ignore-not-found=true
+          ignore_errors: true
+
+        - name: Delete KMM CRDs (if no longer needed)
+          command: >
+            oc delete crd
+            {{ item }}
+            --ignore-not-found=true
+          loop:
+            - modules.kmm.sigs.x-k8s.io
+            - preflightvalidations.kmm.sigs.x-k8s.io
+            - preflightvalidationsocp.kmm.sigs.x-k8s.io
+            - bootmoduleconfigs.kmm.sigs.x-k8s.io
+            - modulebuildsignconfigs.kmm.sigs.x-k8s.io
+            - moduleimagesconfigs.kmm.sigs.x-k8s.io
+            - nodemodulesconfigs.kmm.sigs.x-k8s.io
+          ignore_errors: true
+
+        - debug:
+            msg: "✅ KMM operator removed"
+      tags: [kmm, gpu]
+      when: gpu_enabled | default(false) | bool
+
+    # ========================================================================
+    # Node Feature Discovery (NFD) - Remove last as others depend on it
+    # ========================================================================
+    - name: Remove Node Feature Discovery operator
+      block:
+        - name: Delete NFD instance
+          command: oc delete nodefeaturediscovery --all -n openshift-nfd --ignore-not-found=true
+          ignore_errors: true
+
+        - name: Wait for NFD resources to terminate
+          pause:
+            seconds: 20
+
+        - name: Delete NFD subscription
+          command: oc delete subscription nfd -n openshift-nfd --ignore-not-found=true
+          ignore_errors: true
+
+        - name: Delete NFD CSV
+          command: >
+            oc delete csv
+            -n openshift-nfd
+            -l operators.coreos.com/nfd.openshift-nfd
+            --ignore-not-found=true
+          ignore_errors: true
+
+        - name: Delete NFD OperatorGroup
+          command: oc delete operatorgroup -n openshift-nfd --all --ignore-not-found=true
+          ignore_errors: true
+
+        - name: Delete NFD namespace
+          command: oc delete namespace openshift-nfd --ignore-not-found=true
+          ignore_errors: true
+
+        # NFD does not remove its labels when it is uninstalled.
+        - name: Remove NFD labels from nodes
+          shell: |
+            set -o pipefail
+            for node in $(oc get nodes -o name); do
+              keys=$(oc get "$node" -o json \
+                | jq -r '.metadata.labels | keys[] | select(startswith("feature.node.kubernetes.io/"))' \
+                | sed 's/$/-/')
+              if [ -n "$keys" ]; then
+                oc label "$node" $keys >/dev/null
+                echo "removed $(echo "$keys" | wc -l) NFD labels from $node"
+              fi
+            done
+          args:
+            executable: /bin/bash
+          register: nfd_label_cleanup
+          changed_when: "'removed' in nfd_label_cleanup.stdout"
+          ignore_errors: true
+
+        - name: Show NFD label cleanup
+          debug:
+            msg: "{{ nfd_label_cleanup.stdout_lines if (nfd_label_cleanup.stdout_lines | default([]) | length > 0) else 'No NFD labels found' }}"
+
+
+        - debug:
+            msg: "✅ Node Feature Discovery removed"
+      tags: [nfd, gpu]
+
+    # ========================================================================
+    # OpenShift Internal Image Registry (optional cleanup)
+    # Only disable if you're sure no other workloads need it
+    # ========================================================================
+    - name: Optionally disable image registry
+      block:
+        - name: Check if image registry should be disabled
+          pause:
+            prompt: "Disable OpenShift internal image registry? (yes/no) [default: no]"
+            echo: yes
+          register: disable_registry_prompt
+          when: false  # Disabled by default - change to true to enable prompt
+
+        - name: Disable image registry (if confirmed)
+          command: >
+            oc patch configs.imageregistry.operator.openshift.io/cluster
+            --type merge
+            --patch '{"spec":{"managementState":"Removed"}}'
+          when:
+            - disable_registry_prompt is defined
+            - disable_registry_prompt.user_input | default('no') | lower == 'yes'
+
+        - debug:
+            msg: "⚠️  Image registry NOT disabled (may be needed by other workloads)"
+          when: disable_registry_prompt.user_input | default('no') | lower != 'yes'
+      tags: [image-registry]
+
+    # ========================================================================
+    # Rendered manifests
+    # ========================================================================
+    - name: Remove the work directory with rendered manifests
+      file:
+        path: "{{ work_dir }}"
+        state: absent
+      # Untagged on purpose: runs on a full teardown only, not with --tags
+
+    # ========================================================================
+    # Orphaned admission webhooks
+    # Operators removed via OLM can leave webhook configurations behind (seen
+    # for RHOAI's odh-model-controller and cert-manager). They point to a
+    # service in a deleted namespace and, with failurePolicy: Fail, reject
+    # requests until the operator is reinstalled. Delete a configuration only
+    # if EVERY service it references lives in a namespace that is no longer
+    # Active; configurations using a URL instead of a service are skipped.
+    # Runs with any tag selection; it never touches working webhooks.
+    # ========================================================================
+    - name: Remove orphaned admission webhook configurations
+      shell: |
+        set -o pipefail
+        active=$(oc get namespaces -o json \
+          | jq -c '[.items[] | select(.status.phase == "Active") | .metadata.name]')
+        for kind in validatingwebhookconfiguration mutatingwebhookconfiguration; do
+          for name in $(oc get "$kind" -o json | jq -r --argjson active "$active" '
+              .items[]
+              | [.webhooks[]?.clientConfig.service.namespace // empty] as $ns
+              | select(($ns | length) > 0 and all($ns[]; . as $n | ($active | index($n)) == null))
+              | .metadata.name'); do
+            oc delete "$kind" "$name" --ignore-not-found=true >/dev/null
+            echo "deleted $kind/$name"
+          done
+        done
+      args:
+        executable: /bin/bash
+      register: orphaned_webhooks
+      changed_when: orphaned_webhooks.stdout | length > 0
+      ignore_errors: true
+      tags: [always]
+
+    - name: Show orphaned webhook cleanup
+      debug:
+        msg: "{{ orphaned_webhooks.stdout_lines if (orphaned_webhooks.stdout_lines | default([]) | length > 0) else 'No orphaned webhook configurations found' }}"
+      tags: [always]
+
+    # ========================================================================
+    # amdgpu blacklist MachineConfig - Remove LAST as it triggers node reboot
+    # WARNING: This will trigger a node reboot
+    # ========================================================================
+    - name: Remove amdgpu blacklist MachineConfig
+      block:
+        - name: Find the MachineConfigPool of the amdgpu blacklist
+          command: >
+            oc get machineconfig amdgpu-module-blacklist
+            -o jsonpath='{.metadata.labels.machineconfiguration\.openshift\.io/role}'
+          register: blacklist_role
+          changed_when: false
+          failed_when: false
+
+        - name: Set GPU MachineConfigPool
+          set_fact:
+            gpu_mcp: "{{ blacklist_role.stdout | default('', true) or 'master' }}"
+
+        - name: Delete amdgpu blacklist MachineConfig
+          command: oc delete machineconfig amdgpu-module-blacklist --ignore-not-found=true
+          ignore_errors: true
+          register: blacklist_delete
+
+        - name: Show blacklist removal result
+          debug:
+            var: blacklist_delete
+
+        - name: Wait for MachineConfigPool to start updating (if blacklist was removed)
+          pause:
+            seconds: 30
+            prompt: "Waiting for MachineConfigPool to detect configuration removal..."
+          when: blacklist_delete.rc == 0
+
+        - name: Wait for API server to be reachable after reboot
+          command: oc get nodes
+          register: api_check
+          retries: 30
+          delay: 30
+          until: api_check.rc == 0
+          ignore_errors: true
+          when: blacklist_delete.rc == 0
+
+        - name: Wait for node to complete update and reboot (if needed)
+          command: >
+            oc wait mcp/{{ gpu_mcp }}
+            --for=condition=Updated
+            --timeout=1800s
+          register: mcp_wait
+          retries: 3
+          delay: 60
+          until: mcp_wait.rc == 0
+          ignore_errors: true
+          when: blacklist_delete.rc == 0 and api_check.rc == 0
+
+        - debug:
+            msg:
+              - "✅ amdgpu blacklist removed"
+              - "Node has been rebooted with in-kernel driver restored"
+          when: blacklist_delete.rc == 0
+      tags: [gpu-blacklist, gpu]
+      when: gpu_enabled | default(false) | bool
+
+    # ========================================================================
+    # Summary
+    # ========================================================================
+    - name: Teardown summary
+      debug:
+        msg:
+          - "============================================================"
+          - "AI/GPU Components Teardown Complete"
+          - "============================================================"
+          - ""
+          - "Removed components (in dependency order):"
+          - "  - InferenceServices (model deployments) - GPUs released"
+          - "  - OpenShift AI (RHOAI) with KServe"
+          - "  - OpenShift Serverless / Service Mesh 3.x: only if run with --tags serverless / servicemesh"
+          - "  - AMD GPU Operator via OLM (certified-operators)"
+          - "  - Kernel Module Management (KMM)"
+          - "  - Node Feature Discovery (NFD)"
+          - "  - Image Registry (kept running unless you confirmed disabling it)"
+          - "  - Rendered manifests in work_dir (full run only)"
+          - "  - Orphaned admission webhook configurations (if any)"
+          - "  - amdgpu kernel module blacklist (MachineConfig - node rebooted)"
+          - ""
+          - "Verify removal:"
+          - "  oc get csv -A | grep -E '(nfd|gpu|kmm|rhods|serverless|servicemesh)'"
+          - "  oc get pods -A | grep -E '(nfd|gpu|kmm|rhods|knative|istio)'"
+          - "  oc get machineconfig | grep amdgpu"
+          - "  oc get istio -A"
+          - "  oc get knativeserving -A"
+          - "============================================================"

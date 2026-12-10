@@ -140,6 +140,10 @@ If you generate MSAs with ColabFold ([How do I reference this work?](https://git
 
 - Mirdita M, Schütze K, Moriwaki Y, Heo L, Ovchinnikov S and Steinegger M. ColabFold: Making protein folding accessible to all. *Nature Methods* (2022) [doi: 10.1038/s41592-022-01488-1](https://www.nature.com/articles/s41592-022-01488-1)
 
+## Disclaimer
+
+The models and workloads described are intended for research and development use. AMD does not represent them as medical devices or intend them for diagnosis, treatment, or other clinical decision-making unless the applicable developer and regulatory authorities separately authorize such use. GD-258.
+
 ## Third-Party Components
 
 This Solution Blueprint uses multiple third-party components. To see the full set of software and Python dependencies, explore the repository source and dependency files. The table below highlights some of the key components. For further license information, refer to each component's official documentation.

@@ -67,6 +67,14 @@ def score(
             "graph: GNN with rolling neighbor context."
         ),
     ),
+    record: bool = Query(
+        True,
+        description=(
+            "Whether the transaction joins the velocity history and the GNN rolling "
+            "graph. Set false to score a what-if transaction without affecting later "
+            "scores."
+        ),
+    ),
 ):
     safe_mode = mode.replace("\r", "").replace("\n", "")
     safe_amt = str(tx.TransactionAmt).replace("\r", "").replace("\n", "")
@@ -75,7 +83,7 @@ def score(
         _log.error("/score called but model not loaded")
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail="Model not loaded")
     try:
-        result = _predictor.score(tx.model_dump(), mode=mode)
+        result = _predictor.score(tx.model_dump(), mode=mode, record=record)
         _log.info("← /score prob=%.4f decision=%s", result["fraud_probability"], result["decision"])
         return result
     except Exception as exc:

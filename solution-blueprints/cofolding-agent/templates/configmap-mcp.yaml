@@ -1,0 +1,96 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+{{/*
+reinvent4_mcp_config.yaml for the MCP server.
+
+The schema is packages/reinvent4_mcp/config.py, which sets `extra: "forbid"` on
+every model: an unknown key here makes the server fail at startup.
+
+Every scorer block ALWAYS emits an explicit `enabled:` boolean. The pydantic
+models default `enabled` to true with a service_url that points at a Service this
+chart does not create when the scorer is off, so leaving a block out would
+silently enable a scorer against a name that does not resolve.
+*/}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "cofolding.componentName" (dict "root" . "component" "mcp-config") }}
+  labels:
+    {{- include "cofolding.labels" (dict "root" . "component" "agent") | nindent 4 }}
+data:
+  reinvent4_mcp_config.yaml: |
+    reinvent:
+      device: {{ .Values.reinvent.device | quote }}
+      batch_size: {{ .Values.reinvent.batchSize }}
+      sigma: {{ .Values.reinvent.sigma }}
+      learning_rate: {{ .Values.reinvent.learningRate }}
+      unique_sequences: {{ .Values.reinvent.uniqueSequences }}
+      randomize_smiles: {{ .Values.reinvent.randomizeSmiles }}
+      default_model: {{ .Values.reinvent.defaultModel | quote }}
+      diversity_filter:
+        type: {{ .Values.reinvent.diversityFilter.type | quote }}
+        bucket_size: {{ .Values.reinvent.diversityFilter.bucketSize }}
+        minscore: {{ .Values.reinvent.diversityFilter.minscore }}
+
+    scoring:
+      aggregation: {{ .Values.scoring.aggregation | quote }}
+      {{- if kindIs "invalid" .Values.scoring.externalFailureScore }}
+      external_failure_score: null
+      {{- else }}
+      external_failure_score: {{ .Values.scoring.externalFailureScore }}
+      {{- end }}
+      pre_scoring:
+        enabled: {{ .Values.scoring.preScoring.enabled }}
+        components:
+          qed: {{ .Values.scoring.preScoring.components.qed }}
+          molecular_weight: {{ .Values.scoring.preScoring.components.molecularWeight }}
+          hbond_donors: {{ .Values.scoring.preScoring.components.hbondDonors }}
+          hbond_acceptors: {{ .Values.scoring.preScoring.components.hbondAcceptors }}
+          slogp: {{ .Values.scoring.preScoring.components.slogp }}
+          num_rot_bond: {{ .Values.scoring.preScoring.components.numRotBond }}
+      boltz:
+        enabled: {{ .Values.boltz.enabled }}
+        service_url: "{{ include "cofolding.serviceUrl" (dict "root" . "component" "boltz") }}/score"
+        recycling_steps: {{ .Values.scoring.boltz.recyclingSteps }}
+        diffusion_samples: {{ .Values.scoring.boltz.diffusionSamples }}
+        sampling_steps_affinity: {{ .Values.scoring.boltz.samplingStepsAffinity }}
+        affinity_mode: {{ .Values.scoring.boltz.affinityMode | quote }}
+        cache_dir: {{ .Values.scoring.boltz.cacheDir | quote }}
+        use_msa_server: {{ .Values.scoring.boltz.useMsaServer }}
+        msa_server_url: {{ .Values.scoring.boltz.msaServerUrl | quote }}
+        auto_msa_fallback: {{ .Values.scoring.boltz.autoMsaFallback }}
+        msa_free_fallback: {{ .Values.scoring.boltz.msaFreeFallback }}
+        msa_cache_dir: {{ .Values.scoring.boltz.msaCacheDir | quote }}
+      posebusters:
+        enabled: {{ .Values.posebusters.enabled }}
+        service_url: "{{ include "cofolding.serviceUrl" (dict "root" . "component" "posebusters") }}/score"
+        mode: {{ .Values.scoring.posebusters.mode | quote }}
+      admet:
+        enabled: {{ .Values.admet.enabled }}
+        service_url: "{{ include "cofolding.serviceUrl" (dict "root" . "component" "admet") }}/score"
+      retrodmta:
+        enabled: {{ .Values.retrodmta.enabled }}
+        service_url: "{{ include "cofolding.serviceUrl" (dict "root" . "component" "retrodmta") }}/score"
+        method: {{ .Values.retrodmta.method | quote }}
+        window: {{ .Values.retrodmta.window | quote }}
+      interaction_profiler:
+        enabled: {{ .Values.interactionProfiler.enabled }}
+        service_url: "{{ include "cofolding.serviceUrl" (dict "root" . "component" "interaction-profiler") }}/score"
+        interaction_type: {{ .Values.scoring.interactionProfiler.interactionType | quote }}
+        radius: {{ .Values.scoring.interactionProfiler.radius }}
+        ph: {{ .Values.scoring.interactionProfiler.ph }}
+
+    jobs:
+      working_dir: {{ .Values.jobs.workingDir | quote }}
+      max_concurrent_jobs: {{ .Values.jobs.maxConcurrentJobs }}
+      checkpoint_on_stop: {{ .Values.jobs.checkpointOnStop }}
+
+    ttp:
+      storage_dir: {{ .Values.ttp.storageDir | quote }}
+
+    logging:
+      level: {{ .Values.logging.level | quote }}
+      tb_logdir: {{ .Values.logging.tbLogdir | quote }}
+      log_dir: {{ .Values.logging.logDir | quote }}

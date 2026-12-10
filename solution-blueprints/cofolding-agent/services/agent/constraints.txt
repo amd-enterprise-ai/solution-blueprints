@@ -1,0 +1,85 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# Pip constraints for services/agent/Dockerfile (PIP_CONSTRAINT).
+#
+# Applied to the REINVENT4 install (install.py) and to the dd-mcp / dd-agent
+# install, so the dependency ranges REINVENT4 and the local packages declare
+# resolve to the same versions on every build. Packages from the ROCm base
+# image (torch and its stack) and the local projects are not listed.
+#
+# Bump as a set: rebuild, check the resolved versions, then update this file.
+# numpy, rdkit and scipy must equal services/agent/requirements-repair.txt.
+absl-py==2.5.1
+annotated-doc==0.0.7
+annotated-types==0.8.0
+anthropic==1.6.0
+anyio==4.16.0
+apted==1.0.3
+attrs==26.1.0
+certifi==2026.11.20
+cffi==2.1.1
+charset-normalizer==3.5.3
+click==8.5.1
+cryptography==51.0.0
+docstring-parser==0.18.0
+fastapi==0.141.1
+grpcio==1.86.0
+h11==0.16.0
+httpcore==1.0.9
+httpcore2==2.17.0
+httpx==0.28.1
+httpx-sse==0.4.3
+httpx2==2.17.0
+idna==3.20
+jiter==0.19.0
+jsonschema==4.26.0
+jsonschema-specifications==2025.9.1
+markdown==3.11.4
+markdown-it-py==4.3.0
+mcp==1.30.0
+mdurl==0.1.2
+mmpdb==2.1
+molvs==0.1.1
+numpy==2.5.3
+openai==3.15.0
+pandas==3.0.6
+pillow==13.0.0
+polars==1.44.2
+polars-runtime-32==1.44.2
+prompt-toolkit==3.0.53
+protobuf==7.36.2
+pumas==1.3.0
+pycparser==3.12
+pydantic==2.13.5
+pydantic-core==2.46.5
+pydantic-settings==2.16.3
+pyjwt==2.15.1
+pytest==9.2.0
+pytest-mock==3.17.0
+python-dotenv==1.2.4
+python-multipart==0.0.34
+pyyaml==6.0.3
+rdkit==2026.3.6
+referencing==0.37.0
+requests==2.34.2
+rich==15.0.0
+rpds-py==2026.9.1
+scipy==1.18.1
+shellingham==1.5.4
+sniffio==1.3.1
+sse-starlette==3.7.1
+starlette==1.10.0
+tensorboard==2.22.0
+tensorboard-data-server==0.7.2
+truststore==0.10.5
+typer==0.29.3
+typing-extensions==4.16.0
+typing-inspection==0.4.5
+urllib3==2.8.0
+uvicorn==0.53.0
+wcwidth==0.9.5
+websockets==15.0.1
+werkzeug==3.1.9
+xxhash==3.8.2

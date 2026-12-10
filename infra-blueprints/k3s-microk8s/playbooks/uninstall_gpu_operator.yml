@@ -1,0 +1,260 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+---
+# Uninstall GPU Operator
+#
+# Removes AMD GPU Operator components for clean reinstallation:
+#   - Deletes DeviceConfig
+#   - Uninstalls GPU Operator Helm chart
+#   - Optionally removes direct-installed driver
+#   - Cleans up GPU operator namespace
+#
+# Use Case: Version upgrades or switching between direct/KMM driver methods
+#   1. Change version in vars/versions.yml
+#   2. Run: ansible-playbook playbooks/uninstall_gpu_operator.yml --ask-become-pass
+#   3. Run: ansible-playbook playbooks/06_install_gpu_operator.yml --ask-become-pass
+#
+# Usage:
+#   ansible-playbook playbooks/uninstall_gpu_operator.yml --ask-become-pass
+#
+# Options:
+#   -e remove_direct_driver=true    # Remove DKMS-installed driver (requires reboot)
+#   -e keep_namespace=true          # Keep kube-amd-gpu namespace
+#   -e skip_confirmation=true       # Skip confirmation prompt
+
+- name: Uninstall GPU Operator
+  hosts: gpu_nodes
+  become: yes
+  gather_facts: yes
+  vars_files:
+    - ../vars/versions.yml
+    - ../vars/configuration.yml
+  vars:
+    remove_direct_driver: false  # Set to true to remove direct-installed driver
+    keep_namespace: false        # Set to true to keep namespace
+    skip_confirmation: false     # Set to true to skip confirmation prompt
+    ignore_gpu_workloads: false  # Set to true to skip the check for pods that still use GPUs
+
+  tasks:
+    - name: Display uninstall plan
+      debug:
+        msg:
+          - "GPU Operator Uninstall Plan:"
+          - "  - Delete DeviceConfig"
+          - "  - Uninstall GPU Operator Helm chart"
+          - "  - Remove direct driver: {{ remove_direct_driver }}"
+          - "  - Keep namespace: {{ keep_namespace }}"
+
+    - name: Pause for confirmation
+      pause:
+        prompt: "Press ENTER to continue with GPU operator uninstall, or Ctrl+C to abort"
+      when: not (skip_confirmation | default(false) | bool)
+
+    # Deleting the DeviceConfig makes the operator unload the amdgpu module.
+    # That fails while any pod still uses a GPU, and the DeviceConfig then
+    # stays stuck on its finalizer. Wait briefly for GPU pods to go away
+    # (AIM services removed in the previous step may still be terminating),
+    # then stop with a clear message instead of hanging.
+    - name: Wait for pods using GPUs to terminate
+      shell: |
+        kubectl get pods -A -o json | python3 -c '
+        import json, sys
+        for p in json.load(sys.stdin)["items"]:
+            if p["status"].get("phase") in ("Succeeded", "Failed"):
+                continue
+            for c in p["spec"].get("containers", []):
+                r = c.get("resources", {})
+                if "amd.com/gpu" in (r.get("limits") or {}) or "amd.com/gpu" in (r.get("requests") or {}):
+                    print(p["metadata"]["namespace"] + "/" + p["metadata"]["name"])
+                    break
+        '
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      register: gpu_pods
+      until: gpu_pods.rc == 0 and gpu_pods.stdout | length == 0
+      retries: 12
+      delay: 10
+      changed_when: false
+      failed_when: false
+      when: not (ignore_gpu_workloads | bool)
+
+    - name: Stop if pods still use GPUs
+      fail:
+        msg:
+          - "These pods still use a GPU, so the GPU driver cannot be unloaded:"
+          - "{{ gpu_pods.stdout_lines }}"
+          - "Delete these workloads (for example your Solution Blueprint deployments) and run destroy again."
+          - "To continue anyway, add -e ignore_gpu_workloads=true (the DeviceConfig may then hang on its finalizer)."
+      when:
+        - not (ignore_gpu_workloads | bool)
+        - gpu_pods.rc == 0
+        - gpu_pods.stdout | length > 0
+
+    - name: Delete all DeviceConfigs
+      shell: kubectl delete deviceconfig --all -n kube-amd-gpu --ignore-not-found --timeout=5m
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      register: deviceconfig_delete
+      failed_when: false
+
+    - name: Stop if the DeviceConfig could not be deleted
+      fail:
+        msg:
+          - "The DeviceConfig was not deleted within 5 minutes: {{ deviceconfig_delete.stderr }}"
+          - "The GPU operator removes it only after the amdgpu module is unloaded. Check why:"
+          - "  kubectl get pods -n kube-amd-gpu | grep kmm-worker"
+          - "  kubectl logs -n kube-amd-gpu <kmm-worker-pod> --tail=20"
+          - "'Module amdgpu is in use' means a pod or host process still holds the GPU. Stop it and run destroy again."
+      # Only a timeout means a stuck DeviceConfig; other errors (for example the
+      # GPU operator CRDs not being installed) are ignored as before.
+      when:
+        - deviceconfig_delete.rc != 0
+        - "'timed out' in deviceconfig_delete.stderr"
+
+    - name: Delete all Modules (KMM)
+      shell: |
+        kubectl delete module --all -n kube-amd-gpu --ignore-not-found --timeout=30s || true
+        # Remove finalizers from stuck modules
+        kubectl get module -n kube-amd-gpu -o name 2>/dev/null | xargs -r -I {} kubectl patch {} -n kube-amd-gpu -p '{"metadata":{"finalizers":[]}}' --type=merge 2>/dev/null || true
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      ignore_errors: yes
+
+    - name: Delete NodeModulesConfig
+      shell: |
+        kubectl delete nodemodulesconfig --all --ignore-not-found --timeout=30s || true
+        # Remove finalizers from stuck NodeModulesConfig
+        kubectl get nodemodulesconfig -o name 2>/dev/null | xargs -r -I {} kubectl patch {} -p '{"metadata":{"finalizers":[]}}' --type=merge 2>/dev/null || true
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      ignore_errors: yes
+
+    - name: Uninstall GPU Operator Helm chart
+      shell: helm uninstall amd-gpu-operator --namespace kube-amd-gpu
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      register: helm_uninstall
+      failed_when: helm_uninstall.rc != 0 and 'not found' not in helm_uninstall.stderr
+      ignore_errors: yes
+
+    - name: Force delete stuck pods
+      shell: |
+        # Force delete any stuck pods
+        kubectl get pods -n kube-amd-gpu -o name 2>/dev/null | xargs -r kubectl delete -n kube-amd-gpu --force --grace-period=0 || true
+        # Remove finalizers from stuck pods
+        kubectl get pods -n kube-amd-gpu -o name 2>/dev/null | xargs -r -I {} kubectl patch {} -n kube-amd-gpu -p '{"metadata":{"finalizers":[]}}' --type=merge 2>/dev/null || true
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      ignore_errors: yes
+
+    - name: Wait for GPU operator pods to terminate
+      shell: kubectl wait --for=delete pod --all -n kube-amd-gpu --timeout=60s
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      ignore_errors: yes
+
+    - name: Delete GPU operator namespace
+      shell: |
+        kubectl delete namespace kube-amd-gpu --timeout=60s || true
+        # If namespace stuck, remove finalizers
+        kubectl get namespace kube-amd-gpu -o json 2>/dev/null | jq '.spec.finalizers = []' | kubectl replace --raw "/api/v1/namespaces/kube-amd-gpu/finalize" -f - 2>/dev/null || true
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      when: not keep_namespace
+      register: namespace_delete
+      ignore_errors: yes
+
+    - name: Remove direct-installed driver
+      block:
+        - name: Unload amdgpu kernel module
+          shell: modprobe -r amdgpu || true
+          ignore_errors: yes
+
+        - name: Remove amdgpu DKMS module
+          shell: dkms remove amdgpu/{{ amdgpu_version }} --all || true
+          ignore_errors: yes
+
+        - name: Remove ROCm and amdgpu packages
+          apt:
+            name:
+              - rocm
+              - rocm-dev
+              - rocm-libs
+              - amdgpu-dkms
+              - amdgpu-core
+            state: absent
+            purge: yes
+          ignore_errors: yes
+
+        - name: Remove driver blacklists
+          file:
+            path: "{{ item }}"
+            state: absent
+          loop:
+            - /etc/modprobe.d/blacklist-amdgpu.conf
+            - /etc/modprobe.d/blacklist-amdgpu-kmm.conf
+
+        - name: Remove AMD repository files
+          file:
+            path: "{{ item }}"
+            state: absent
+          loop:
+            - /etc/apt/sources.list.d/amdgpu.list
+          ignore_errors: yes
+
+        - name: Remove AMD GPG keys
+          file:
+            path: "{{ item }}"
+            state: absent
+          loop:
+            - /etc/apt/keyrings/rocm.gpg
+            - /etc/apt/trusted.gpg.d/rocm-keyring.gpg
+
+        - name: Update apt cache
+          apt:
+            update_cache: yes
+
+        - name: Notify reboot required
+          debug:
+            msg:
+              - "REBOOT REQUIRED!"
+              - "The direct driver has been removed."
+              - "Please reboot the system before reinstalling with KMM."
+      when: remove_direct_driver
+
+    - name: Verify uninstallation
+      block:
+        - name: Check for remaining GPU operator resources
+          shell: kubectl get all -n kube-amd-gpu 2>/dev/null || echo "Namespace deleted"
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          register: remaining_resources
+          changed_when: false
+          ignore_errors: yes
+
+        - name: Display remaining resources
+          debug:
+            msg: "{{ remaining_resources.stdout_lines }}"
+
+        - name: Check if driver module is loaded
+          shell: lsmod | grep amdgpu || echo "Driver not loaded"
+          register: driver_status
+          changed_when: false
+
+        - name: Display driver status
+          debug:
+            msg: "{{ driver_status.stdout_lines }}"
+
+    - name: Display uninstall summary
+      debug:
+        msg:
+          - "GPU Operator uninstall complete"
+          - "Direct driver removed: {{ remove_direct_driver }}"
+          - "Namespace kept: {{ keep_namespace }}"
+          - ""
+          - "To reinstall with KMM:"
+          - "  1. Update vars/configuration.yml: rocm_install_method: 'gpu-operator'"
+          - "  2. Update vars/configuration.yml: install_local_registry: true"
+          - "  3. Run: ansible-playbook playbooks/06_install_gpu_operator.yml --ask-become-pass"

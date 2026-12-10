@@ -1,0 +1,171 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+---
+# Validate Full AI Stack - Cluster, AI Components, and AIM Deployments
+# Runs all validation playbooks and creates a consolidated report from JSON outputs
+#
+# Run validation:
+#   ansible-playbook validate_stack.yml --ask-become-pass
+#
+# This master playbook:
+#   1. Validates K3S cluster health
+#   2. Validates AI/GPU components (GPU Operator, KServe, AIM Engine, etc.)
+#   3. Validates AIM deployments (models and services)
+#   4. Generates consolidated HTML and JSON reports
+
+- name: Validate K3S Cluster
+  import_playbook: validate_cluster.yml
+
+- name: Validate AI Components
+  import_playbook: validate_ai_components.yml
+
+- name: Validate AIM Deployments
+  import_playbook: validate_aim_deployment.yml
+
+- name: Generate Consolidated Stack Report
+  hosts: gpu_nodes
+  become: false
+  vars:
+    report_dir: "{{ playbook_dir }}/../reports"
+  tasks:
+    - name: Set timestamp for consolidated report
+      set_fact:
+        stack_report_timestamp: "{{ ansible_date_time.iso8601_basic_short }}"
+
+    - name: Check if cluster status JSON exists
+      stat:
+        path: "{{ report_dir }}/cluster-status.json"
+      register: cluster_json_stat
+      delegate_to: localhost
+
+    - name: Check if AI components JSON exists
+      stat:
+        path: "{{ report_dir }}/ai-components.json"
+      register: ai_json_stat
+      delegate_to: localhost
+
+    - name: Check if AIM deployment JSON exists
+      stat:
+        path: "{{ report_dir }}/aim-deployment.json"
+      register: aim_json_stat
+      delegate_to: localhost
+
+    - name: Read cluster status JSON
+      slurp:
+        src: "{{ report_dir }}/cluster-status.json"
+      register: cluster_json_raw
+      delegate_to: localhost
+      when: cluster_json_stat.stat.exists
+
+    - name: Read AI components JSON
+      slurp:
+        src: "{{ report_dir }}/ai-components.json"
+      register: ai_json_raw
+      delegate_to: localhost
+      when: ai_json_stat.stat.exists
+
+    - name: Read AIM deployment JSON
+      slurp:
+        src: "{{ report_dir }}/aim-deployment.json"
+      register: aim_json_raw
+      delegate_to: localhost
+      when: aim_json_stat.stat.exists
+
+    - name: Parse JSON data
+      set_fact:
+        cluster_data: "{{ cluster_json_raw.content | b64decode | from_json }}"
+        ai_data: "{{ ai_json_raw.content | b64decode | from_json }}"
+        aim_data: "{{ aim_json_raw.content | b64decode | from_json }}"
+      when: cluster_json_stat.stat.exists and ai_json_stat.stat.exists and aim_json_stat.stat.exists
+
+    - name: Calculate overall health
+      set_fact:
+        overall_healthy: "{{ cluster_data.health == 'HEALTHY' and ai_data.health == 'HEALTHY' and aim_data.health in ['HEALTHY', 'NO_DEPLOYMENTS'] }}"
+        overall_health_status: "{{ 'HEALTHY' if (cluster_data.health == 'HEALTHY' and ai_data.health == 'HEALTHY' and aim_data.health in ['HEALTHY', 'NO_DEPLOYMENTS']) else 'NEEDS ATTENTION' }}"
+      when: cluster_json_stat.stat.exists and ai_json_stat.stat.exists and aim_json_stat.stat.exists
+
+    - name: Generate consolidated JSON report
+      delegate_to: localhost
+      copy:
+        dest: "{{ report_dir }}/stack-validation-{{ stack_report_timestamp }}.json"
+        mode: '0644'
+        content: |
+          {
+            "timestamp": "{{ ansible_date_time.iso8601 }}",
+            "overall_health": "{{ overall_health_status | default('INCOMPLETE') }}",
+            "cluster": {{ cluster_data | to_nice_json }},
+            "ai_components": {{ ai_data | to_nice_json }},
+            "aim_deployments": {{ aim_data | to_nice_json }}
+          }
+      when: cluster_json_stat.stat.exists and ai_json_stat.stat.exists and aim_json_stat.stat.exists
+
+    - name: Generate consolidated HTML report
+      delegate_to: localhost
+      template:
+        src: "{{ playbook_dir }}/../templates/stack-validation.html.j2"
+        dest: "{{ report_dir }}/stack-validation-{{ stack_report_timestamp }}.html"
+        mode: '0644'
+      when: cluster_json_stat.stat.exists and ai_json_stat.stat.exists and aim_json_stat.stat.exists
+      ignore_errors: true
+
+    - name: Generate consolidated markdown report
+      delegate_to: localhost
+      template:
+        src: "{{ playbook_dir }}/../templates/stack-validation.md.j2"
+        dest: "{{ report_dir }}/stack-validation-{{ stack_report_timestamp }}.md"
+        mode: '0644'
+      when: cluster_json_stat.stat.exists and ai_json_stat.stat.exists and aim_json_stat.stat.exists
+      ignore_errors: true
+
+    - name: Print Stack Validation Summary
+      debug:
+        msg:
+          - ""
+          - "=========================================="
+          - "  FULL STACK VALIDATION COMPLETE"
+          - "=========================================="
+          - ""
+          - "Cluster: {{ cluster_data.cluster_name | default('Unknown') }}"
+          - "Overall Status: {{ overall_health_status | default('INCOMPLETE') }}"
+          - ""
+          - "COMPONENT STATUS:"
+          - "  Cluster:        {{ cluster_data.health | default('UNKNOWN') }} ({{ cluster_data.components | default([]) | length }} components)"
+          - "  AI Components:  {{ ai_data.health | default('UNKNOWN') }} ({{ ai_data.components | default([]) | length }} components)"
+          - "  AIM Deployments: {{ aim_data.health | default('UNKNOWN') }} ({{ aim_data.summary.aimservices | default(0) }} services)"
+          - ""
+          - "GPU INFORMATION:"
+          - "  Count: {{ ai_data.gpu_info.count | default('Unknown') }}"
+          - "  Model: {{ ai_data.gpu_info.model | default('Unknown') }}"
+          - "  ROCm:  {{ ai_data.gpu_info.rocm_version | default('N/A') }}"
+          - ""
+          - "CONSOLIDATED REPORTS:"
+          - "  HTML: {{ report_dir }}/stack-validation-{{ stack_report_timestamp }}.html"
+          - "  JSON: {{ report_dir }}/stack-validation-{{ stack_report_timestamp }}.json"
+          - "  MD:   {{ report_dir }}/stack-validation-{{ stack_report_timestamp }}.md"
+          - ""
+          - "INDIVIDUAL REPORTS:"
+          - "  {{ report_dir }}/cluster-status.json"
+          - "  {{ report_dir }}/ai-components.json"
+          - "  {{ report_dir }}/aim-deployment.json"
+          - ""
+          - "=========================================="
+      when: cluster_json_stat.stat.exists and ai_json_stat.stat.exists and aim_json_stat.stat.exists
+
+    - name: Print incomplete validation warning
+      debug:
+        msg:
+          - ""
+          - "⚠️  WARNING: Stack validation incomplete!"
+          - ""
+          - "One or more validation playbooks did not complete successfully."
+          - "Missing reports:"
+          - "  Cluster: {{ 'OK' if cluster_json_stat.stat.exists else 'MISSING' }}"
+          - "  AI Components: {{ 'OK' if ai_json_stat.stat.exists else 'MISSING' }}"
+          - "  AIM Deployments: {{ 'OK' if aim_json_stat.stat.exists else 'MISSING' }}"
+          - ""
+          - "Re-run the full validation:"
+          - "  ansible-playbook validate_stack.yml --ask-become-pass"
+          - ""
+      when: not (cluster_json_stat.stat.exists and ai_json_stat.stat.exists and aim_json_stat.stat.exists)

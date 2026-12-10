@@ -1,0 +1,142 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+---
+# Uninstall AMD GPU Driver
+#
+# Removes AMD GPU driver (amdgpu-dkms) installed via direct method.
+# This playbook is for hosts where the driver was installed directly (not via GPU Operator).
+#
+# Reference:
+#   https://instinct.docs.amd.com/projects/amdgpu-docs/en/latest/install/detailed-install/package-manager/package-manager-ubuntu.html
+#
+# Usage:
+#   ansible-playbook playbooks/uninstall_driver.yml --ask-become-pass
+#
+# Options:
+#   -e skip_confirmation=true    # Skip confirmation prompt
+#   -e reboot_after=true         # Reboot after uninstall to unload kernel modules
+
+- name: Uninstall AMD GPU Driver
+  hosts: gpu_nodes
+  become: yes
+  gather_facts: yes
+  vars:
+    skip_confirmation: false
+    reboot_after: false
+
+  tasks:
+    - name: Check current driver installation
+      block:
+        - name: Check if amdgpu-dkms is installed
+          shell: dpkg -l | grep -E '^ii\s+amdgpu-dkms'
+          register: installed_dkms
+          changed_when: false
+          failed_when: false
+
+        - name: Check if amdgpu module is loaded
+          shell: lsmod | grep amdgpu
+          register: amdgpu_loaded
+          changed_when: false
+          failed_when: false
+
+        - name: Get driver version
+          shell: modinfo amdgpu 2>/dev/null | grep '^version:' | awk '{print $2}'
+          register: driver_version
+          changed_when: false
+          failed_when: false
+
+        - name: Display current state
+          debug:
+            msg:
+              - "amdgpu-dkms installed: {{ 'Yes' if installed_dkms.rc == 0 else 'No' }}"
+              - "Driver version: {{ driver_version.stdout | default('N/A') }}"
+              - "amdgpu module loaded: {{ 'Yes' if amdgpu_loaded.rc == 0 else 'No' }}"
+      tags: [check, info]
+
+    - name: Confirm uninstall
+      pause:
+        prompt: |
+
+          WARNING: This will remove the AMD GPU driver from this system.
+
+          The following will be removed:
+            - amdgpu-dkms (GPU kernel driver)
+            - AMD repository configuration
+
+          Press ENTER to continue or Ctrl+C to abort
+      when: not skip_confirmation | bool
+      tags: [confirm]
+
+    - name: Remove GPU driver
+      block:
+        - name: Remove amdgpu-dkms driver
+          apt:
+            name: amdgpu-dkms
+            state: absent
+            purge: yes
+          register: remove_dkms
+          ignore_errors: yes
+
+        - name: Autoremove orphaned packages
+          apt:
+            autoremove: yes
+          ignore_errors: yes
+      tags: [remove, driver]
+
+    - name: Remove AMD repositories
+      block:
+        - name: Remove AMD repository files
+          file:
+            path: "{{ item }}"
+            state: absent
+          loop:
+            - /etc/apt/sources.list.d/amdgpu.list
+            - /etc/apt/keyrings/rocm.gpg
+
+        - name: Clean apt cache
+          shell: |
+            rm -rf /var/cache/apt/*
+            apt-get clean all
+          ignore_errors: yes
+
+        - name: Update apt cache
+          apt:
+            update_cache: yes
+          ignore_errors: yes
+      tags: [remove, repos]
+
+    - name: Verify removal
+      block:
+        - name: Check for remaining amdgpu-dkms
+          shell: dpkg -l | grep -E '^ii\s+amdgpu-dkms' | wc -l
+          register: remaining_dkms
+          changed_when: false
+          failed_when: false
+
+        - name: Display removal summary
+          debug:
+            msg:
+              - "========================================"
+              - "AMD GPU Driver Uninstall Complete"
+              - "========================================"
+              - ""
+              - "amdgpu-dkms remaining: {{ 'Yes' if remaining_dkms.stdout | trim != '0' else 'No' }}"
+              - ""
+              - "{{ 'NOTE: Reboot required to fully unload kernel modules' if amdgpu_loaded.rc == 0 else 'Kernel module not loaded - no reboot needed' }}"
+              - "  sudo reboot"
+      tags: [verify]
+
+    - name: Reboot system (optional)
+      reboot:
+        msg: "Rebooting to unload AMD GPU kernel modules"
+        connect_timeout: 5
+        reboot_timeout: 300
+        pre_reboot_delay: 0
+        post_reboot_delay: 30
+        test_command: uptime
+      when:
+        - reboot_after | bool
+        - amdgpu_loaded.rc == 0
+      tags: [reboot]

@@ -1,0 +1,89 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+---
+# K3S/MicroK8s AIM Deployment - Main Entry Point
+#
+# End-to-end deployment of AMD AI/GPU stack on K3S or MicroK8s Kubernetes
+#
+# Kubernetes Distribution:
+#   Set in vars/configuration.yml:
+#     kubernetes_distribution: "k3s"      # Default - K3S
+#     kubernetes_distribution: "microk8s" # Canonical MicroK8s
+#     kubernetes_distribution: "external" # Existing cluster
+#
+# Run pre-flight check first (recommended):
+#   ansible-playbook site.yml --tags preflight --ask-become-pass
+#
+# Run full deployment:
+#   ansible-playbook site.yml --ask-become-pass
+#
+# Run individual steps:
+#   ansible-playbook site.yml --tags step1 --ask-become-pass  # Pre-flight
+#   ansible-playbook site.yml --tags step2 --ask-become-pass  # Driver setup
+#   ansible-playbook site.yml --tags step3 --ask-become-pass  # K3S/MicroK8s install
+#   ansible-playbook site.yml --tags step4 --ask-become-pass  # Platform (cert-manager, Gateway API)
+#   ansible-playbook site.yml --tags step5 --ask-become-pass  # Storage (NFS, Registry)
+#   ansible-playbook site.yml --tags step6 --ask-become-pass  # GPU Operator
+#   ansible-playbook site.yml --tags step7 --ask-become-pass  # KServe
+#   ansible-playbook site.yml --tags step8 --ask-become-pass  # AIM Engine
+#   ansible-playbook site.yml --tags step9 --ask-become-pass  # Validate
+#
+# Skip specific steps:
+#   ansible-playbook site.yml --skip-tags driver --ask-become-pass
+#
+# Run by component tags:
+#   ansible-playbook site.yml --tags k3s-cluster --ask-become-pass
+#   ansible-playbook site.yml --tags microk8s-cluster --ask-become-pass
+#   ansible-playbook site.yml --tags aim --ask-become-pass
+#
+# Or run individual playbooks directly:
+#   ansible-playbook playbooks/01_preflight.yml --ask-become-pass
+#   ansible-playbook playbooks/03_install_k3s.yml --ask-become-pass
+#   ansible-playbook playbooks/03_install_microk8s.yml --ask-become-pass
+#
+# Prerequisites:
+#   - Configure inventory.ini with target node(s)
+#   - Review vars/configuration.yml for kubernetes_distribution and versions
+#   - Optionally create vars/secrets.yml from vars/secrets.yml.example
+
+- name: "Step 1 — Pre-flight checks"
+  import_playbook: playbooks/01_preflight.yml
+  tags: [step1, preflight]
+
+- name: "Step 2 — Setup AMD GPU driver"
+  import_playbook: playbooks/02_setup_driver.yml
+  tags: [step2, driver]
+
+- name: "Step 3a — Install K3S cluster"
+  import_playbook: playbooks/03_install_k3s.yml
+  tags: [step3, k3s, k3s-cluster]
+
+- name: "Step 3b — Install MicroK8s cluster"
+  import_playbook: playbooks/03_install_microk8s.yml
+  tags: [step3, microk8s, microk8s-cluster]
+
+- name: "Step 4 — Install platform components"
+  import_playbook: playbooks/04_install_platform.yml
+  tags: [step4, platform, k3s-cluster-component]
+
+- name: "Step 5 — Install storage (NFS, Registry)"
+  import_playbook: playbooks/05_install_storage.yml
+  tags: [step5, storage, k3s-cluster-component]
+
+- name: "Step 6 — Install AMD GPU Operator"
+  import_playbook: playbooks/06_install_gpu_operator.yml
+  tags: [step6, gpu-operator, k3s-cluster-component]
+
+- name: "Step 7 — Install KServe"
+  import_playbook: playbooks/07_install_kserve.yml
+  tags: [step7, kserve, k3s-cluster-component]
+
+- name: "Step 8 — Install AIM Engine"
+  import_playbook: playbooks/08_install_aim.yml
+  tags: [step8, aim]
+
+- name: "Step 9 — Validate and summarize"
+  import_playbook: playbooks/09_validate.yml
+  tags: [step9, validate]

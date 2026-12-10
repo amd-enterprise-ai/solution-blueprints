@@ -1,0 +1,396 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+---
+# Validate AI/GPU components installed by playbook.yml
+# Prints a summary table with version and status for each component
+#
+# Run validation:
+#   ansible-playbook validate_ai_components.yml --ask-become-pass
+#
+# Validate specific components:
+#   ansible-playbook validate_ai_components.yml --tags gpu --ask-become-pass
+#   ansible-playbook validate_ai_components.yml --tags aim --ask-become-pass
+#   ansible-playbook validate_ai_components.yml --tags kserve --ask-become-pass
+
+- name: Validate AI and GPU Components
+  hosts: gpu_nodes
+  become: yes
+  vars_files:
+    - ../vars/configuration.yml
+  vars:
+    report_dir: "{{ playbook_dir }}/../reports"
+  environment:
+    KUBECONFIG: "{{ kubeconfig_path }}"
+  tasks:
+    # ========================================================================
+    # Create report directory
+    # ========================================================================
+    - name: Create reports directory
+      file:
+        path: "{{ report_dir }}"
+        state: directory
+        mode: '0755'
+      delegate_to: localhost
+      become: false
+      run_once: true
+
+    # ========================================================================
+    # GPU Driver and ROCm
+    # ========================================================================
+    - name: Validate GPU Driver
+      block:
+        - name: Check amdgpu kernel module
+          shell: lsmod | grep amdgpu
+          register: amdgpu_loaded
+          changed_when: false
+          failed_when: false
+
+        # /opt/rocm/.info/version is the authoritative ROCm release string;
+        # rocm-smi only reports its own library version, which differs.
+        - name: Get ROCm version
+          shell: |
+            cat /opt/rocm/.info/version 2>/dev/null \
+              || rocm-smi --version 2>/dev/null | awk -F': *' '/ROCM-SMI-LIB version/{print $2; exit}' \
+              || echo "N/A"
+          register: rocm_version_raw
+          changed_when: false
+          failed_when: false
+
+        - name: Get GPU count
+          shell: rocm-smi --showproductname 2>/dev/null | grep "^GPU\[" | tail -1 | grep -oP "GPU\[\K[0-9]+" | awk '{print $1+1}' || echo "0"
+          register: gpu_count_raw
+          changed_when: false
+          failed_when: false
+
+        - name: Get GPU model
+          shell: "rocm-smi --showproductname 2>/dev/null | grep 'Card Series' | head -1 | awk -F: '{print $3}' | xargs || echo 'Unknown'"
+          register: gpu_model_raw
+          changed_when: false
+          failed_when: false
+
+        - name: Store GPU driver result
+          set_fact:
+            gpu_driver_result:
+              component: "AMD GPU Driver"
+              version: "{{ rocm_version_raw.stdout | default('N/A') }}"
+              status: "{{ 'Loaded' if amdgpu_loaded.rc == 0 else 'Not Loaded' }}"
+              health: "{{ 'HEALTHY' if amdgpu_loaded.rc == 0 else 'UNHEALTHY' }}"
+              details: "{{ gpu_count_raw.stdout | default('0') }} x {{ gpu_model_raw.stdout | default('Unknown') }}"
+      tags: [gpu, rocm, all]
+
+    # ========================================================================
+    # cert-manager
+    # ========================================================================
+    - name: Validate cert-manager
+      block:
+        - name: Get cert-manager deployment version
+          shell: kubectl get deployment cert-manager -n cert-manager -o jsonpath='{.metadata.labels.app\.kubernetes\.io/version}' 2>/dev/null || echo "N/A"
+          register: certmgr_version
+          changed_when: false
+          failed_when: false
+
+        - name: Get cert-manager pod status
+          shell: kubectl get pods -n cert-manager -l app=cert-manager -o jsonpath='{.items[0].status.phase}' 2>/dev/null || echo "Unknown"
+          register: certmgr_status
+          changed_when: false
+          failed_when: false
+
+        - name: Get cert-manager ready count
+          shell: kubectl get pods -n cert-manager --no-headers 2>/dev/null | grep -c "1/1.*Running" || true
+          register: certmgr_ready
+          changed_when: false
+          failed_when: false
+
+        - name: Store cert-manager result
+          set_fact:
+            certmgr_result:
+              component: "cert-manager"
+              version: "{{ certmgr_version.stdout | default('N/A') }}"
+              status: "{{ 'Running' if certmgr_ready.stdout | int >= 3 else 'Partial' }}"
+              health: "{{ 'HEALTHY' if certmgr_ready.stdout | int >= 3 else 'NEEDS_ATTENTION' }}"
+              details: "{{ certmgr_ready.stdout }}/3 pods ready"
+      tags: [certmgr, platform, all]
+
+    # ========================================================================
+    # AMD GPU Operator
+    # ========================================================================
+    - name: Validate AMD GPU Operator
+      block:
+        # The Helm release prefixes the deployment name, so select by label
+        # rather than by a hardcoded name.
+        - name: Get GPU Operator version from image
+          shell: kubectl get deployment -n kube-amd-gpu -l app.kubernetes.io/name=gpu-operator-charts -o jsonpath='{.items[0].spec.template.spec.containers[0].image}' 2>/dev/null | sed 's/.*://' || echo "N/A"
+          register: gpuop_version
+          changed_when: false
+          failed_when: false
+
+        - name: Get GPU Operator pod status
+          shell: kubectl get pods -n kube-amd-gpu -l app.kubernetes.io/name=gpu-operator-charts -o jsonpath='{.items[0].status.phase}' 2>/dev/null || echo "Unknown"
+          register: gpuop_status
+          changed_when: false
+          failed_when: false
+
+        - name: Get GPU device plugin daemonset status
+          shell: kubectl get daemonset -n kube-amd-gpu -o json 2>/dev/null | jq -r '.items[] | select(.metadata.name | contains("device-plugin")) | "\(.status.numberReady)/\(.status.desiredNumberScheduled)"' || echo "0/0"
+          register: gpuop_ds_status
+          changed_when: false
+          failed_when: false
+
+        - name: Check node GPU labels
+          shell: kubectl describe node | grep -c "amd.com/gpu" || echo "0"
+          register: gpu_labels_count
+          changed_when: false
+          failed_when: false
+
+        - name: Store GPU Operator result
+          set_fact:
+            gpuop_result:
+              component: "AMD GPU Operator"
+              version: "{{ gpuop_version.stdout | default('N/A') }}"
+              status: "{{ gpuop_status.stdout | default('Unknown') }}"
+              health: "{{ 'HEALTHY' if (gpuop_status.stdout == 'Running' and gpu_labels_count.stdout | int > 0) else 'NEEDS_ATTENTION' }}"
+              details: "DaemonSet: {{ gpuop_ds_status.stdout | default('N/A') }}, GPU labels: {{ gpu_labels_count.stdout }}"
+      tags: [gpu, gpu-operator, all]
+
+    # ========================================================================
+    # Gateway API
+    # ========================================================================
+    - name: Validate Gateway API
+      block:
+        - name: Check Gateway API CRDs
+          shell: kubectl get crd | grep -c "gateway.networking.k8s.io" || echo "0"
+          register: gateway_crd_count
+          changed_when: false
+          failed_when: false
+
+        # bundle-version ships as an annotation on the CRD, not a label.
+        - name: Get Gateway API version from CRD
+          shell: kubectl get crd gatewayclasses.gateway.networking.k8s.io -o jsonpath='{.metadata.annotations.gateway\.networking\.k8s\.io/bundle-version}' 2>/dev/null || echo "N/A"
+          register: gateway_version
+          changed_when: false
+          failed_when: false
+
+        - name: Store Gateway API result
+          set_fact:
+            gateway_result:
+              component: "Gateway API"
+              version: "{{ gateway_version.stdout | default('N/A') }}"
+              status: "{{ 'Installed' if gateway_crd_count.stdout | int > 0 else 'Not Installed' }}"
+              health: "{{ 'HEALTHY' if gateway_crd_count.stdout | int > 0 else 'NEEDS_ATTENTION' }}"
+              details: "{{ gateway_crd_count.stdout }} CRDs"
+      tags: [gateway, platform, all]
+
+    # ========================================================================
+    # KServe
+    # ========================================================================
+    - name: Validate KServe
+      block:
+        - name: Get KServe controller pod status
+          shell: kubectl get pods -n kserve -l control-plane=kserve-controller-manager -o jsonpath='{.items[0].status.phase}' 2>/dev/null || echo "Unknown"
+          register: kserve_controller_status
+          changed_when: false
+          failed_when: false
+
+        - name: Get KServe version from image
+          shell: kubectl get deployment kserve-controller-manager -n kserve -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null | grep -oP ':\K[^:]+$' || echo "N/A"
+          register: kserve_version
+          changed_when: false
+          failed_when: false
+
+        - name: Check InferenceService CRD
+          shell: kubectl get crd inferenceservices.serving.kserve.io >/dev/null 2>&1 && echo "Present" || echo "Missing"
+          register: isvc_crd
+          changed_when: false
+          failed_when: false
+
+        - name: Get KServe webhook status
+          shell: kubectl get pods -n kserve -l app.kubernetes.io/name=kserve -o jsonpath='{.items[0].status.phase}' 2>/dev/null || echo "Unknown"
+          register: kserve_webhook_status
+          changed_when: false
+          failed_when: false
+
+        - name: Count KServe ready pods
+          shell: kubectl get pods -n kserve --no-headers 2>/dev/null | grep -c "1/1.*Running" || true
+          register: kserve_ready_pods
+          changed_when: false
+          failed_when: false
+
+        - name: Store KServe result
+          set_fact:
+            kserve_result:
+              component: "KServe"
+              version: "{{ kserve_version.stdout | default('N/A') }}"
+              status: "{{ kserve_controller_status.stdout | default('Unknown') }}"
+              health: "{{ 'HEALTHY' if (kserve_controller_status.stdout == 'Running' and isvc_crd.stdout == 'Present') else 'NEEDS_ATTENTION' }}"
+              details: "{{ kserve_ready_pods.stdout }} pods ready, CRD: {{ isvc_crd.stdout }}"
+      tags: [kserve, platform, all]
+
+    # ========================================================================
+    # NFS Storage
+    # ========================================================================
+    - name: Validate NFS Storage
+      block:
+        - name: Get NFS server pod status
+          shell: kubectl get pods -n nfs -o jsonpath='{.items[0].status.phase}' 2>/dev/null || echo "Unknown"
+          register: nfs_pod_status
+          changed_when: false
+          failed_when: false
+
+        - name: Check NFS storage class
+          shell: kubectl get storageclass {{ storage_class_name }} >/dev/null 2>&1 && echo "Present" || echo "Missing"
+          register: nfs_sc_status
+          changed_when: false
+          failed_when: false
+
+        - name: Check if NFS is default storage class
+          shell: kubectl get storageclass {{ storage_class_name }} -o jsonpath='{.metadata.annotations.storageclass\.kubernetes\.io/is-default-class}' 2>/dev/null || echo "false"
+          register: nfs_default
+          changed_when: false
+          failed_when: false
+
+        - name: Get NFS provisioner version from helm
+          shell: helm list -n nfs -o json 2>/dev/null | jq -r '.[0].chart' | cut -d'-' -f3- || echo "N/A"
+          register: nfs_version
+          changed_when: false
+          failed_when: false
+
+        - name: Store NFS result
+          set_fact:
+            nfs_result:
+              component: "NFS Storage"
+              version: "{{ nfs_version.stdout | default('N/A') }}"
+              status: "{{ nfs_pod_status.stdout | default('Unknown') }}"
+              health: "{{ 'HEALTHY' if (nfs_pod_status.stdout == 'Running' and nfs_sc_status.stdout == 'Present') else 'NEEDS_ATTENTION' }}"
+              details: "StorageClass: {{ nfs_sc_status.stdout }}, Default: {{ nfs_default.stdout }}"
+      tags: [storage, nfs, all]
+
+    # ========================================================================
+    # AIM Engine
+    # ========================================================================
+    - name: Validate AIM Engine
+      block:
+        - name: Get AIM controller pod status
+          shell: kubectl get pods -n aim-system -l control-plane=controller-manager -o jsonpath='{.items[0].status.phase}' 2>/dev/null || echo "Unknown"
+          register: aim_controller_status
+          changed_when: false
+          failed_when: false
+
+        # Deployment is named aim-engine-controller-manager by the chart;
+        # select by the control-plane label so a rename does not break this.
+        - name: Get AIM Engine version from image
+          shell: kubectl get deployment -n aim-system -l control-plane=controller-manager -o jsonpath='{.items[0].spec.template.spec.containers[0].image}' 2>/dev/null | sed 's/.*://' || echo "N/A"
+          register: aim_version
+          changed_when: false
+          failed_when: false
+
+        - name: Count AIM CRDs
+          shell: kubectl get crd | grep -c "aim.eai.amd.com" || echo "0"
+          register: aim_crd_count
+          changed_when: false
+          failed_when: false
+
+        - name: Get AIM webhook status
+          shell: kubectl get pods -n aim-system -l app.kubernetes.io/component=webhook -o jsonpath='{.items[0].status.phase}' 2>/dev/null || echo "Unknown"
+          register: aim_webhook_status
+          changed_when: false
+          failed_when: false
+
+        - name: Count AIM ready pods
+          shell: kubectl get pods -n aim-system --no-headers 2>/dev/null | grep -c "1/1.*Running" || true
+          register: aim_ready_pods
+          changed_when: false
+          failed_when: false
+
+        - name: Store AIM Engine result
+          set_fact:
+            aim_result:
+              component: "AIM Engine"
+              version: "{{ aim_version.stdout | default('N/A') }}"
+              status: "{{ aim_controller_status.stdout | default('Unknown') }}"
+              health: "{{ 'HEALTHY' if (aim_controller_status.stdout == 'Running' and aim_crd_count.stdout | int >= 10) else 'NEEDS_ATTENTION' }}"
+              details: "{{ aim_ready_pods.stdout }} pods ready, {{ aim_crd_count.stdout }} CRDs"
+      tags: [aim, all]
+
+    # ========================================================================
+    # Build Final Component List
+    # ========================================================================
+    - name: Build AI components list
+      set_fact:
+        ai_components:
+          - "{{ gpu_driver_result }}"
+          - "{{ certmgr_result }}"
+          - "{{ gpuop_result }}"
+          - "{{ gateway_result }}"
+          - "{{ kserve_result }}"
+          - "{{ nfs_result }}"
+          - "{{ aim_result }}"
+
+    # ========================================================================
+    # Calculate Overall Health
+    # ========================================================================
+    - name: Calculate AI components health
+      set_fact:
+        all_healthy: "{{ ai_components | selectattr('health', 'equalto', 'HEALTHY') | list | length == ai_components | length }}"
+        overall_health: "{{ 'HEALTHY' if (ai_components | selectattr('health', 'equalto', 'HEALTHY') | list | length == ai_components | length) else 'NEEDS_ATTENTION' }}"
+
+    # ========================================================================
+    # Save JSON Report
+    # ========================================================================
+    - name: Generate AI components JSON
+      delegate_to: localhost
+      become: false
+      copy:
+        dest: "{{ report_dir }}/ai-components.json"
+        mode: '0644'
+        content: |
+          {
+            "timestamp": "{{ ansible_date_time.iso8601 }}",
+            "health": "{{ overall_health }}",
+            "gpu_info": {
+              "count": "{{ gpu_count_raw.stdout | default('0') }}",
+              "model": "{{ gpu_model_raw.stdout | default('Unknown') }}",
+              "rocm_version": "{{ rocm_version_raw.stdout | default('N/A') }}"
+            },
+            "components": {{ ai_components | to_nice_json }}
+          }
+
+    # ========================================================================
+    # Print Summary Table
+    # ========================================================================
+    - name: Print AI components validation header
+      debug:
+        msg:
+          - ""
+          - "=========================================="
+          - "  AI COMPONENTS VALIDATION REPORT"
+          - "=========================================="
+          - ""
+          - "Overall Status: {{ overall_health }}"
+          - "GPU: {{ gpu_count_raw.stdout | default('0') }} x {{ gpu_model_raw.stdout | default('Unknown') }}"
+          - ""
+
+    - name: Print component status table header
+      debug:
+        msg:
+          - "COMPONENT STATUS:"
+          - "┌────────────────────────┬───────────────┬──────────────┬────────────────┬─────────────────────────┐"
+          - "│ Component              │ Version       │ Status       │ Health         │ Details                 │"
+          - "├────────────────────────┼───────────────┼──────────────┼────────────────┼─────────────────────────┤"
+
+    - name: Print each component
+      debug:
+        msg: "│ {{ '%-22s' | format(item.component) }} │ {{ '%-13s' | format(item.version) }} │ {{ '%-12s' | format(item.status) }} │ {{ '%-14s' | format(item.health) }} │ {{ '%-23s' | format(item.details | default('N/A')) }} │"
+      loop: "{{ ai_components }}"
+      loop_control:
+        label: "{{ item.component }}"
+
+    - name: Print table footer
+      debug:
+        msg:
+          - "└────────────────────────┴───────────────┴──────────────┴────────────────┴─────────────────────────┘"
+          - ""
+          - "JSON report saved to: {{ report_dir }}/ai-components.json"
+          - ""
+          - "=========================================="

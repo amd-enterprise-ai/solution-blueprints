@@ -1,0 +1,611 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+---
+# Validate AIM (AMD Inference Microservice) deployments via InferenceService
+# Prints a summary table with status for each deployed model
+#
+# Run validation:
+#   ansible-playbook playbooks/validate_aim_deployment.yml
+#
+# Validate specific namespace:
+#   ansible-playbook playbooks/validate_aim_deployment.yml -e aim_namespace=ai-workloads
+
+- name: Validate AIM Deployments
+  hosts: localhost
+  become: false
+  vars_files:
+    - ../vars/configuration.yml
+  environment:
+    KUBECONFIG: "{{ kubeconfig_path }}"
+  vars:
+    aim_namespace: "{{ ai_namespace }}"
+  tasks:
+    - name: Read cluster name and base domain
+      shell: |
+        echo "$(oc get infrastructure cluster -o jsonpath='{.status.infrastructureName}' 2>/dev/null || echo unknown)"
+        echo "$(oc get dns cluster -o jsonpath='{.spec.baseDomain}' 2>/dev/null || echo unknown)"
+      register: cluster_identity
+      changed_when: false
+      tags: [always]
+
+    - name: Set cluster name and base domain
+      set_fact:
+        cluster_name: "{{ cluster_identity.stdout_lines[0] | default('unknown', true) }}"
+        base_domain: "{{ cluster_identity.stdout_lines[1] | default('unknown', true) }}"
+      tags: [always]
+
+    # KUBECONFIG can be a colon-separated list (as 01_preflight.yml accepts):
+    # check every non-empty entry
+    - name: Verify kubeconfig exists
+      stat:
+        path: "{{ item }}"
+      loop: "{{ kubeconfig_path.split(':') | select | list }}"
+      register: kubeconfig_stat
+      failed_when: not kubeconfig_stat.stat.exists
+
+    # ========================================================================
+    # Gather InferenceService Information
+    # ========================================================================
+    - name: Debug environment
+      debug:
+        msg: "KUBECONFIG={{ kubeconfig_path }}, namespace={{ aim_namespace }}"
+
+    - name: Test oc connection
+      shell: oc whoami 2>&1
+      register: oc_whoami
+      changed_when: false
+      ignore_errors: true
+
+    - name: Debug oc whoami
+      debug:
+        msg: "oc whoami: {{ oc_whoami.stdout | default('FAILED') }} {{ oc_whoami.stderr | default('') }}"
+
+    - name: Get all InferenceServices (all namespaces)
+      shell: oc get inferenceservice -A -o json 2>&1
+      register: isvc_raw
+      changed_when: false
+      ignore_errors: true
+
+    - name: Debug InferenceService raw output
+      debug:
+        msg: "RC={{ isvc_raw.rc }} Output={{ isvc_raw.stdout[:500] if isvc_raw.stdout else 'EMPTY' }}"
+
+    - name: Set fallback for failed isvc query
+      set_fact:
+        isvc_raw:
+          stdout: '{"items":[]}'
+      when: isvc_raw.rc != 0 or isvc_raw.stdout is not search('^{')
+
+    - name: Parse InferenceService data
+      set_fact:
+        isvc_json: "{{ isvc_raw.stdout | from_json }}"
+
+    - name: Extract InferenceService list
+      set_fact:
+        isvc_list: "{{ isvc_json['items'] | default([]) }}"
+
+    - name: Debug isvc_list count
+      debug:
+        msg: "Found {{ isvc_list | length }} InferenceServices"
+
+    - name: Get InferenceService count
+      set_fact:
+        isvc_count: "{{ isvc_list | length }}"
+
+    - name: Initialize isvc_details
+      set_fact:
+        isvc_details: []
+
+    - name: Gather InferenceService details
+      set_fact:
+        isvc_details: "{{ isvc_details + [item_detail] }}"
+      vars:
+        conditions: "{{ item.status.conditions | default([]) }}"
+        ready_condition: "{{ conditions | selectattr('type', 'equalto', 'Ready') | list | first | default({}) }}"
+        item_detail:
+          name: "{{ item.metadata.name }}"
+          namespace: "{{ item.metadata.namespace }}"
+          runtime: "{{ item.spec.predictor.model.runtime | default('N/A') }}"
+          model_format: "{{ item.spec.predictor.model.modelFormat.name | default('N/A') }}"
+          url: "{{ item.status.url | default('N/A') }}"
+          ready: "{{ ready_condition.status | default('Unknown') }}"
+          predictor_ready: "{{ (conditions | selectattr('type', 'equalto', 'PredictorReady') | list | first | default({})).status | default('Unknown') }}"
+          min_replicas: "{{ item.spec.predictor.minReplicas | default(1) }}"
+          max_replicas: "{{ item.spec.predictor.maxReplicas | default(1) }}"
+      loop: "{{ isvc_list }}"
+      loop_control:
+        label: "{{ item.metadata.name }}"
+      when: isvc_count | int > 0
+
+    - name: Debug isvc_details
+      debug:
+        msg: "isvc_details: {{ isvc_details }}"
+
+    # ========================================================================
+    # Gather ServingRuntime Information
+    # ========================================================================
+    - name: Get all ServingRuntimes (all namespaces)
+      shell: oc get servingruntime -A -o json 2>/dev/null || echo '{"items":[]}'
+      register: sr_raw
+      changed_when: false
+
+    - name: Parse ServingRuntime data
+      set_fact:
+        sr_json: "{{ sr_raw.stdout | from_json }}"
+
+    - name: Extract ServingRuntime list
+      set_fact:
+        sr_list: "{{ sr_json['items'] | default([]) }}"
+
+    - name: Get ServingRuntime count
+      set_fact:
+        sr_count: "{{ sr_list | length }}"
+
+    - name: Initialize sr_details
+      set_fact:
+        sr_details: []
+
+    - name: Gather ServingRuntime details
+      set_fact:
+        sr_details: "{{ sr_details + [item_detail] }}"
+      vars:
+        formats: "{{ item.spec.supportedModelFormats | default([]) }}"
+        containers: "{{ item.spec.containers | default([]) }}"
+        item_detail:
+          name: "{{ item.metadata.name }}"
+          namespace: "{{ item.metadata.namespace }}"
+          model_type: "{{ (formats | first | default({})).name | default('N/A') }}"
+          image: "{{ (containers | first | default({})).image | default('N/A') }}"
+          disabled: "{{ item.spec.disabled | default(false) }}"
+      loop: "{{ sr_list }}"
+      loop_control:
+        label: "{{ item.metadata.name }}"
+      when: sr_count | int > 0
+
+    # ========================================================================
+    # Gather Pod Information
+    # ========================================================================
+    - name: Get predictor pods (all namespaces)
+      shell: oc get pods -A -l serving.kserve.io/inferenceservice -o json 2>/dev/null || echo '{"items":[]}'
+      register: pods_raw
+      changed_when: false
+
+    - name: Parse pod data
+      set_fact:
+        pods_json: "{{ pods_raw.stdout | from_json }}"
+
+    - name: Extract pod list
+      set_fact:
+        pod_list: "{{ pods_json['items'] | default([]) }}"
+
+    - name: Initialize pod_details
+      set_fact:
+        pod_details: []
+
+    - name: Gather pod details
+      set_fact:
+        pod_details: "{{ pod_details + [item_detail] }}"
+      vars:
+        containers: "{{ item.spec.containers | default([]) }}"
+        container_statuses: "{{ item.status.containerStatuses | default([]) }}"
+        first_container: "{{ containers | first | default({}) }}"
+        first_status: "{{ container_statuses | first | default({}) }}"
+        resources_requests: "{{ first_container.resources.requests | default({}) }}"
+        item_detail:
+          name: "{{ item.metadata.name }}"
+          isvc: "{{ item.metadata.labels['serving.kserve.io/inferenceservice'] | default('N/A') }}"
+          status: "{{ item.status.phase | default('Unknown') }}"
+          ready: "{{ first_status.ready | default(false) }}"
+          restarts: "{{ first_status.restartCount | default(0) }}"
+          gpu_requested: "{{ resources_requests['amd.com/gpu'] | default('0') }}"
+      loop: "{{ pod_list }}"
+      loop_control:
+        label: "{{ item.metadata.name }}"
+      when: pod_list | length > 0
+
+    # ========================================================================
+    # Gather Service and Route Information
+    # ========================================================================
+    - name: Get services (all namespaces with kserve label)
+      shell: oc get svc -A -l serving.kserve.io/inferenceservice -o json 2>/dev/null || echo '{"items":[]}'
+      register: svc_raw
+      changed_when: false
+
+    - name: Parse service data
+      set_fact:
+        svc_json: "{{ svc_raw.stdout | from_json }}"
+
+    - name: Extract service list
+      set_fact:
+        svc_list: "{{ svc_json['items'] | default([]) }}"
+
+    - name: Get routes (all namespaces)
+      shell: oc get route -A -o json 2>/dev/null || echo '{"items":[]}'
+      register: route_raw
+      changed_when: false
+
+    - name: Parse route data
+      set_fact:
+        route_json: "{{ route_raw.stdout | from_json }}"
+
+    - name: Extract route list
+      set_fact:
+        route_list: "{{ route_json['items'] | default([]) }}"
+
+    - name: Initialize route_details
+      set_fact:
+        route_details: []
+
+    - name: Gather route details
+      set_fact:
+        route_details: "{{ route_details + [item_detail] }}"
+      vars:
+        item_detail:
+          name: "{{ item.metadata.name }}"
+          host: "{{ item.spec.host | default('N/A') }}"
+          service: "{{ item.spec.to.name | default('N/A') }}"
+          tls: "{{ 'Yes' if item.spec.tls is defined else 'No' }}"
+      loop: "{{ route_list }}"
+      loop_control:
+        label: "{{ item.metadata.name }}"
+      when: route_list | length > 0
+
+    # ========================================================================
+    # GPU Usage Summary
+    # ========================================================================
+    - name: Get total GPU requests
+      set_fact:
+        total_gpu_requested: "{{ pod_details | map(attribute='gpu_requested') | map('int') | sum }}"
+      when: pod_details | length > 0
+
+    - name: Set zero GPU if no pods
+      set_fact:
+        total_gpu_requested: 0
+      when: pod_details | length == 0
+
+    - name: Get available GPUs on cluster
+      shell: oc get nodes -o jsonpath='{.items[*].status.allocatable.amd\.com/gpu}' 2>/dev/null | tr ' ' '\n' | paste -sd+ | bc || echo "0"
+      register: available_gpus
+      changed_when: false
+
+    # ========================================================================
+    # Health Check
+    # ========================================================================
+    - name: Count ready InferenceServices
+      set_fact:
+        ready_isvc_count: "{{ isvc_details | selectattr('ready', 'in', [true, 'True']) | list | length }}"
+      when: isvc_details | length > 0
+
+    - name: Set zero ready if no services
+      set_fact:
+        ready_isvc_count: 0
+      when: isvc_details | length == 0
+
+    - name: Count running pods
+      set_fact:
+        running_pod_count: "{{ pod_details | selectattr('status', 'equalto', 'Running') | list | length }}"
+      when: pod_details | length > 0
+
+    - name: Set zero running if no pods
+      set_fact:
+        running_pod_count: 0
+      when: pod_details | length == 0
+
+    # ========================================================================
+    # Print Validation Summary
+    # ========================================================================
+    - name: Print AIM deployment summary
+      debug:
+        msg:
+          - "AIM Deployment Validation Summary"
+          - "Namespace: {{ aim_namespace }}"
+          - "InferenceServices: {{ isvc_count }} | ServingRuntimes: {{ sr_count }} | Pods: {{ pod_details | length }}"
+          - "GPUs in use: {{ total_gpu_requested }}/{{ available_gpus.stdout | default('0') }}"
+
+    - name: Print ServingRuntimes
+      debug:
+        msg:
+          - "ServingRuntimes:"
+          - "{% for sr in sr_details %}  {{ sr.name }} ({{ sr.namespace }}): {{ sr.image.split('/')[-1] }} - {{ 'Enabled' if not sr.disabled else 'Disabled' }}{% endfor %}"
+          - "{% if sr_details | length == 0 %}  No ServingRuntimes found{% endif %}"
+
+    - name: Print InferenceServices
+      debug:
+        msg:
+          - "InferenceServices:"
+          - "{% for isvc in isvc_details %}  {{ isvc.name }} ({{ isvc.namespace }}): Runtime={{ isvc.runtime }}, Ready={{ 'Yes' if isvc.ready == true or isvc.ready == 'True' else 'No' }}{% endfor %}"
+          - "{% if isvc_details | length == 0 %}  No InferenceServices found{% endif %}"
+
+    - name: Print Pods
+      debug:
+        msg:
+          - "Pods:"
+          - "{% for pod in pod_details %}  {{ pod.name }}: {{ pod.status }} (GPU: {{ pod.gpu_requested }}, Restarts: {{ pod.restarts }}){% endfor %}"
+          - "{% if pod_details | length == 0 %}  No pods found{% endif %}"
+
+    - name: Print Health Summary
+      debug:
+        msg:
+          - "Health Summary:"
+          - "  InferenceServices Ready: {{ ready_isvc_count }}/{{ isvc_count }}"
+          - "  Pods Running: {{ running_pod_count }}/{{ pod_details | length }}"
+          - "  Overall: {{ 'HEALTHY' if (ready_isvc_count | int == isvc_count | int) and (isvc_count | int > 0) else 'NEEDS ATTENTION' }}"
+
+    # ========================================================================
+    # Gather Package Versions from AIM Pods
+    # ========================================================================
+    - name: Get predictor pods for all InferenceServices
+      shell: |
+        # Get all pods with serving.kserve.io/inferenceservice label (predictor pods)
+        oc get pods -n {{ aim_namespace }} -l serving.kserve.io/inferenceservice -o jsonpath='{range .items[?(@.status.phase=="Running")]}{.metadata.name}{"\n"}{end}' 2>/dev/null || echo ""
+      register: aim_pod_names_raw
+      changed_when: false
+      ignore_errors: true
+
+    - name: Parse AIM pod names list
+      set_fact:
+        aim_pod_names: "{{ aim_pod_names_raw.stdout.split('\n') | select | list }}"
+
+    - name: Get package versions from each AIM pod
+      shell: |
+        POD="{{ item }}"
+        # Get pip list once and extract all versions
+        PIP_LIST=$(oc exec $POD -n {{ aim_namespace }} -- pip list 2>/dev/null)
+
+        # Extract versions for each package
+        AMDSMI=$(echo "$PIP_LIST" | grep -i "^amdsmi " | awk '{print $2}' || echo "N/A")
+        AMD_AITER=$(echo "$PIP_LIST" | grep -i "^amd-aiter " | awk '{print $2}' || echo "N/A")
+        LMCACHE=$(echo "$PIP_LIST" | grep -i "^lmcache " | awk '{print $2}' || echo "N/A")
+        TORCH=$(echo "$PIP_LIST" | grep -i "^torch " | awk '{print $2}' || echo "N/A")
+        TORCHAUDIO=$(echo "$PIP_LIST" | grep -i "^torchaudio " | awk '{print $2}' || echo "N/A")
+        TORCHVISION=$(echo "$PIP_LIST" | grep -i "^torchvision " | awk '{print $2}' || echo "N/A")
+        TRANSFORMERS=$(echo "$PIP_LIST" | grep -i "^transformers " | awk '{print $2}' || echo "N/A")
+        TRITON=$(echo "$PIP_LIST" | grep -i "^triton " | awk '{print $2}' || echo "N/A")
+        VLLM=$(echo "$PIP_LIST" | grep -i "^vllm " | awk '{print $2}' || echo "N/A")
+
+        # Get ROCm version from torch string or /opt/rocm
+        ROCM=$(oc exec $POD -n {{ aim_namespace }} -- cat /opt/rocm/.info/version 2>/dev/null)
+        if [ -z "$ROCM" ]; then
+          ROCM=$(echo "$TORCH" | grep -oP 'rocm\K[0-9]+\.[0-9]+\.[0-9]+' | head -1)
+        fi
+        [ -z "$ROCM" ] && ROCM="N/A"
+
+        # Output as JSON
+        cat <<EOF
+        {
+          "pod_name": "$POD",
+          "amdsmi": "$AMDSMI",
+          "amd_aiter": "$AMD_AITER",
+          "lmcache": "$LMCACHE",
+          "rocm": "$ROCM",
+          "torch": "$TORCH",
+          "torchaudio": "$TORCHAUDIO",
+          "torchvision": "$TORCHVISION",
+          "transformers": "$TRANSFORMERS",
+          "triton": "$TRITON",
+          "vllm": "$VLLM"
+        }
+        EOF
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      register: aim_versions_raw
+      loop: "{{ aim_pod_names }}"
+      when: aim_pod_names | length > 0
+      ignore_errors: true
+      changed_when: false
+
+    - name: Parse AIM deployment versions
+      set_fact:
+        aim_deployment_versions: "{{ aim_versions_raw.results | default([]) | selectattr('stdout', 'defined') | map(attribute='stdout') | map('from_json') | list }}"
+      when: aim_pod_names | length > 0
+
+    - name: Set empty AIM deployment versions when no pods running
+      set_fact:
+        aim_deployment_versions: []
+      when: aim_pod_names | length == 0
+
+    # ========================================================================
+    # Save Reports
+    # ========================================================================
+    - name: Set timestamp for report
+      set_fact:
+        report_timestamp: "{{ ansible_date_time.iso8601_basic_short }}"
+
+    - name: Set overall health status
+      set_fact:
+        overall_health: "{{ 'HEALTHY' if (ready_isvc_count | int == isvc_count | int) and (isvc_count | int > 0) else 'NEEDS ATTENTION' }}"
+
+    - name: Create reports directory locally
+      file:
+        path: "{{ playbook_dir }}/../reports"
+        state: directory
+        mode: '0755'
+      delegate_to: localhost
+
+    - name: Save AIM deployment summary as Markdown
+      delegate_to: localhost
+      copy:
+        dest: "{{ playbook_dir }}/../reports/aim-deployment-{{ report_timestamp }}.md"
+        mode: '0644'
+        content: |
+          # AIM Deployment Validation Summary
+
+          **Generated:** {{ ansible_date_time.iso8601 }}
+          **Cluster:** {{ cluster_name }}.{{ base_domain }}
+          **Namespace:** {{ aim_namespace }}
+
+          ## Overview
+
+          | Metric | Value |
+          |--------|-------|
+          | InferenceServices | {{ isvc_count }} |
+          | ServingRuntimes | {{ sr_count }} |
+          | Pods | {{ pod_details | length }} |
+          | GPUs in use | {{ total_gpu_requested }}/{{ available_gpus.stdout | default('0') }} |
+          | Status | {{ overall_health }} |
+
+          ## ServingRuntimes
+
+          | Name | Image | Model Type | Enabled |
+          |------|-------|------------|---------|
+          {% for sr in sr_details %}
+          | {{ sr.name }} | {{ sr.image.split('/')[-1] }} | {{ sr.model_type }} | {{ 'Yes' if not sr.disabled else 'No' }} |
+          {% endfor %}
+          {% if sr_details | length == 0 %}
+          | *No ServingRuntimes found* | - | - | - |
+          {% endif %}
+
+          ## InferenceServices
+
+          | Name | Runtime | Model Format | Ready | URL |
+          |------|---------|--------------|-------|-----|
+          {% for isvc in isvc_details %}
+          | {{ isvc.name }} | {{ isvc.runtime }} | {{ isvc.model_format }} | {{ 'Yes' if isvc.ready == true or isvc.ready == 'True' else 'No' }} | {{ isvc.url }} |
+          {% endfor %}
+          {% if isvc_details | length == 0 %}
+          | *No InferenceServices found* | - | - | - | - |
+          {% endif %}
+
+          ## Pods
+
+          | Name | InferenceService | Status | GPU | Restarts |
+          |------|------------------|--------|-----|----------|
+          {% for pod in pod_details %}
+          | {{ pod.name }} | {{ pod.isvc }} | {{ pod.status }} | {{ pod.gpu_requested }} | {{ pod.restarts }} |
+          {% endfor %}
+          {% if pod_details | length == 0 %}
+          | *No pods found* | - | - | - | - |
+          {% endif %}
+
+          ## Routes
+
+          | Name | Host | Service | TLS |
+          |------|------|---------|-----|
+          {% for route in route_details %}
+          | {{ route.name }} | {{ route.host }} | {{ route.service }} | {{ route.tls }} |
+          {% endfor %}
+          {% if route_details | length == 0 %}
+          | *No routes found* | - | - | - |
+          {% endif %}
+
+          ## Health Summary
+
+          - **InferenceServices Ready:** {{ ready_isvc_count }}/{{ isvc_count }}
+          - **Pods Running:** {{ running_pod_count }}/{{ pod_details | length }}
+          - **Overall Status:** {{ overall_health }}
+
+          ## Quick Commands
+
+          ```bash
+          # Test endpoint
+          curl -k https://<route-host>/v1/models
+
+          # View logs
+          oc logs -n {{ aim_namespace }} -l serving.kserve.io/inferenceservice=<name> -f
+
+          # GPU monitor
+          oc exec -it <pod> -n {{ aim_namespace }} -- amd-smi metric
+          ```
+
+    - name: Build components list from deployments
+      set_fact:
+        aim_components: []
+
+    - name: Add ServingRuntime components
+      set_fact:
+        aim_components: "{{ aim_components + [{
+          'component': 'ServingRuntime: ' + sr.name,
+          'version': sr.image.split('/')[-1].split(':')[-1] if ':' in sr.image else 'latest',
+          'status': 'Enabled' if not sr.disabled else 'Disabled',
+          'remarks': 'Image: ' + sr.image.split('/')[-1]
+        }] }}"
+      loop: "{{ sr_details }}"
+      loop_control:
+        loop_var: sr
+      when: sr_details | length > 0
+
+    - name: Add InferenceService components
+      set_fact:
+        aim_components: "{{ aim_components + [{
+          'component': 'InferenceService: ' + isvc.name,
+          'version': '-',
+          'status': 'Ready' if isvc.ready in [true, 'True'] else 'Not Ready',
+          'remarks': 'Runtime: ' + isvc.runtime + ', Format: ' + isvc.model_format
+        }] }}"
+      loop: "{{ isvc_details }}"
+      loop_control:
+        loop_var: isvc
+      when: isvc_details | length > 0
+
+    - name: Add Pod components with versions
+      set_fact:
+        aim_components: "{{ aim_components + [{
+          'component': 'Pod: ' + pod.name,
+          'version': (aim_deployment_versions | selectattr('pod_name', 'equalto', pod.name) | map(attribute='vllm') | first | default('N/A')),
+          'status': pod.status,
+          'remarks': 'GPU: ' + (pod.gpu_requested | string) + ', Restarts: ' + (pod.restarts | string) + ', ROCm: ' + (aim_deployment_versions | selectattr('pod_name', 'equalto', pod.name) | map(attribute='rocm') | first | default('N/A')) + ', PyTorch: ' + (aim_deployment_versions | selectattr('pod_name', 'equalto', pod.name) | map(attribute='torch') | first | default('N/A'))
+        }] }}"
+      loop: "{{ pod_details }}"
+      loop_control:
+        loop_var: pod
+      when: pod_details | length > 0
+
+    - name: Add GPU summary component
+      set_fact:
+        aim_components: "{{ aim_components + [{
+          'component': 'GPU Resources',
+          'version': '-',
+          'status': 'In Use',
+          'remarks': total_gpu_requested | string + '/' + (available_gpus.stdout | default('0')) + ' GPUs allocated'
+        }] }}"
+
+    - name: Initialize deployment versions list
+      set_fact:
+        aim_deployment_tables: []
+
+    - name: Build deployment version tables
+      set_fact:
+        aim_deployment_tables: "{{ aim_deployment_tables + [{
+          'name': dep.pod_name.split('-predictor')[0],
+          'pod_name': dep.pod_name,
+          'components': [
+            {'component': 'ROCm', 'version': dep.rocm | default('N/A'), 'status': 'Installed' if dep.rocm | default('N/A') != 'N/A' else 'Not found', 'remarks': 'AMD ROCm platform'},
+            {'component': 'vLLM', 'version': dep.vllm | default('N/A'), 'status': 'Installed' if dep.vllm | default('N/A') != 'N/A' else 'Not found', 'remarks': 'LLM inference engine'},
+            {'component': 'PyTorch (torch)', 'version': dep.torch | default('N/A'), 'status': 'Installed' if dep.torch | default('N/A') != 'N/A' else 'Not found', 'remarks': 'Deep learning framework'},
+            {'component': 'torchaudio', 'version': dep.torchaudio | default('N/A'), 'status': 'Installed' if dep.torchaudio | default('N/A') != 'N/A' else 'Not found', 'remarks': 'Audio processing'},
+            {'component': 'torchvision', 'version': dep.torchvision | default('N/A'), 'status': 'Installed' if dep.torchvision | default('N/A') != 'N/A' else 'Not found', 'remarks': 'Computer vision'},
+            {'component': 'transformers', 'version': dep.transformers | default('N/A'), 'status': 'Installed' if dep.transformers | default('N/A') != 'N/A' else 'Not found', 'remarks': 'Hugging Face Transformers'},
+            {'component': 'triton', 'version': dep.triton | default('N/A'), 'status': 'Installed' if dep.triton | default('N/A') != 'N/A' else 'Not found', 'remarks': 'OpenAI Triton compiler'},
+            {'component': 'amdsmi', 'version': dep.amdsmi | default('N/A'), 'status': 'Installed' if dep.amdsmi | default('N/A') != 'N/A' else 'Not found', 'remarks': 'AMD System Management Interface'},
+            {'component': 'amd-aiter', 'version': dep.amd_aiter | default('N/A'), 'status': 'Installed' if dep.amd_aiter | default('N/A') != 'N/A' else 'Not found', 'remarks': 'AMD AI Tensor Engine Runtime'},
+            {'component': 'lmcache', 'version': dep.lmcache | default('N/A'), 'status': 'Installed' if dep.lmcache | default('N/A') != 'N/A' else 'Not found', 'remarks': 'LLM KV cache optimization'}
+          ]
+        }] }}"
+      loop: "{{ aim_deployment_versions }}"
+      loop_control:
+        loop_var: dep
+      when: aim_deployment_versions | length > 0
+
+    - name: Save AIM deployment summary as HTML
+      delegate_to: localhost
+      template:
+        src: ../templates/aim-deployment.html.j2
+        dest: "{{ playbook_dir }}/../reports/aim-deployment-{{ report_timestamp }}.html"
+        mode: '0644'
+
+    - name: Save AIM deployment status as JSON
+      delegate_to: localhost
+      copy:
+        dest: "{{ playbook_dir }}/../reports/aim-deployment.json"
+        mode: '0644'
+        content: "{{ {'timestamp': ansible_date_time.iso8601, 'cluster_name': cluster_name, 'base_domain': base_domain, 'health': overall_health, 'components': aim_components, 'deployment_versions': aim_deployment_tables | default([])} | to_nice_json }}"
+
+    - name: Display report location
+      debug:
+        msg: |
+          Reports saved to:
+            - JSON:     {{ playbook_dir }}/../reports/aim-deployment.json
+            - Markdown: {{ playbook_dir }}/../reports/aim-deployment-{{ report_timestamp }}.md
+            - HTML:     {{ playbook_dir }}/../reports/aim-deployment-{{ report_timestamp }}.html

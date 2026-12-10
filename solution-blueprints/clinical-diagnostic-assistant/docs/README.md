@@ -14,6 +14,8 @@ Clinical notes contain critical diagnostic information that, when processed
 intelligently, can generate structured differential diagnoses to support
 clinical decision-making.
 
+Clinical Diagnostic Assistant was previously published as MedWorkUp (chart `aimsb-medworkup`).
+
 This blueprint presents a 14-step NLP pipeline that processes raw clinical notes written in SOAP
 format — Subjective, Objective, Assessment, Plan, the standard structure clinicians use to record
 a patient encounter — through:
@@ -247,30 +249,6 @@ access required at runtime. Faster startup.
 Configure via `NER_ONNX_PATH` and `EMBEDDING_ONNX_PATH` environment variables
 (see `values.yaml` or `.env.example`).
 
-## Third-Party Components
-
-This Solution Blueprint utilizes multiple components. For third-party license information, refer to each component's documentation. Key third-party components can be seen below:
-
-| Component | License |
-|---------|---------|
-| MedGemma | [Health AI Developer Foundations Terms of Use](https://developers.google.com/health-ai-developer-foundations/terms) |
-| MedCAT | Elastic License 2.0 |
-| GLiNER-BioMed | Apache 2.0 |
-| SapBERT | Apache 2.0 |
-| FastAPI | MIT |
-| React | MIT |
-| nginx (UI and eval-nginx) | BSD-2-Clause |
-| Neo4j | GPL v3 (Community Edition) |
-| Langfuse | MIT |
-| fhir.resources / fhir-core | BSD-3-Clause |
-| d3-force | ISC |
-| react-force-graph-2d | MIT |
-| react-rnd | MIT |
-| scispaCy en_core_sci_sm | CC BY-SA 3.0 |
-| PostgreSQL (Langfuse database) | PostgreSQL License |
-| ClickHouse (Langfuse analytics store) | Apache 2.0 |
-| Valkey (Langfuse cache/queue) | BSD-3-Clause |
-
 ## Unit tests
 
 The suites in `tests/` render this chart's templates and assert on the resulting manifests.
@@ -301,6 +279,35 @@ helm unittest ./aimsb-clinical-diagnostic-assistant
 That is worth doing if you change `values.yaml` or a template for your own deployment: the
 suites pin the service names and derived URLs the components use to reach each other, so
 they will tell you if an override has broken one of those contracts.
+
+## Disclaimer
+
+The models and workloads described are intended for research and development use. AMD does not represent them as medical devices or intend them for diagnosis, treatment, or other clinical decision-making unless the applicable developer and regulatory authorities separately authorize such use. GD-258.
+
+## Third-Party Components
+
+This Solution Blueprint utilizes multiple components. For third-party license information, refer to each component's documentation. Key third-party components can be seen below:
+
+| Component | License |
+|---------|---------|
+| MedGemma | [Health AI Developer Foundations Terms of Use](https://developers.google.com/health-ai-developer-foundations/terms) |
+| MedCAT | Elastic License 2.0 |
+| GLiNER-BioMed | Apache 2.0 |
+| SapBERT | Apache 2.0 |
+| FastAPI | MIT |
+| React | MIT |
+| nginx (UI and eval-nginx) | BSD-2-Clause |
+| Neo4j | GPL v3 (Community Edition) |
+| Langfuse | MIT |
+| fhir.resources / fhir-core | BSD-3-Clause |
+| d3-force | ISC |
+| react-force-graph-2d | MIT |
+| react-rnd | MIT |
+| scispaCy en_core_sci_sm | CC BY-SA 3.0 |
+| PostgreSQL (Langfuse database) | PostgreSQL License |
+| ClickHouse (Langfuse analytics store) | Apache 2.0 |
+| Valkey (Langfuse cache/queue) | BSD-3-Clause |
+
 
 ## Terms of Use
 

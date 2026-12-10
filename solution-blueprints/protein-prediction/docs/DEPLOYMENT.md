@@ -13,14 +13,6 @@ regular users are allowed to create.
 
 This blueprint is designed to run on **AMD Instinct** GPUs.
 
-> **Known issue (Helm 4.2.1+):** Helm 4.2.1 and newer leak `Pulled:`/`Digest:` metadata to stdout ([helm#32215](https://github.com/helm/helm/issues/32215)), which breaks the piped `helm template … | kubectl apply -f -`. Until the fix ships, either use Helm **3.16 – 4.2.0**, or split the pull and template steps, e.g.:
->
-> ```bash
-> helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-protein-prediction --untar
-> helm template $name ./aimsb-protein-prediction \
->   | kubectl apply -f - -n $namespace
-> ```
-
 ## Default deployment
 
 ```bash
@@ -31,6 +23,14 @@ helm template $name oci://registry-1.docker.io/amdenterpriseai/aimsb-protein-pre
 ```
 
 You can create a namespace with `kubectl create namespace $namespace`.
+
+> **Known issue (Helm 4.2.1+):** Helm 4.2.1 and newer leak `Pulled:`/`Digest:` metadata to stdout ([helm#32215](https://github.com/helm/helm/issues/32215)), which breaks the piped `helm template … | kubectl apply -f -`. Until the fix ships, either use Helm **3.16 – 4.2.0**, or split the pull and template steps, e.g.:
+>
+> ```bash
+> helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-protein-prediction --untar
+> helm template $name ./aimsb-protein-prediction \
+>   | kubectl apply -f - -n $namespace
+> ```
 
 ## Using an existing inference service
 
@@ -136,4 +136,4 @@ helm template $name oci://registry-1.docker.io/amdenterpriseai/aimsb-protein-pre
   | kubectl delete -f - -n $namespace
 ```
 
-The MSA volume is part of that manifest and is deleted with it.
+> **Warning:** The MSA volume is part of that manifest and is deleted with it.

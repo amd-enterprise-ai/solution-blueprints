@@ -1,0 +1,122 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+---
+# Step 1: Pre-flight checks against the existing OpenShift cluster
+#   - oc on PATH, kubeconfig present, cluster-admin access
+#   - cluster version and nodes Ready
+#   - operator catalogs (redhat-operators, certified-operators) available
+#   - AMD Instinct GPUs visible on the nodes (PCI vendor 1002), when gpu_enabled
+#
+# Usage:
+#   ansible-playbook playbooks/01_preflight.yml
+
+- name: Pre-flight checks
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - ../vars/configuration.yml
+    - ../vars/versions.yml
+  environment:
+    KUBECONFIG: "{{ kubeconfig_path }}"
+  tasks:
+    - name: Check that oc is installed
+      ansible.builtin.command: oc version --client
+      register: oc_client
+      changed_when: false
+      failed_when: false
+
+    - name: Fail if oc is missing
+      ansible.builtin.fail:
+        msg: "The OpenShift CLI (oc) is not on PATH. Download it from the cluster console (? > Command line tools) or mirror.openshift.com."
+      when: oc_client.rc != 0
+
+    - name: Check that jq is installed
+      ansible.builtin.command: jq --version
+      register: jq_check
+      changed_when: false
+      failed_when: jq_check.rc != 0
+
+    - name: Check kubeconfig
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop: "{{ kubeconfig_path.split(':') | select | list }}"
+      register: kubeconfig_stat
+      failed_when: not kubeconfig_stat.stat.exists
+
+    - name: Check cluster access
+      ansible.builtin.command: oc whoami
+      register: whoami
+      changed_when: false
+
+    - name: Check cluster-admin permissions
+      ansible.builtin.command: oc auth can-i '*' '*' --all-namespaces
+      register: can_i
+      changed_when: false
+      failed_when: can_i.stdout != 'yes'
+
+    - name: Read cluster version and nodes
+      ansible.builtin.shell: |
+        oc get clusterversion version -o jsonpath='{.status.desired.version}'; echo
+        oc get nodes --no-headers | wc -l
+        oc get nodes --no-headers | awk '$2 != "Ready"' | wc -l
+        oc get ingresses.config.openshift.io cluster -o jsonpath='{.spec.domain}'; echo
+      register: cluster_info
+      changed_when: false
+
+    - name: Fail if nodes are not Ready
+      ansible.builtin.fail:
+        msg: "{{ cluster_info.stdout_lines[2] }} node(s) are not Ready. Check: oc get nodes"
+      when: cluster_info.stdout_lines[2] | int > 0
+
+    - name: Check operator catalogs
+      ansible.builtin.shell: |
+        for c in redhat-operators certified-operators; do
+          state=$(oc get catalogsource "$c" -n openshift-marketplace \
+            -o jsonpath='{.status.connectionState.lastObservedState}' 2>/dev/null)
+          echo "$c=${state:-MISSING}"
+        done
+      register: catalogs
+      changed_when: false
+
+    - name: Fail if a required catalog is not ready
+      ansible.builtin.fail:
+        msg: "Operator catalog not READY: {{ catalogs.stdout_lines | reject('search', '=READY$') | list }}. NFD, KMM and OpenShift AI come from redhat-operators, the AMD GPU Operator from certified-operators."
+      when: catalogs.stdout_lines | reject('search', '=READY$') | list | length > 0
+
+    # Before NFD is installed there are no feature labels yet, so look at the
+    # PCI devices directly on each node (oc debug, read-only).
+    - name: Look for AMD Instinct GPUs on the nodes (PCI vendor 1002, class 12xx/03xx)
+      ansible.builtin.shell: |
+        set -o pipefail
+        for node in $(oc get nodes -o jsonpath='{.items[*].metadata.name}'); do
+          n=$(oc debug node/"$node" --quiet -- chroot /host sh -c \
+                'grep -l "0x1002" /sys/bus/pci/devices/*/vendor 2>/dev/null | while read f; do
+                   d=$(dirname "$f"); case $(cat "$d/class") in 0x12*|0x03*) echo x;; esac; done | wc -l' 2>/dev/null)
+          echo "$node ${n:-0}"
+        done
+      args:
+        executable: /bin/bash
+      register: gpu_scan
+      changed_when: false
+      failed_when: false
+      when: gpu_enabled | bool
+
+    - name: Warn if no AMD GPU was found
+      ansible.builtin.debug:
+        msg: "WARNING: no AMD GPU found on any node. Set gpu_enabled: false for an OpenShift AI install without GPUs."
+      when:
+        - gpu_enabled | bool
+        - gpu_scan.stdout_lines | default([]) | map('split') | map('last') | map('int') | sum == 0
+
+    - name: Pre-flight summary
+      ansible.builtin.debug:
+        msg:
+          - "User:              {{ whoami.stdout }} (cluster-admin)"
+          - "OpenShift version: {{ cluster_info.stdout_lines[0] }}"
+          - "Nodes:             {{ cluster_info.stdout_lines[1] }} (all Ready)"
+          - "Apps domain:       {{ cluster_info.stdout_lines[3] }}"
+          - "Catalogs:          {{ catalogs.stdout_lines | join(', ') }}"
+          - "AMD GPUs per node: {{ (gpu_scan.stdout_lines | default(['(GPU stack disabled)'])) | join(', ') }}"
+          - "Model storage:     {{ model_storage_backend }}"

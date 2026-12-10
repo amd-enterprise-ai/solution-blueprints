@@ -1,0 +1,70 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+{{- if .Values.interactionProfiler.enabled }}
+{{/*
+Protein-ligand interaction profiler. CPU only.
+*/}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "cofolding.componentName" (dict "root" . "component" "interaction-profiler") }}
+  labels:
+    {{- include "cofolding.labels" (dict "root" . "component" "interaction-profiler") | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "cofolding.selectorLabels" (dict "root" . "component" "interaction-profiler") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "cofolding.labels" (dict "root" . "component" "interaction-profiler") | nindent 8 }}
+    spec:
+      {{- with include "cofolding.sharedVolumeAffinity" . }}
+      {{- . | nindent 6 }}
+      {{- end }}
+      {{- include "cofolding.imagePullSecrets" . | nindent 6 }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: interaction-profiler
+          image: {{ include "cofolding.image" (dict "root" . "repository" .Values.interactionProfiler.repository) | quote }}
+          imagePullPolicy: {{ .Values.images.pullPolicy | quote }}
+          # NEVER set `command:` here. The micromamba base image has an
+          # ENTRYPOINT (_entrypoint.sh) that activates the conda environment; a
+          # `command:` replaces the entrypoint and every import then fails.
+          # Only `args:` is safe, because args are passed to that entrypoint.
+          # `--port` is appended by the chart, never listed in
+          # interactionProfiler.args, so the port uvicorn binds and the port the
+          # Deployment and the Service publish come from the SAME constant.
+          args:
+            {{- toYaml .Values.interactionProfiler.args | nindent 12 }}
+            - --port
+            - {{ include "cofolding.containerPort" (dict "component" "interaction-profiler") | quote }}
+          ports:
+            - name: http
+              containerPort: {{ include "cofolding.containerPort" (dict "component" "interaction-profiler") }}
+          resources:
+            {{- include "cofolding.resources" .Values.interactionProfiler | nindent 12 }}
+          {{- with .Values.interactionProfiler.startupProbe }}
+          startupProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.interactionProfiler.readinessProbe }}
+          readinessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.interactionProfiler.livenessProbe }}
+          livenessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: shared
+              mountPath: /shared
+      volumes:
+        - name: shared
+          persistentVolumeClaim:
+            claimName: {{ include "cofolding.claimName" (dict "root" . "key" "shared" "suffix" "shared") }}
+{{- end }}

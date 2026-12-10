@@ -1,0 +1,135 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+---
+# Step 1: Pre-flight checks
+#
+# Validates system requirements before deployment:
+#   - Ubuntu version (22.04 or 24.04)
+#   - AMD GPU presence
+#   - Current ROCm/driver versions
+#
+# Usage:
+#   ansible-playbook playbooks/01_preflight.yml --ask-become-pass
+#
+# Or via site.yml:
+#   ansible-playbook site.yml --tags preflight --ask-become-pass
+
+- name: Pre-flight checks
+  hosts: gpu_nodes
+  become: yes
+  gather_facts: yes
+  vars_files:
+    - ../vars/versions.yml
+    - ../vars/configuration.yml
+  vars:
+    huggingface_token: ""
+    dockerhub_username: ""
+    dockerhub_token: ""
+    aim_image_registry: "amdenterpriseai"
+
+  pre_tasks:
+    - name: Check if secrets.yml exists
+      stat:
+        path: "{{ playbook_dir }}/../vars/secrets.yml"
+      register: secrets_file
+      delegate_to: localhost
+      become: false
+
+    - name: Load secrets if available
+      include_vars:
+        file: "{{ playbook_dir }}/../vars/secrets.yml"
+      when: secrets_file.stat.exists
+      no_log: true
+
+  tasks:
+    - name: Verify Ubuntu version
+      assert:
+        that:
+          - ansible_distribution == "Ubuntu"
+          - ansible_distribution_version in supported_ubuntu_versions
+        fail_msg: "This playbook requires Ubuntu {{ supported_ubuntu_versions | join(' or ') }}. Found: {{ ansible_distribution }} {{ ansible_distribution_version }}"
+        success_msg: "Ubuntu {{ ansible_distribution_version }} verified"
+      tags:
+        - check-ubuntu-version
+        - pre-check
+
+    - name: Display detected Ubuntu version
+      debug:
+        msg: "Detected Ubuntu {{ ansible_distribution_version }} - using appropriate AMD GPU packages"
+      tags:
+        - display-ubuntu-version
+        - pre-check
+
+    - name: Check for AMD GPU
+      shell: lspci | grep -Ei "amd/ati" | grep -i "processing accelerators\|vga"
+      register: amd_gpu_check
+      changed_when: false
+      failed_when: amd_gpu_check.rc != 0
+      tags:
+        - verify
+        - check-gpu
+        - pre-check
+
+    - name: Display AMD GPU information
+      debug:
+        msg: "{{ amd_gpu_check.stdout_lines }}"
+      tags:
+        - verify
+        - display-gpu-info
+        - pre-check
+
+    - name: Check if amdgpu driver is already installed
+      shell: |
+        modinfo amdgpu 2>/dev/null | grep '^version:' | awk '{print $2}'
+      register: installed_amdgpu_version
+      changed_when: false
+      failed_when: false
+      tags:
+        - driver
+        - verify
+        - check-driver-version
+        - pre-check
+
+    - name: Check if K3S is already installed
+      shell: |
+        /usr/local/bin/k3s --version 2>/dev/null | grep -o 'k3s version [^ ]*' | awk '{print $3}'
+      register: installed_k3s_version
+      changed_when: false
+      failed_when: false
+      tags:
+        - k3s
+        - check-k3s-version
+        - pre-check
+
+    - name: Display pre-flight summary
+      debug:
+        msg:
+          - "=========================================="
+          - "PRE-FLIGHT CHECK SUMMARY"
+          - "=========================================="
+          - ""
+          - "System:"
+          - "  OS: {{ ansible_distribution }} {{ ansible_distribution_version }}"
+          - "  Kernel: {{ ansible_kernel }}"
+          - "  Hostname: {{ ansible_hostname }}"
+          - ""
+          - "AMD GPU:"
+          - "  {{ amd_gpu_check.stdout_lines | first | default('Not detected') }}"
+          - ""
+          - "Current Versions:"
+          - "  amdgpu driver: {{ installed_amdgpu_version.stdout if (installed_amdgpu_version is defined and installed_amdgpu_version.rc == 0 and installed_amdgpu_version.stdout != '') else 'Not Installed' }}"
+          - "  K3S: {{ installed_k3s_version.stdout if (installed_k3s_version is defined and installed_k3s_version.rc == 0 and installed_k3s_version.stdout != '') else 'Not Installed' }}"
+          - ""
+          - "Target Versions (from versions.yml):"
+          - "  amdgpu driver: {{ amdgpu_version }}"
+          - "  K3S: {{ k3s_version }}"
+          - ""
+          - "Driver Installation Method:"
+          - "  {{ rocm_install_method }} (direct=host DKMS, gpu-operator=KMM managed)"
+          - ""
+          - "=========================================="
+      tags:
+        - pre-check
+        - summary

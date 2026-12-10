@@ -32,6 +32,7 @@ export interface ScoredTransaction {
   email_domain?: string | null;
   device_type?: string | null;
   device_info?: string | null;
+  source?: "test";
   explainability?: {
     triggered_rules: TriggeredRule[];
   } | null;

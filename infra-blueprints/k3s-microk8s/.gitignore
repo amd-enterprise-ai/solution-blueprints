@@ -1,0 +1,11 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+inventory.ini
+vars/secrets.yml
+reports/
+kubeconfig
+*.retry
+.ansible/
+.venv/

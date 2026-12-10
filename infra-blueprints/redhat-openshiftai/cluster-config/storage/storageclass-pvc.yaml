@@ -1,0 +1,22 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+---
+# PersistentVolumeClaim for the AI model cache from an existing StorageClass.
+# Rendered by playbooks/04_setup_model_storage.yml (model_storage_backend: storageclass)
+# from model_cache_storage_class, model_cache_access_mode and model_cache_size.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: "{{ ai_model_cache_pvc_name }}"
+  namespace: "{{ ai_namespace }}"
+  labels:
+    purpose: ai-models
+spec:
+  storageClassName: "{{ model_cache_storage_class }}"
+  accessModes:
+    - "{{ model_cache_access_mode }}"
+  resources:
+    requests:
+      storage: "{{ model_cache_size }}"

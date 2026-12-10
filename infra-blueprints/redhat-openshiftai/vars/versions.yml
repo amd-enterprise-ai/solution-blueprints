@@ -1,0 +1,40 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+---
+# ========================================================================
+# AI/GPU COMPONENT VERSIONS
+# ========================================================================
+# Centralized version configuration for all AI/GPU components.
+# Update versions here before running the playbooks.
+
+# AMD GPU Operator
+# -----------------------------------------------------------------------
+# Installs latest version from the specified channel via OLM
+# See: https://github.com/ROCm/gpu-operator
+amd_gpu_operator_channel: "alpha"
+
+# AMD GPU Driver (KMM)
+# -----------------------------------------------------------------------
+# KMM driver version for source build
+# The AMD GPU Operator auto-detects CoreOS version and pulls:
+#   docker.io/rocm/amdgpu-driver:coreos-<auto-detected>-<this-version>
+# See: https://rocm.docs.amd.com/projects/install-on-linux/en/latest/reference/user-kernel-space-compat-matrix.html
+amd_kmm_driver_version: "31.30"
+
+# Red Hat OpenShift AI (RHOAI)
+# -----------------------------------------------------------------------
+rhoai_channel: "stable-3.4"
+
+# Node Feature Discovery (NFD)
+# -----------------------------------------------------------------------
+nfd_channel: "stable"
+
+# Kernel Module Management (KMM)
+# -----------------------------------------------------------------------
+kmm_channel: "stable"
+
+# LVMS (Logical Volume Manager Storage)
+# -----------------------------------------------------------------------
+lvms_operator_channel: "stable-4.22"

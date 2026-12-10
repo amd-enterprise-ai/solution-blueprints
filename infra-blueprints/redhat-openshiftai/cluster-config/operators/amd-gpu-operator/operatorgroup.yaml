@@ -1,0 +1,12 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+apiVersion: operators.coreos.com/v1
+kind: OperatorGroup
+metadata:
+  name: amd-gpu-operator-group
+  namespace: openshift-amd-gpu
+# AllNamespaces mode (no targetNamespaces): the AMD GPU Operator CSV (v1.5.2)
+# declares OwnNamespace, SingleNamespace and MultiNamespace as unsupported.
+spec: {}

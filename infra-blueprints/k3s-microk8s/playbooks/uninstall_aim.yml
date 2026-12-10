@@ -1,0 +1,226 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+---
+# Uninstall AIM Engine
+#
+# Removes AIM Engine components:
+#   - Deletes AIM Engine controller
+#   - Removes AIM Engine CRDs (optional)
+#   - Cleans up AIM resources
+#
+# Usage:
+#   ansible-playbook playbooks/uninstall_aim.yml --ask-become-pass
+#
+# To keep CRDs (safer, prevents accidental data loss):
+#   ansible-playbook playbooks/uninstall_aim.yml --ask-become-pass -e keep_crds=true
+
+- name: Uninstall AIM Engine
+  hosts: gpu_nodes
+  become: yes
+  gather_facts: yes
+  vars_files:
+    - ../vars/versions.yml
+    - ../vars/configuration.yml
+  vars:
+    keep_crds: false  # Set to true to preserve CRDs and custom resources
+
+  tasks:
+    - name: Warn about AIM resources
+      debug:
+        msg:
+          - "WARNING: This will uninstall AIM Engine"
+          - "Existing AIM resources (AIMService, AIMModel) will be affected"
+          - "Set keep_crds=true to preserve CRDs and resources"
+          - ""
+          - "Current setting: keep_crds={{ keep_crds }}"
+
+    - name: Pause for confirmation
+      pause:
+        prompt: "Press ENTER to continue or Ctrl+C to abort"
+      when: not (skip_confirmation | default(false) | bool)
+
+    - name: List AIM resources before deletion
+      block:
+        - name: Check for AIMServices
+          shell: kubectl get aimservice -A
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          register: aim_services
+          ignore_errors: yes
+          changed_when: false
+
+        - name: Display AIMServices
+          debug:
+            msg: "{{ aim_services.stdout_lines }}"
+          when: aim_services.rc == 0
+
+        - name: Check for AIMModels
+          shell: kubectl get aimmodel -A
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          register: aim_models
+          ignore_errors: yes
+          changed_when: false
+
+        - name: Display AIMModels
+          debug:
+            msg: "{{ aim_models.stdout_lines }}"
+          when: aim_models.rc == 0
+
+    - name: Delete AIM resources (if not keeping CRDs)
+      block:
+        - name: Delete all AIMServices
+          shell: kubectl delete aimservice --all -A --timeout=60s
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          ignore_errors: yes
+
+        - name: Delete all AIMModels
+          shell: kubectl delete aimmodel --all -A --timeout=60s
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          ignore_errors: yes
+
+        - name: Delete all AIMClusterModels
+          shell: kubectl delete aimclustermodel --all --timeout=60s
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          ignore_errors: yes
+
+        - name: Wait for resources to be deleted
+          pause:
+            seconds: 10
+      when: not keep_crds
+
+    - name: Uninstall AIM Engine Helm release
+      shell: helm uninstall aim-engine --namespace aim-system
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      register: aim_engine_uninstall
+      failed_when: aim_engine_uninstall.rc != 0 and 'not found' not in aim_engine_uninstall.stderr
+      ignore_errors: yes
+
+    - name: Uninstall AIM Engine CRDs Helm release
+      shell: helm uninstall aim-engine-crds --namespace aim-system
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      register: aim_crds_uninstall
+      failed_when: aim_crds_uninstall.rc != 0 and 'not found' not in aim_crds_uninstall.stderr
+      ignore_errors: yes
+      when: not keep_crds
+
+    - name: Clean up stuck AIM resources before CRD deletion
+      block:
+        - name: Remove finalizers from all AIM custom resources
+          shell: |
+            # Remove finalizers from all AIM resources in all namespaces
+            for crd in $(kubectl get crd -o name 2>/dev/null | grep aim.eai.amd.com); do
+              resource_type=$(echo $crd | sed 's|customresourcedefinition.apiextensions.k8s.io/||' | sed 's|\.aim\.eai\.amd\.com||')
+              for ns in $(kubectl get namespaces -o jsonpath='{.items[*].metadata.name}'); do
+                kubectl get $resource_type -n $ns -o name 2>/dev/null | while read obj; do
+                  kubectl patch $obj -n $ns -p '{"metadata":{"finalizers":[]}}' --type=merge 2>/dev/null || true
+                  kubectl delete $obj -n $ns --force --grace-period=0 2>/dev/null || true
+                done
+              done
+              # Also check cluster-scoped resources
+              kubectl get $resource_type -o name 2>/dev/null | while read obj; do
+                kubectl patch $obj -p '{"metadata":{"finalizers":[]}}' --type=merge 2>/dev/null || true
+                kubectl delete $obj --force --grace-period=0 2>/dev/null || true
+              done
+            done
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          ignore_errors: yes
+
+        - name: Force delete any remaining AIMService resources
+          shell: |
+            kubectl delete aimservice --all -A --force --grace-period=0 2>/dev/null || true
+            kubectl delete aimmodel --all -A --force --grace-period=0 2>/dev/null || true
+            kubectl delete aimclusterruntimeconfig --all -A --force --grace-period=0 2>/dev/null || true
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          ignore_errors: yes
+      when: not keep_crds
+
+    - name: Remove AIM CRDs (if not keeping)
+      block:
+        - name: Remove finalizers from CRDs
+          shell: |
+            for crd in $(kubectl get crd -o name 2>/dev/null | grep aim.eai.amd.com); do
+              kubectl patch $crd -p '{"metadata":{"finalizers":[]}}' --type=merge 2>/dev/null || true
+            done
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          ignore_errors: yes
+
+        - name: Delete AIM CRDs
+          shell: kubectl delete crd -l app.kubernetes.io/part-of=aim-engine --timeout=30s
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          ignore_errors: yes
+
+        - name: Delete remaining AIM CRDs by name
+          shell: |
+            kubectl get crd 2>/dev/null | grep aim.eai.amd.com | awk '{print $1}' | xargs -r kubectl delete crd --timeout=30s
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          ignore_errors: yes
+      when: not keep_crds
+
+    - name: Clean up aim-system namespace
+      block:
+        - name: Delete finalizers from stuck namespace resources
+          shell: |
+            for resource in $(kubectl api-resources --verbs=list --namespaced -o name 2>/dev/null | grep aim); do
+              kubectl get $resource -n aim-system -o name 2>/dev/null | while read obj; do
+                kubectl patch $obj -n aim-system -p '{"metadata":{"finalizers":[]}}' --type=merge 2>/dev/null || true
+              done
+            done
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          ignore_errors: yes
+
+        - name: Delete aim-system namespace
+          shell: kubectl delete namespace aim-system --timeout=120s
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          register: namespace_delete
+          failed_when: namespace_delete.rc != 0 and 'not found' not in namespace_delete.stderr
+          ignore_errors: yes
+
+    - name: Verify uninstallation
+      block:
+        - name: Check remaining AIM resources
+          shell: kubectl get all -n aim-system 2>/dev/null || echo "Namespace deleted"
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          register: remaining_resources
+          changed_when: false
+          ignore_errors: yes
+
+        - name: Display remaining resources
+          debug:
+            msg: "{{ remaining_resources.stdout_lines }}"
+
+        - name: Check remaining CRDs
+          shell: kubectl get crd | grep aim.eai.amd.com || echo "No AIM CRDs found"
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          register: remaining_crds
+          changed_when: false
+          ignore_errors: yes
+
+        - name: Display remaining CRDs
+          debug:
+            msg: "{{ remaining_crds.stdout_lines }}"
+
+    - name: Display uninstall summary
+      debug:
+        msg:
+          - "AIM Engine uninstallation complete"
+          - "CRDs preserved: {{ keep_crds }}"
+          - ""
+          - "To reinstall, run:"
+          - "  ansible-playbook playbooks/08_install_aim.yml --ask-become-pass"

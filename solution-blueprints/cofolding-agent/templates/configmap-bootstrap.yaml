@@ -1,0 +1,51 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+{{- if .Values.storage.bootstrap.enabled }}
+{{/*
+Creates the directory layout on the shared and agent-state volumes before the
+agent container starts, and opens up the permissions so the non-root users in
+the scoring images can write to the shared volume too.
+*/}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "cofolding.componentName" (dict "root" . "component" "bootstrap") }}
+  labels:
+    {{- include "cofolding.labels" (dict "root" . "component" "agent") | nindent 4 }}
+data:
+  bootstrap.sh: |
+    #!/bin/sh
+    set -eu
+
+    # Must stay equal to podSecurityContext.fsGroup, so the non-root users in the
+    # scoring images can write through the group bits.
+    VOLUME_GID={{ .Values.podSecurityContext.fsGroup }}
+
+    # Shared volume: read and written by the agent and by every scorer.
+    # uploads holds the files that users bring through the web interface.
+    mkdir -p /shared/msa_cache /shared/batches /shared/uploads
+
+    # Agent state volume: TTPs, job working directories, logs, TensorBoard runs.
+    # The subPath names must match the agent container's volumeMounts.
+    mkdir -p /state/ttps /state/jobs /state/logs /state/tb-logs /state/agent-logs
+
+    # Group-writable, not world-writable. The sentinel keeps the recursive walk
+    # to once per volume; delete it to force the pass again after copying data
+    # onto the volume from outside the chart.
+    for root in /shared /state; do
+      if [ ! -f "${root}/.bootstrap-done" ]; then
+        # Best effort: a driver may export the volume with a fixed owner and
+        # refuse chown. The sentinel is written only on success, so a refusal
+        # leaves the agent to start on fsGroup alone and retries next restart.
+        if chown -R ":${VOLUME_GID}" "${root}" && chmod -R g+rwX "${root}"; then
+          touch "${root}/.bootstrap-done"
+        else
+          echo "${root}: the driver refused chown/chmod; relying on fsGroup ${VOLUME_GID}"
+        fi
+      fi
+    done
+
+    echo "bootstrap complete"
+{{- end }}

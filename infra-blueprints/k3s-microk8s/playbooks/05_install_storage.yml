@@ -1,0 +1,495 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+---
+# Step 5: Install NFS Storage Provider
+#
+# Sets up NFS-based persistent storage:
+#   - Installs NFS utilities
+#   - Deploys NFS Ganesha server provisioner
+#   - Configures NFS as default StorageClass
+#   - Optionally deploys local container registry for KMM driver images
+#
+# NOTE: Must run BEFORE GPU operator when using KMM (rocm_install_method: gpu-operator)
+#       The registry is required for KMM to store built driver images.
+#
+# Usage:
+#   ansible-playbook playbooks/05_install_storage.yml --ask-become-pass
+#
+# Or via site.yml:
+#   ansible-playbook site.yml --tags storage --ask-become-pass
+
+- name: Install NFS Storage Provider
+  hosts: gpu_nodes
+  become: yes
+  gather_facts: yes
+  vars_files:
+    - ../vars/versions.yml
+    - ../vars/configuration.yml
+
+  tasks:
+    - name: Setup NFS storage provider
+      block:
+        - name: Install NFS common utilities
+          apt:
+            name:
+              - nfs-common
+            state: present
+
+        - name: Enable and start rpcbind
+          systemd:
+            name: rpcbind
+            enabled: yes
+            state: started
+          when: not ansible_check_mode
+
+        - name: Add NFS Ganesha Helm repository
+          shell: |
+            helm repo add nfs-ganesha-server-and-external-provisioner \
+              https://kubernetes-sigs.github.io/nfs-ganesha-server-and-external-provisioner/
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+
+        - name: Update Helm repositories
+          shell: helm repo update
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+
+        - name: Create directory for custom NFS path
+          file:
+            path: "{{ nfs_storage_path }}"
+            state: directory
+            mode: '0777'
+          when: nfs_storage_path is defined and nfs_storage_path != ""
+
+        - name: Create PV and StorageClass for custom NFS path
+          shell: |
+            cat <<EOF | kubectl apply -f -
+            apiVersion: v1
+            kind: PersistentVolume
+            metadata:
+              name: nfs-data-pv
+            spec:
+              capacity:
+                storage: {{ nfs_storage_size }}
+              accessModes:
+                - ReadWriteOnce
+              persistentVolumeReclaimPolicy: Retain
+              storageClassName: nfs-data
+              hostPath:
+                path: {{ nfs_storage_path }}
+                type: DirectoryOrCreate
+            ---
+            apiVersion: storage.k8s.io/v1
+            kind: StorageClass
+            metadata:
+              name: nfs-data
+            provisioner: kubernetes.io/no-provisioner
+            volumeBindingMode: Immediate
+            EOF
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          when: nfs_storage_path is defined and nfs_storage_path != ""
+
+        - name: Install NFS server provisioner (with custom path)
+          shell: |
+            helm install nfs-server \
+              nfs-ganesha-server-and-external-provisioner/nfs-server-provisioner \
+              --version {{ nfs_server_provisioner_version }} \
+              --namespace nfs --create-namespace \
+              --set persistence.enabled=true \
+              --set persistence.storageClass=nfs-data \
+              --set persistence.size={{ nfs_storage_size }} \
+              --set storageClass.name={{ storage_class_name }} \
+              --set storageClass.defaultClass=true
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          register: nfs_install
+          failed_when: nfs_install.rc != 0 and 'already exists' not in nfs_install.stderr and 'cannot re-use a name' not in nfs_install.stderr
+          when: nfs_storage_path is defined and nfs_storage_path != ""
+
+        - name: Set base storage class for NFS provisioner
+          set_fact:
+            nfs_base_storage_class: "{{ 'nfs-data' if (nfs_storage_path is defined and nfs_storage_path != '') else ('microk8s-hostpath' if kubernetes_distribution | default('k3s') == 'microk8s' else 'local-path') }}"
+
+        - name: Install NFS server provisioner (default storage)
+          shell: |
+            helm install nfs-server \
+              nfs-ganesha-server-and-external-provisioner/nfs-server-provisioner \
+              --version {{ nfs_server_provisioner_version }} \
+              --namespace nfs --create-namespace \
+              --set persistence.enabled=true \
+              --set persistence.storageClass={{ nfs_base_storage_class }} \
+              --set persistence.size={{ nfs_storage_size }} \
+              --set storageClass.name={{ storage_class_name }} \
+              --set storageClass.defaultClass=true
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          register: nfs_install
+          failed_when: nfs_install.rc != 0 and 'already exists' not in nfs_install.stderr and 'cannot re-use a name' not in nfs_install.stderr
+          when: nfs_storage_path is not defined or nfs_storage_path == ""
+
+        - name: Wait for NFS provisioner to be ready
+          shell: |
+            for i in {1..30}; do
+              if kubectl get pods -n nfs 2>/dev/null | grep -q nfs-server; then
+                break
+              fi
+              sleep 2
+            done
+            kubectl wait --for=condition=ready pod -l app.kubernetes.io/name=nfs-server-provisioner -n nfs --timeout=300s || \
+            kubectl wait --for=condition=ready pod -l app=nfs-server-provisioner -n nfs --timeout=300s || \
+            kubectl wait --for=condition=ready pod --all -n nfs --timeout=300s
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          ignore_errors: yes
+
+        - name: Remove default annotation from base storage class
+          shell: |
+            kubectl patch storageclass {{ nfs_base_storage_class }} -p '{"metadata": {"annotations":{"storageclass.kubernetes.io/is-default-class":"false"}}}'
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          when: nfs_storage_path is not defined or nfs_storage_path == ""
+          ignore_errors: yes
+
+        - name: Verify NFS is the default storage class
+          shell: kubectl get storageclass
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          register: storageclass_check
+          changed_when: false
+
+        - name: Display storage classes
+          debug:
+            msg: "{{ storageclass_check.stdout_lines }}"
+      when: install_nfs_storage | default(true)
+      tags: [storage, nfs, k3s-cluster-component]
+
+    - name: Setup external NFS storage class
+      block:
+        - name: Install NFS CSI driver
+          shell: |
+            helm repo add csi-driver-nfs https://raw.githubusercontent.com/kubernetes-csi/csi-driver-nfs/master/charts
+            helm repo update
+            helm install csi-driver-nfs csi-driver-nfs/csi-driver-nfs \
+              --namespace kube-system \
+              --set externalSnapshotter.enabled=false
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          register: nfs_csi_install
+          failed_when: nfs_csi_install.rc != 0 and 'already exists' not in nfs_csi_install.stderr
+
+        - name: Wait for NFS CSI driver pods
+          shell: |
+            kubectl wait --for=condition=ready pod -l app.kubernetes.io/name=csi-driver-nfs -n kube-system --timeout=120s
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          ignore_errors: yes
+
+        - name: Create StorageClass for external NFS
+          shell: |
+            cat <<EOF | kubectl apply -f -
+            apiVersion: storage.k8s.io/v1
+            kind: StorageClass
+            metadata:
+              name: {{ external_nfs_storage_class | default(storage_class_name) }}
+              annotations:
+                storageclass.kubernetes.io/is-default-class: "true"
+            provisioner: nfs.csi.k8s.io
+            parameters:
+              server: {{ external_nfs_server }}
+              share: {{ external_nfs_path }}
+            reclaimPolicy: Retain
+            volumeBindingMode: Immediate
+            mountOptions:
+              - nfsvers=4.1
+            EOF
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+
+        - name: Set base storage class for external NFS
+          set_fact:
+            nfs_base_storage_class: "{{ 'microk8s-hostpath' if kubernetes_distribution | default('k3s') == 'microk8s' else 'local-path' }}"
+
+        - name: Remove default annotation from base storage class
+          shell: |
+            kubectl patch storageclass {{ nfs_base_storage_class }} -p '{"metadata": {"annotations":{"storageclass.kubernetes.io/is-default-class":"false"}}}'
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          ignore_errors: yes
+
+        - name: Verify storage classes
+          shell: kubectl get storageclass
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          register: storageclass_check
+
+        - name: Display storage classes
+          debug:
+            msg: "{{ storageclass_check.stdout_lines }}"
+      when:
+        - not (install_nfs_storage | default(true))
+        - external_nfs_server is defined
+      tags: [storage, external-nfs, k3s-cluster-component]
+
+    - name: Deploy Local Container Registry
+      block:
+        - name: Create registry namespace
+          shell: kubectl create namespace {{ registry_namespace | default('registry') }} --dry-run=client -o yaml | kubectl apply -f -
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+
+        - name: Set registry storage class based on distribution
+          set_fact:
+            registry_storage_class: "{{ 'microk8s-hostpath' if kubernetes_distribution | default('k3s') == 'microk8s' else 'local-path' }}"
+
+        - name: Create registry PVC
+          shell: |
+            cat <<EOF | kubectl apply -f -
+            apiVersion: v1
+            kind: PersistentVolumeClaim
+            metadata:
+              name: registry-storage
+              namespace: {{ registry_namespace | default('registry') }}
+            spec:
+              accessModes:
+                - ReadWriteOnce
+              storageClassName: {{ registry_storage_class }}
+              resources:
+                requests:
+                  storage: {{ registry_storage_size | default('50Gi') }}
+            EOF
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+
+        - name: Deploy registry
+          shell: |
+            cat <<EOF | kubectl apply -f -
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: registry
+              namespace: {{ registry_namespace | default('registry') }}
+              labels:
+                app: registry
+            spec:
+              replicas: 1
+              selector:
+                matchLabels:
+                  app: registry
+              template:
+                metadata:
+                  labels:
+                    app: registry
+                spec:
+                  containers:
+                  - name: registry
+                    image: registry:2
+                    ports:
+                    - containerPort: 5000
+                      name: registry
+                    env:
+                    - name: REGISTRY_STORAGE_DELETE_ENABLED
+                      value: "true"
+                    volumeMounts:
+                    - name: registry-storage
+                      mountPath: /var/lib/registry
+                  volumes:
+                  - name: registry-storage
+                    persistentVolumeClaim:
+                      claimName: registry-storage
+            EOF
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+
+        - name: Create registry service
+          shell: |
+            cat <<EOF | kubectl apply -f -
+            apiVersion: v1
+            kind: Service
+            metadata:
+              name: registry
+              namespace: {{ registry_namespace | default('registry') }}
+            spec:
+              type: {{ registry_service_type | default('ClusterIP') }}
+              ports:
+              - port: 5000
+                targetPort: 5000
+                name: registry
+            {% if registry_service_type | default('ClusterIP') == 'NodePort' %}
+                nodePort: {{ registry_node_port | default(30500) }}
+            {% endif %}
+              selector:
+                app: registry
+            EOF
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+
+        - name: Wait for registry to be ready
+          shell: kubectl wait --for=condition=ready pod -l app=registry -n {{ registry_namespace | default('registry') }} --timeout=120s
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+
+        - name: Get registry ClusterIP for host DNS resolution
+          shell: kubectl get svc registry -n {{ registry_namespace | default('registry') }} -o jsonpath='{.spec.clusterIP}'
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          register: registry_cluster_ip
+
+        - name: Add registry to /etc/hosts for host-level DNS resolution
+          lineinfile:
+            path: /etc/hosts
+            regexp: 'registry\.{{ registry_namespace | default("registry") }}\.svc\.cluster\.local'
+            line: "{{ registry_cluster_ip.stdout }} registry.{{ registry_namespace | default('registry') }}.svc.cluster.local"
+            state: present
+          when: registry_cluster_ip.stdout != ""
+
+        - name: Configure K3S to trust local registry
+          copy:
+            dest: /etc/rancher/k3s/registries.yaml
+            content: |
+              mirrors:
+                "registry.{{ registry_namespace | default('registry') }}.svc.cluster.local:5000":
+                  endpoint:
+                    - "http://registry.{{ registry_namespace | default('registry') }}.svc.cluster.local:5000"
+                "localhost:{{ registry_node_port | default(30500) }}":
+                  endpoint:
+                    - "http://localhost:{{ registry_node_port | default(30500) }}"
+              configs:
+                "registry.{{ registry_namespace | default('registry') }}.svc.cluster.local:5000":
+                  tls:
+                    insecure_skip_verify: true
+                "localhost:{{ registry_node_port | default(30500) }}":
+                  tls:
+                    insecure_skip_verify: true
+            mode: '0644'
+          when: kubernetes_distribution | default('k3s') == 'k3s'
+
+        - name: Restart K3S to apply registry config
+          systemd:
+            name: k3s
+            state: restarted
+          when: kubernetes_distribution | default('k3s') == 'k3s'
+
+        - name: Wait for K3S to be ready after restart
+          shell: kubectl wait --for=condition=ready node --all --timeout=120s
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          when: kubernetes_distribution | default('k3s') == 'k3s'
+
+        - name: Wait for cert-manager webhook after K3S restart
+          shell: |
+            # Wait for cert-manager pods to be ready
+            kubectl wait --for=condition=ready pod -l app.kubernetes.io/instance=cert-manager -n cert-manager --timeout=120s
+            # Verify webhook is functional by creating a test certificate
+            kubectl create namespace cert-manager-test --dry-run=client -o yaml | kubectl apply -f -
+            cat <<EOF | kubectl apply -f -
+            apiVersion: cert-manager.io/v1
+            kind: Issuer
+            metadata:
+              name: test-selfsigned
+              namespace: cert-manager-test
+            spec:
+              selfSigned: {}
+            EOF
+            kubectl delete namespace cert-manager-test --ignore-not-found
+          environment:
+            KUBECONFIG: "{{ kubeconfig_path }}"
+          register: certmgr_webhook_check
+          retries: 12
+          delay: 10
+          until: certmgr_webhook_check.rc == 0
+          when: kubernetes_distribution | default('k3s') == 'k3s'
+
+        - name: Configure MicroK8s to trust local registry (config_path method)
+          block:
+            - name: Check if registry config already exists
+              stat:
+                path: /var/snap/microk8s/current/args/certs.d/registry.{{ registry_namespace | default('registry') }}.svc.cluster.local:5000/hosts.toml
+              register: registry_config_exists
+
+            - name: Create registry host config directory
+              file:
+                path: /var/snap/microk8s/current/args/certs.d/registry.{{ registry_namespace | default('registry') }}.svc.cluster.local:5000
+                state: directory
+                mode: '0755'
+              when: not registry_config_exists.stat.exists
+
+            - name: Configure registry as insecure (http)
+              copy:
+                dest: /var/snap/microk8s/current/args/certs.d/registry.{{ registry_namespace | default('registry') }}.svc.cluster.local:5000/hosts.toml
+                content: |
+                  server = "http://registry.{{ registry_namespace | default('registry') }}.svc.cluster.local:5000"
+
+                  [host."http://registry.{{ registry_namespace | default('registry') }}.svc.cluster.local:5000"]
+                    capabilities = ["pull", "resolve", "push"]
+                    skip_verify = true
+                mode: '0644'
+              register: registry_config_created
+              when: not registry_config_exists.stat.exists
+
+            - name: Restart MicroK8s containerd to apply registry config
+              shell: |
+                microk8s stop
+                sleep 5
+                microk8s start
+                microk8s status --wait-ready
+              register: microk8s_restart
+              retries: 3
+              delay: 10
+              until: microk8s_restart.rc == 0
+              when: registry_config_created.changed | default(false)
+
+            - name: Wait for cert-manager webhook after MicroK8s restart
+              shell: |
+                # Wait for cert-manager pods to be ready
+                kubectl wait --for=condition=ready pod -l app.kubernetes.io/instance=cert-manager -n cert-manager --timeout=120s
+                # Verify webhook is functional by creating a test certificate
+                kubectl create namespace cert-manager-test --dry-run=client -o yaml | kubectl apply -f -
+                cat <<EOF | kubectl apply -f -
+                apiVersion: cert-manager.io/v1
+                kind: Issuer
+                metadata:
+                  name: test-selfsigned
+                  namespace: cert-manager-test
+                spec:
+                  selfSigned: {}
+                EOF
+                kubectl delete namespace cert-manager-test --ignore-not-found
+              environment:
+                KUBECONFIG: "{{ kubeconfig_path }}"
+              register: certmgr_webhook_check
+              retries: 12
+              delay: 10
+              until: certmgr_webhook_check.rc == 0
+              when: microk8s_restart.changed | default(false)
+          when: kubernetes_distribution | default('k3s') == 'microk8s'
+
+        - name: Display registry config note for external clusters
+          debug:
+            msg:
+              - "NOTE: For external clusters, manually configure containerd to trust:"
+              - "  registry.{{ registry_namespace | default('registry') }}.svc.cluster.local:5000"
+              - "See: https://github.com/containerd/containerd/blob/main/docs/cri/registry.md"
+          when: kubernetes_distribution | default('k3s') == 'external'
+
+        - name: Display local registry info
+          debug:
+            msg:
+              - "Local Container Registry deployed:"
+              - "  Internal: registry.{{ registry_namespace | default('registry') }}.svc.cluster.local:5000"
+              - "  Storage: {{ registry_storage_size | default('50Gi') }} on NFS"
+      when:
+        - install_local_registry | default(rocm_install_method == 'gpu-operator')
+      tags: [storage, registry, k3s-cluster-component]
+
+    - name: Display storage summary
+      debug:
+        msg:
+          - "Storage configured:"
+          - "  - NFS provisioner: {{ nfs_server_provisioner_version }}"
+          - "  - Storage size: {{ nfs_storage_size }}"
+          - "  - Default StorageClass: {{ storage_class_name }}"
+          - "  - Local registry: {{ 'Enabled' if (install_local_registry | default(rocm_install_method == 'gpu-operator')) else 'Disabled' }}"
+      tags: [storage]

@@ -22,11 +22,8 @@ images:
   middleware:
     repository: "registry-1.docker.io/amdenterpriseai/image-aimsb-fintech-fraud-detection-middleware"
     tag: "{{ .Chart.Version }}"
-  gnn:
-    repository: "registry-1.docker.io/amdenterpriseai/image-aimsb-fintech-fraud-detection-gnn"
-    tag: "{{ .Chart.Version }}"
-  xgb:
-    repository: "registry-1.docker.io/amdenterpriseai/image-aimsb-fintech-fraud-detection-xgb"
+  models:
+    repository: "registry-1.docker.io/amdenterpriseai/image-aimsb-fintech-fraud-detection-models"
     tag: "{{ .Chart.Version }}"
 
 # ---------------------------------------------------------------------------
@@ -35,8 +32,7 @@ images:
 ports:
   backend: 8000     # orchestrator — POST /score, GET /health
   middleware: 8080  # FastAPI SSE  — /stream/*, /health
-  gnn: 3000         # BentoML GNN  — POST /models/fraud-gnn/infer
-  xgb: 3001         # BentoML XGB  — POST /models/fraud-xgb/infer
+  models: 3000      # BentoML — POST /models/fraud-gnn/infer, /models/fraud-xgb/infer
 
 # ---------------------------------------------------------------------------
 # Middleware tunables
@@ -63,11 +59,10 @@ env_vars:
     XGB_MODEL_NAME: "fraud-xgb"
     XGB_API_TOKEN: ""
   middleware: {}
-  gnn: {}
-  xgb: {}
+  models: {}
 
 # ---------------------------------------------------------------------------
-# HuggingFace secret — create with:
+# HuggingFace secret, optional. Create it when pointing at a private repository:
 #   kubectl create secret generic hf-token --from-literal=hf-token=hf_xxxx
 # ---------------------------------------------------------------------------
 hfSecret:
@@ -80,10 +75,7 @@ hfSecret:
 # ---------------------------------------------------------------------------
 artifacts:
   initImage: "python:3.11-slim"
-  gnn:
-    hfRepo: "dklestov-cloud/gnn-fraud"
-    storageSize: "4Gi"
-  xgb:
+  models:
     hfRepo: "dklestov-cloud/gnn-fraud"
     storageSize: "4Gi"
   transactions:
@@ -91,12 +83,20 @@ artifacts:
     storageSize: "1Gi"
 
 # ---------------------------------------------------------------------------
-# Resource requests / limits
+# The single AMD GPU requested by the model service. Set enabled=false to run
+# both models on CPU.
+# ---------------------------------------------------------------------------
+gpu:
+  enabled: true
+
+# ---------------------------------------------------------------------------
+# Resource requests / limits. `amd.com/gpu` is added to the models block when
+# gpu.enabled is true.
 # ---------------------------------------------------------------------------
 resources:
   backend:
     requests:
-      cpu: "500m"
+      cpu: "250m"
       memory: "1Gi"
     limits:
       cpu: "2"
@@ -108,21 +108,19 @@ resources:
     limits:
       cpu: "500m"
       memory: "2Gi"
-  gnn:
+  models:
     requests:
-      cpu: "2"
+      cpu: "1500m"
       memory: "4Gi"
-      amd.com/gpu: "1"
     limits:
       cpu: "4"
-      memory: "8Gi"
-      amd.com/gpu: "1"
-  xgb:
+      memory: "10Gi"
+  # Every container, including initContainers, must declare cpu and memory or a
+  # namespace with a ResourceQuota rejects the pod.
+  artifactsInit:
     requests:
+      cpu: "200m"
+      memory: "512Mi"
+    limits:
       cpu: "1"
       memory: "2Gi"
-      amd.com/gpu: "1"
-    limits:
-      cpu: "2"
-      memory: "4Gi"
-      amd.com/gpu: "1"

@@ -1,0 +1,26 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+{{/*
+Service for the agent's web gateway.
+
+It exists only when the web UI is enabled. Without the UI the agent runs the
+idle command and listens on nothing, so a Service would point at a closed port.
+*/}}
+{{- if .Values.ui.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "cofolding.componentName" (dict "root" . "component" "agent") }}
+  labels:
+    {{- include "cofolding.labels" (dict "root" . "component" "agent") | nindent 4 }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 80
+      targetPort: {{ include "cofolding.containerPort" (dict "component" "agent") }}
+  selector:
+    {{- include "cofolding.selectorLabels" (dict "root" . "component" "agent") | nindent 4 }}
+{{- end }}

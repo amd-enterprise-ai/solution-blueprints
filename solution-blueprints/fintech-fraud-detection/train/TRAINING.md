@@ -231,13 +231,15 @@ GNN embeddings [N, 64]
 ## Featurization Parity
 
 `featurize.py` (this file) is the **single source of truth** for serving-time featurization.
-It must be kept byte-identical to the copies in the GNN and XGBoost inference services:
+It must be kept in sync with the serving copy:
 
 ```
-train/pipeline/featurize.py                 (training repo — authoritative)
-backend/gnn/featurize.py                   (GNN service)
-backend/xgb/featurize.py                   (XGBoost service)
+train/pipeline/featurize.py                (authoritative)
+backend/gnn/featurize_gnn.py               (model service)
 ```
+
+The model service image copies `featurize_gnn.py` to `/app/featurize.py`, where both the
+GNN and the XGBoost predictor import it.
 
 Run the parity check after any retraining to confirm no drift:
 

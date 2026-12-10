@@ -28,7 +28,7 @@ Evaluation tiers:
 
 REVIEW tier (MEDIUM) — high-precision escalation queue (~22% precision / 27%
 recall as a group on IEEE-CIS train). These read RAW columns and fire statelessly:
-  R030 : ProductCD=C & C1>10 & risky recipient domain  (~65% precision, 18x lift)
+  R030 : ProductCD=C & C1>c1_min & risky recipient domain  (~65% precision, 18x lift)
   R031 : C4>2 & C7>1  (counting-feature combo)         (~42% precision, 12x lift)
   R032 : card6=credit & risky domain & high-risk hour  (~26% precision,  7x lift)
   R022 : new-account high activity (D1<7 & C1>5)        (~21% precision,  6x lift)
@@ -428,7 +428,7 @@ class RulesEngine:
 
     def _r030_prodc_count_email(self, tx: dict, out: list) -> None:
         """
-        R030: ProductCD=C AND C1>10 AND recipient domain in the risky set.
+        R030: ProductCD=C AND C1>c1_min AND recipient domain in the risky set.
         Strongest empirical signal on train: ~65% precision, 18x lift,
         ~13% of all fraud caught at ~0.7% volume.
         """
@@ -442,7 +442,8 @@ class RulesEngine:
                 RuleMatch(
                     rule_id="R030",
                     description=(
-                        f"High-risk profile: ProductCD=C, C1={c1:.0f}>10, " f"recipient={tx.get('R_emaildomain')}"
+                        f"High-risk profile: ProductCD=C, C1={c1:.0f}>{self._R030_C1_MIN:.0f}, "
+                        f"recipient={tx.get('R_emaildomain')}"
                     ),
                     risk_level="MEDIUM",
                     action="REVIEW",

@@ -1,0 +1,557 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+---
+# Validate Kubernetes cluster health and print component status table
+#
+# Run validation:
+#   ansible-playbook validate_cluster.yml --ask-become-pass
+#
+# This playbook validates:
+#   - Kubernetes service status (K3S or MicroK8s)
+#   - Kubernetes cluster version
+#   - Node status and readiness
+#   - Core system pods (coredns, metrics-server, etc.)
+#   - System resource availability
+
+- name: Validate Kubernetes Cluster Health
+  hosts: gpu_nodes
+  become: yes
+  vars_files:
+    - ../vars/configuration.yml
+  vars:
+    report_dir: "{{ playbook_dir }}/../reports"
+  tasks:
+    # ========================================================================
+    # Create report directory
+    # ========================================================================
+    - name: Create reports directory
+      file:
+        path: "{{ report_dir }}"
+        state: directory
+        mode: '0755'
+      delegate_to: localhost
+      become: false
+      run_once: true
+
+    # ========================================================================
+    # Gather Cluster Information
+    # ========================================================================
+    - name: Check K3S service status
+      systemd:
+        name: k3s
+      register: k3s_service
+      changed_when: false
+      when: kubernetes_distribution | default('k3s') == 'k3s'
+
+    - name: Check MicroK8s status
+      shell: microk8s status --wait-ready 2>/dev/null && echo "active" || echo "inactive"
+      register: microk8s_status_raw
+      changed_when: false
+      failed_when: false
+      when: kubernetes_distribution | default('k3s') == 'microk8s'
+
+    - name: Get K3S version
+      shell: k3s --version | head -1 | awk '{print $3}'
+      register: k3s_version_raw
+      changed_when: false
+      when: kubernetes_distribution | default('k3s') == 'k3s'
+
+    - name: Get MicroK8s version
+      shell: snap list microk8s 2>/dev/null | awk '/microk8s/{print $2}'
+      register: microk8s_version_raw
+      changed_when: false
+      failed_when: false
+      when: kubernetes_distribution | default('k3s') == 'microk8s'
+
+    # 'kubectl version --short' was removed in kubectl v1.28+, so parse the
+    # structured output instead. Falls back to the /version API endpoint.
+    - name: Get Kubernetes server version
+      shell: |
+        kubectl version -o yaml 2>/dev/null \
+          | awk '/^serverVersion:/{f=1} f&&/gitVersion:/{print $2; exit}' \
+          | tr -d '"'
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      register: k8s_version_raw
+      changed_when: false
+      failed_when: false
+
+    - name: Set cluster variables
+      set_fact:
+        k8s_distribution: "{{ kubernetes_distribution | default('k3s') }}"
+        k8s_active: >-
+          {% if kubernetes_distribution | default('k3s') == 'k3s' %}
+          {{ k3s_service.status.ActiveState == 'active' }}
+          {% else %}
+          {{ microk8s_status_raw.stdout | default('') | trim == 'active' }}
+          {% endif %}
+        k8s_dist_version: >-
+          {% if kubernetes_distribution | default('k3s') == 'k3s' %}
+          {{ k3s_version_raw.stdout | default('Unknown') }}
+          {% else %}
+          {{ microk8s_version_raw.stdout | default('Unknown') }}
+          {% endif %}
+        k8s_version: "{{ (k8s_version_raw.stdout | default('') | trim) if (k8s_version_raw.stdout | default('') | trim) != '' else 'Unknown' }}"
+
+    # ========================================================================
+    # Node Information
+    # ========================================================================
+    - name: Get node name
+      shell: kubectl get nodes -o jsonpath='{.items[0].metadata.name}' 2>/dev/null
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      register: node_name_raw
+      changed_when: false
+
+    - name: Get node status
+      shell: kubectl get nodes --no-headers 2>/dev/null | awk '{print $2}'
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      register: node_status_raw
+      changed_when: false
+
+    - name: Get kubelet version
+      shell: kubectl get nodes -o jsonpath='{.items[0].status.nodeInfo.kubeletVersion}' 2>/dev/null
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      register: kubelet_version_raw
+      changed_when: false
+
+    - name: Get container runtime
+      shell: kubectl get nodes -o jsonpath='{.items[0].status.nodeInfo.containerRuntimeVersion}' 2>/dev/null
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      register: container_runtime_raw
+      changed_when: false
+
+    - name: Get OS image
+      shell: kubectl get nodes -o jsonpath='{.items[0].status.nodeInfo.osImage}' 2>/dev/null
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      register: os_image_raw
+      changed_when: false
+
+    - name: Get kernel version
+      shell: kubectl get nodes -o jsonpath='{.items[0].status.nodeInfo.kernelVersion}' 2>/dev/null
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      register: kernel_version_raw
+      changed_when: false
+
+    - name: Set node variables
+      set_fact:
+        node_name: "{{ node_name_raw.stdout | default('Unknown') }}"
+        node_status: "{{ node_status_raw.stdout | default('Unknown') }}"
+        kubelet_version: "{{ kubelet_version_raw.stdout | default('Unknown') }}"
+        container_runtime: "{{ container_runtime_raw.stdout | default('Unknown') }}"
+        os_image: "{{ os_image_raw.stdout | default('Unknown') }}"
+        kernel_version: "{{ kernel_version_raw.stdout | default('Unknown') }}"
+        node_ready: "{{ node_status_raw.stdout == 'Ready' }}"
+
+    # ========================================================================
+    # System Pods Status
+    # ========================================================================
+    - name: Get CoreDNS status
+      shell: kubectl get pods -n kube-system -l k8s-app=kube-dns -o jsonpath='{.items[0].status.phase}' 2>/dev/null
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      register: coredns_status_raw
+      changed_when: false
+      failed_when: false
+
+    - name: Get metrics-server status
+      shell: kubectl get pods -n kube-system -l k8s-app=metrics-server -o jsonpath='{.items[0].status.phase}' 2>/dev/null
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      register: metrics_status_raw
+      changed_when: false
+      failed_when: false
+
+    - name: Get local-path-provisioner status (K3S)
+      shell: kubectl get pods -n kube-system -l app=local-path-provisioner -o jsonpath='{.items[0].status.phase}' 2>/dev/null
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      register: storage_status_k3s
+      changed_when: false
+      failed_when: false
+      when: kubernetes_distribution | default('k3s') == 'k3s'
+
+    - name: Get hostpath-provisioner status (MicroK8s)
+      shell: kubectl get pods -n kube-system -l k8s-app=hostpath-provisioner -o jsonpath='{.items[0].status.phase}' 2>/dev/null
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      register: storage_status_microk8s
+      changed_when: false
+      failed_when: false
+      when: kubernetes_distribution | default('k3s') == 'microk8s'
+
+    - name: Set storage provisioner status
+      set_fact:
+        storage_status_raw:
+          stdout: "{{ storage_status_k3s.stdout | default('') if kubernetes_distribution | default('k3s') == 'k3s' else storage_status_microk8s.stdout | default('') }}"
+
+    # Image tag is the only version marker these bundled K3S add-ons expose.
+    - name: Get CoreDNS version
+      shell: kubectl get deployment coredns -n kube-system -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null | sed 's/.*://'
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      register: coredns_version_raw
+      changed_when: false
+      failed_when: false
+
+    - name: Get metrics-server version
+      shell: kubectl get deployment metrics-server -n kube-system -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null | sed 's/.*://'
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      register: metrics_version_raw
+      changed_when: false
+      failed_when: false
+
+    - name: Get local-path-provisioner version (K3S)
+      shell: kubectl get deployment local-path-provisioner -n kube-system -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null | sed 's/.*://'
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      register: storage_version_k3s
+      changed_when: false
+      failed_when: false
+      when: kubernetes_distribution | default('k3s') == 'k3s'
+
+    - name: Get hostpath-provisioner version (MicroK8s)
+      shell: kubectl get deployment hostpath-provisioner -n kube-system -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null | sed 's/.*://'
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      register: storage_version_microk8s
+      changed_when: false
+      failed_when: false
+      when: kubernetes_distribution | default('k3s') == 'microk8s'
+
+    - name: Set storage provisioner version
+      set_fact:
+        storage_version_raw:
+          stdout: "{{ storage_version_k3s.stdout | default('') if kubernetes_distribution | default('k3s') == 'k3s' else storage_version_microk8s.stdout | default('') }}"
+
+    - name: Count total pods
+      shell: kubectl get pods -A --no-headers 2>/dev/null | wc -l
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      register: total_pods
+      changed_when: false
+
+    - name: Count running pods
+      shell: kubectl get pods -A --field-selector=status.phase=Running --no-headers 2>/dev/null | wc -l
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      register: running_pods
+      changed_when: false
+
+    - name: Count failed pods
+      shell: kubectl get pods -A --field-selector=status.phase=Failed --no-headers 2>/dev/null | wc -l
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      register: failed_pods
+      changed_when: false
+
+    # ========================================================================
+    # Resource Information
+    # ========================================================================
+    - name: Get node CPU capacity
+      shell: kubectl get nodes -o jsonpath='{.items[0].status.capacity.cpu}' 2>/dev/null
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      register: cpu_capacity
+      changed_when: false
+
+    - name: Get node memory capacity
+      shell: kubectl get nodes -o jsonpath='{.items[0].status.capacity.memory}' 2>/dev/null
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      register: memory_capacity
+      changed_when: false
+
+    - name: Get node storage capacity
+      shell: kubectl get nodes -o jsonpath='{.items[0].status.capacity.ephemeral-storage}' 2>/dev/null
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      register: storage_capacity
+      changed_when: false
+
+    # ========================================================================
+    # Helm
+    # ========================================================================
+    - name: Get Helm version
+      shell: helm version --short 2>/dev/null | grep -o 'v[0-9.]*' | head -1
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      register: helm_version_raw
+      changed_when: false
+      failed_when: false
+
+    # ========================================================================
+    # AMD GPU / Driver / ROCm
+    # ========================================================================
+    - name: Get AMD GPU model via rocm-smi
+      shell: "rocm-smi --showproductname 2>/dev/null | grep 'Card Series' | head -1 | awk -F: '{print $3}' | xargs"
+      register: gpu_model_rocm
+      changed_when: false
+      failed_when: false
+
+    - name: Get node GPU capacity
+      shell: kubectl get nodes -o jsonpath='{.items[0].status.capacity.amd\.com/gpu}' 2>/dev/null
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      register: gpu_capacity_raw
+      changed_when: false
+      failed_when: false
+
+    - name: Get node GPU allocatable
+      shell: kubectl get nodes -o jsonpath='{.items[0].status.allocatable.amd\.com/gpu}' 2>/dev/null
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      register: gpu_allocatable_raw
+      changed_when: false
+      failed_when: false
+
+    - name: Check amdgpu kernel module
+      shell: lsmod | grep -q amdgpu && echo "Loaded" || echo "Not Loaded"
+      register: amdgpu_module_raw
+      changed_when: false
+      failed_when: false
+
+    # The kernel module exports its version via sysfs; modinfo is the fallback
+    # when the module is built in rather than loaded as a DKMS module.
+    - name: Get amdgpu driver version
+      shell: |
+        cat /sys/module/amdgpu/version 2>/dev/null \
+          || modinfo amdgpu 2>/dev/null | awk '/^version:/{print $2; exit}'
+      register: amdgpu_version_raw
+      changed_when: false
+      failed_when: false
+
+    - name: Get ROCm version
+      shell: |
+        # Find rocm-smi in various locations (ROCm versioned paths vary)
+        for cmd in rocm-smi /opt/rocm/bin/rocm-smi $(find /opt/rocm* -name rocm-smi -type f 2>/dev/null | head -1); do
+          if [ -n "$cmd" ] && [ -x "$cmd" ]; then
+            $cmd --version 2>/dev/null | grep -iE "ROCM-SMI|version" | grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -1
+            exit 0
+          fi
+        done
+        # Fallback: check rocm-core or rocm-smi package version
+        dpkg-query -W -f='${Version}' rocm-core 2>/dev/null | grep -oE '^[0-9]+\.[0-9]+' \
+          || dpkg-query -W -f='${Version}' rocm-smi 2>/dev/null | grep -oE '^[0-9]+\.[0-9]+' \
+          || true
+      register: rocm_version_raw
+      changed_when: false
+      failed_when: false
+
+    - name: Set Helm/GPU variables
+      set_fact:
+        helm_version: "{{ helm_version_raw.stdout | default('') | trim }}"
+        gpu_model: "{{ gpu_model_rocm.stdout | default('') | trim }}"
+        gpu_capacity: "{{ gpu_capacity_raw.stdout | default('') | trim }}"
+        gpu_allocatable: "{{ gpu_allocatable_raw.stdout | default('') | trim }}"
+        amdgpu_loaded: "{{ (amdgpu_module_raw.stdout | default('')) == 'Loaded' }}"
+        amdgpu_version: "{{ amdgpu_version_raw.stdout | default('') | trim }}"
+        rocm_version: "{{ rocm_version_raw.stdout | default('') | trim }}"
+        coredns_version: "{{ coredns_version_raw.stdout | default('') | trim }}"
+        metrics_version: "{{ metrics_version_raw.stdout | default('') | trim }}"
+        storage_version: "{{ storage_version_raw.stdout | default('') | trim }}"
+
+    # ========================================================================
+    # Build Component Status List
+    # ========================================================================
+    - name: Build cluster components list
+      set_fact:
+        cluster_components:
+          - component: "{{ 'K3S Service' if k8s_distribution == 'k3s' else 'MicroK8s Service' }}"
+            version: "{{ k8s_dist_version }}"
+            status: "{{ 'Active' if k8s_active else 'Inactive' }}"
+            health: "{{ 'HEALTHY' if k8s_active else 'UNHEALTHY' }}"
+          - component: "Kubernetes API"
+            version: "{{ k8s_version }}"
+            status: "{{ 'Available' if k8s_version != 'Unknown' else 'Unavailable' }}"
+            health: "{{ 'HEALTHY' if k8s_version != 'Unknown' else 'UNHEALTHY' }}"
+          - component: "Node"
+            version: "{{ kubelet_version }}"
+            status: "{{ node_status }}"
+            health: "{{ 'HEALTHY' if node_ready else 'UNHEALTHY' }}"
+          - component: "Kernel"
+            version: "{{ kernel_version }}"
+            status: "Detected"
+            health: "HEALTHY"
+          - component: "CoreDNS"
+            version: "{{ coredns_version if coredns_version != '' else 'N/A' }}"
+            status: "{{ coredns_status_raw.stdout | default('Unknown') }}"
+            health: "{{ 'HEALTHY' if coredns_status_raw.stdout == 'Running' else 'NEEDS_ATTENTION' }}"
+          - component: "Metrics Server"
+            version: "{{ metrics_version if metrics_version != '' else 'N/A' }}"
+            status: "{{ metrics_status_raw.stdout | default('Not Enabled') if metrics_status_raw.stdout | default('') == '' else metrics_status_raw.stdout }}"
+            health: "{{ 'HEALTHY' if metrics_status_raw.stdout == 'Running' else ('OPTIONAL' if metrics_status_raw.stdout | default('') == '' else 'NEEDS_ATTENTION') }}"
+          - component: "{{ 'Storage (local-path)' if k8s_distribution == 'k3s' else ('Storage (hostpath)' if k8s_distribution == 'microk8s' else 'Storage Provisioner') }}"
+            version: "{{ storage_version if storage_version != '' else 'N/A' }}"
+            status: "{{ storage_status_raw.stdout | default('Unknown') }}"
+            health: "{{ 'HEALTHY' if storage_status_raw.stdout == 'Running' else 'NEEDS_ATTENTION' }}"
+          - component: "Host OS"
+            version: "{{ os_image }}"
+            status: "Detected"
+            health: "HEALTHY"
+          - component: "Container Runtime"
+            version: "{{ container_runtime }}"
+            status: "Detected"
+            health: "HEALTHY"
+          - component: "Helm"
+            version: "{{ helm_version if helm_version != '' else 'Not Installed' }}"
+            status: "{{ 'Installed' if helm_version != '' else 'Not Installed' }}"
+            health: "{{ 'HEALTHY' if helm_version != '' else 'NEEDS_ATTENTION' }}"
+          - component: "AMD GPU"
+            version: "{{ gpu_model if gpu_model != '' else 'Unknown' }}"
+            status: "{{ 'Detected' if (gpu_capacity | default('0') | int(0)) > 0 else 'Not Detected' }}"
+            health: "{{ 'HEALTHY' if (gpu_capacity | default('0') | int(0)) > 0 else 'NEEDS_ATTENTION' }}"
+            details: "Capacity: {{ gpu_capacity if gpu_capacity != '' else '0' }}, Allocatable: {{ gpu_allocatable if gpu_allocatable != '' else '0' }}"
+          - component: "AMD GPU Driver (amdgpu)"
+            version: "{{ amdgpu_version if amdgpu_version != '' else 'N/A' }}"
+            status: "{{ 'Loaded' if amdgpu_loaded else 'Not Loaded' }}"
+            health: "{{ 'HEALTHY' if amdgpu_loaded else 'NEEDS_ATTENTION' }}"
+          - component: "ROCm"
+            version: "{{ rocm_version if rocm_version != '' else 'Not Installed' }}"
+            status: "{{ 'Installed' if rocm_version != '' else 'Not Installed (optional)' }}"
+            health: "{{ 'HEALTHY' if rocm_version != '' else 'OPTIONAL' }}"
+
+    # ========================================================================
+    # Calculate Overall Health
+    # ========================================================================
+    - name: Calculate cluster health
+      set_fact:
+        # Exclude OPTIONAL components from health calculation
+        required_components: "{{ cluster_components | rejectattr('health', 'equalto', 'OPTIONAL') | list }}"
+        healthy_count: "{{ cluster_components | selectattr('health', 'equalto', 'HEALTHY') | list | length }}"
+        optional_count: "{{ cluster_components | selectattr('health', 'equalto', 'OPTIONAL') | list | length }}"
+
+    - name: Set overall cluster health
+      set_fact:
+        cluster_healthy: "{{ k8s_active and node_ready and (failed_pods.stdout | int == 0) and ((healthy_count | int + optional_count | int) == cluster_components | length) }}"
+        cluster_health: "{{ 'HEALTHY' if (k8s_active and node_ready and (failed_pods.stdout | int == 0) and ((healthy_count | int + optional_count | int) == cluster_components | length)) else 'NEEDS_ATTENTION' }}"
+
+    # ========================================================================
+    # Save JSON Report
+    # ========================================================================
+    - name: Generate cluster status JSON
+      delegate_to: localhost
+      become: false
+      copy:
+        dest: "{{ report_dir }}/cluster-status.json"
+        mode: '0644'
+        content: |
+          {
+            "timestamp": "{{ ansible_date_time.iso8601 }}",
+            "cluster_name": "{{ node_name }}",
+            "health": "{{ cluster_health }}",
+            "kubernetes_distribution": "{{ k8s_distribution }}",
+            "distribution_version": "{{ k8s_dist_version }}",
+            "kubernetes_version": "{{ k8s_version }}",
+            "node": {
+              "name": "{{ node_name }}",
+              "status": "{{ node_status }}",
+              "kubelet_version": "{{ kubelet_version }}",
+              "container_runtime": "{{ container_runtime }}",
+              "os_image": "{{ os_image }}",
+              "kernel_version": "{{ kernel_version }}"
+            },
+            "resources": {
+              "cpu_capacity": "{{ cpu_capacity.stdout | default('Unknown') }}",
+              "memory_capacity": "{{ memory_capacity.stdout | default('Unknown') }}",
+              "storage_capacity": "{{ storage_capacity.stdout | default('Unknown') }}"
+            },
+            "helm_version": "{{ helm_version if helm_version != '' else 'Not Installed' }}",
+            "gpu": {
+              "model": "{{ gpu_model if gpu_model != '' else 'Unknown' }}",
+              "capacity": "{{ gpu_capacity if gpu_capacity != '' else '0' }}",
+              "allocatable": "{{ gpu_allocatable if gpu_allocatable != '' else '0' }}",
+              "amdgpu_driver_loaded": {{ amdgpu_loaded | lower }},
+              "amdgpu_driver_version": "{{ amdgpu_version if amdgpu_version != '' else 'N/A' }}",
+              "rocm_version": "{{ rocm_version if rocm_version != '' else 'Not Installed' }}"
+            },
+            "pods": {
+              "total": {{ total_pods.stdout | default(0) }},
+              "running": {{ running_pods.stdout | default(0) }},
+              "failed": {{ failed_pods.stdout | default(0) }}
+            },
+            "components": {{ cluster_components | to_nice_json }}
+          }
+
+    # ========================================================================
+    # Print Summary Table
+    # ========================================================================
+    - name: Print cluster validation header
+      debug:
+        msg:
+          - ""
+          - "=========================================="
+          - "    KUBERNETES CLUSTER VALIDATION REPORT"
+          - "=========================================="
+          - ""
+          - "Cluster: {{ node_name }}"
+          - "Distribution: {{ k8s_distribution | upper }}"
+          - "Status:  {{ cluster_health }}"
+          - ""
+
+    - name: Print cluster information
+      debug:
+        msg:
+          - "CLUSTER INFORMATION:"
+          - "  {{ k8s_distribution | upper }} Version: {{ k8s_dist_version }}"
+          - "  Kubernetes Version: {{ k8s_version }}"
+          - "  Node Name:          {{ node_name }}"
+          - "  Node Status:        {{ node_status }}"
+          - "  OS:                 {{ os_image }}"
+          - "  Kernel:             {{ kernel_version }}"
+          - "  Container Runtime:  {{ container_runtime }}"
+          - "  Helm:               {{ helm_version if helm_version != '' else 'Not Installed' }}"
+          - "  AMD GPU:            {{ gpu_model if gpu_model != '' else 'Unknown' }} (Capacity: {{ gpu_capacity if gpu_capacity != '' else '0' }}, Allocatable: {{ gpu_allocatable if gpu_allocatable != '' else '0' }})"
+          - "  AMD GPU Driver:     {{ 'Loaded' if amdgpu_loaded else 'Not Loaded' }}"
+          - "  ROCm:               {{ rocm_version if rocm_version != '' else 'Not Installed' }}"
+          - ""
+
+    - name: Print resource information
+      debug:
+        msg:
+          - "RESOURCES:"
+          - "  CPU:     {{ cpu_capacity.stdout | default('Unknown') }}"
+          - "  Memory:  {{ memory_capacity.stdout | default('Unknown') }}"
+          - "  Storage: {{ storage_capacity.stdout | default('Unknown') }}"
+          - ""
+
+    - name: Print pod statistics
+      debug:
+        msg:
+          - "POD STATUS:"
+          - "  Total:   {{ total_pods.stdout | default(0) }}"
+          - "  Running: {{ running_pods.stdout | default(0) }}"
+          - "  Failed:  {{ failed_pods.stdout | default(0) }}"
+          - ""
+
+    - name: Print component status table
+      debug:
+        msg:
+          - "COMPONENT STATUS:"
+          - "┌────────────────────────┬───────────────┬──────────────┬────────────────┐"
+          - "│ Component              │ Version       │ Status       │ Health         │"
+          - "├────────────────────────┼───────────────┼──────────────┼────────────────┤"
+
+    - name: Print each component
+      debug:
+        msg: "│ {{ '%-22s' | format(item.component) }} │ {{ '%-13s' | format(item.version) }} │ {{ '%-12s' | format(item.status) }} │ {{ '%-14s' | format(item.health) }} │"
+      loop: "{{ cluster_components }}"
+      loop_control:
+        label: "{{ item.component }}"
+
+    - name: Print table footer
+      debug:
+        msg:
+          - "└────────────────────────┴───────────────┴──────────────┴────────────────┘"
+          - ""
+          - "JSON report saved to: {{ report_dir }}/cluster-status.json"
+          - ""
+          - "=========================================="

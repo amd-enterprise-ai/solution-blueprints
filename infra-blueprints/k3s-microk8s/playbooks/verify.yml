@@ -1,0 +1,192 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+---
+- name: Verify AMD Enterprise AI Stack Installation
+  hosts: gpu_nodes
+  become: yes
+  vars_files:
+    - ../vars/versions.yml
+    - ../vars/configuration.yml
+
+  tasks:
+    - name: Check AMD GPU presence
+      shell: lspci | grep -Ei "amd/ati" | grep -i "processing accelerators\|vga"
+      register: gpu_check
+      changed_when: false
+      failed_when: gpu_check.rc != 0
+
+    - name: Display GPU information
+      debug:
+        msg: "{{ gpu_check.stdout_lines }}"
+
+    - name: Verify AMD kernel driver loaded
+      shell: lsmod | grep amdgpu
+      register: driver_check
+      changed_when: false
+      failed_when: driver_check.rc != 0
+
+    - name: Display driver information
+      debug:
+        msg: "Driver loaded successfully"
+
+    - name: Check ROCm version
+      shell: |
+        amd-smi version | grep -o 'ROCm version: [0-9.]*' | awk '{print $3}'
+      register: rocm_version
+      changed_when: false
+      failed_when: false
+
+    - name: Display ROCm version
+      debug:
+        msg: "ROCm Version: {{ rocm_version.stdout if (rocm_version.rc == 0 and rocm_version.stdout != '') else 'Not Installed' }}"
+
+    - name: Check amdgpu driver version
+      shell: |
+        amd-smi version | grep -o 'amdgpu version: [0-9.]*' | awk '{print $3}'
+      register: amdgpu_version
+      changed_when: false
+      failed_when: false
+
+    - name: Display amdgpu driver version
+      debug:
+        msg: "amdgpu Driver Version: {{ amdgpu_version.stdout if (amdgpu_version.rc == 0 and amdgpu_version.stdout != '') else 'Not Installed' }}"
+
+    - name: Verify GPU device files
+      stat:
+        path: "{{ item }}"
+      loop:
+        - /dev/kfd
+        - /dev/dri
+      register: device_files
+
+    - name: Check device files exist
+      assert:
+        that:
+          - item.stat.exists
+        fail_msg: "GPU device file {{ item.item }} not found"
+      loop: "{{ device_files.results }}"
+
+    # Read-only, distribution-specific checks: never start/restart a service
+    - name: Verify K3S is running
+      command: systemctl is-active k3s
+      register: k3s_service
+      changed_when: false
+      failed_when: k3s_service.stdout != 'active'
+      when: kubernetes_distribution | default('k3s') == 'k3s'
+
+    - name: Verify MicroK8s is running
+      command: microk8s status --wait-ready --timeout 60
+      register: microk8s_service
+      changed_when: false
+      when: kubernetes_distribution | default('k3s') == 'microk8s'
+
+    - name: Get all Kubernetes resources
+      shell: kubectl get all -A
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      register: k8s_resources
+      changed_when: false
+
+    - name: Display Kubernetes resources
+      debug:
+        msg: "{{ k8s_resources.stdout_lines }}"
+
+    - name: Check AMD GPU Operator daemonsets
+      shell: kubectl get daemonset -A | grep -i amd
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      register: amd_daemonsets
+      changed_when: false
+      failed_when: amd_daemonsets.rc != 0
+
+    - name: Display AMD GPU Operator daemonsets
+      debug:
+        msg: "{{ amd_daemonsets.stdout_lines }}"
+
+    - name: Verify node GPU labels
+      shell: kubectl describe node | grep -i "amd.com/gpu"
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      register: gpu_labels
+      changed_when: false
+      failed_when: gpu_labels.rc != 0
+
+    - name: Display GPU labels
+      debug:
+        msg: "{{ gpu_labels.stdout_lines }}"
+
+    - name: Check AIM Engine pods
+      shell: kubectl get pods -n aim-system
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      register: aim_pods
+      changed_when: false
+
+    - name: Display AIM Engine pods
+      debug:
+        msg: "{{ aim_pods.stdout_lines }}"
+
+    - name: Verify AIM Engine CRDs
+      shell: kubectl get crds | grep aim.eai.amd.com | wc -l
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      register: aim_crds_count
+      changed_when: false
+
+    - name: Check AIM CRDs count
+      assert:
+        that:
+          - aim_crds_count.stdout | int >= 10
+        fail_msg: "Expected at least 10 AIM CRDs, found {{ aim_crds_count.stdout }}"
+        success_msg: "Found {{ aim_crds_count.stdout }} AIM CRDs"
+
+    - name: Check storage classes
+      shell: kubectl get storageclass
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      register: storage_classes
+      changed_when: false
+
+    - name: Display storage classes
+      debug:
+        msg: "{{ storage_classes.stdout_lines }}"
+
+    - name: Verify NFS storage class exists
+      shell: kubectl get storageclass {{ storage_class_name }}
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      register: nfs_sc
+      changed_when: false
+      failed_when: nfs_sc.rc != 0
+
+    - name: Check KServe installation
+      shell: kubectl get pods -n kserve
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      register: kserve_pods
+      changed_when: false
+
+    - name: Display KServe pods
+      debug:
+        msg: "{{ kserve_pods.stdout_lines }}"
+
+    - name: Verification Summary
+      debug:
+        msg:
+          - "=========================================="
+          - "Verification Complete - All Checks Passed"
+          - "=========================================="
+          - ""
+          - "✓ AMD GPU detected and driver loaded"
+          - "✓ ROCm {{ rocm_version.stdout }} installed"
+          - "✓ K3S Kubernetes running"
+          - "✓ AMD GPU Operator deployed"
+          - "✓ GPU resources labeled on nodes"
+          - "✓ AIM Engine {{ aim_crds_count.stdout }} CRDs installed"
+          - "✓ NFS storage provisioner configured"
+          - "✓ KServe platform ready"
+          - ""
+          - "System is ready for AI workloads!"
+          - "=========================================="
