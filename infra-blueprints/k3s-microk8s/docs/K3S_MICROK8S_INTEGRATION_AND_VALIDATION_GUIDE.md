@@ -22,7 +22,12 @@ This guide provides **two installation methods**:
    - 2.2 [Software Requirements](#22-software-requirements)
    - 2.3 [Tested Configuration](#23-tested-configuration)
 3. [Setup Environment](#3-setup-environment)
+   - 3.1 [Choose Your Installation Method](#31-choose-your-installation-method)
+   - 3.2 [Install Required Tools](#32-install-required-tools)
+   - 3.3 [Configure Variables (Ansible Method Only)](#33-configure-variables-ansible-method-only)
 4. [Verify Node Access](#4-verify-node-access)
+   - 4.1 [Method A: Ansible Connectivity Test](#41-method-a-ansible-connectivity-test)
+   - 4.2 [Method B: Manual Verification](#42-method-b-manual-verification)
 5. [Install AI/GPU Components](#5-install-aigpu-components)
    - 5.1 [Installation Order](#51-installation-order)
    - 5.2 [Method A: Ansible Playbook (Recommended)](#52-method-a-ansible-playbook-recommended)
@@ -42,7 +47,8 @@ This guide provides **two installation methods**:
    - 6.10 [External Access via Ingress](#610-external-access-via-ingress-recommended)
    - 6.11 [Validate AIM Deployments](#611-validate-aim-deployments)
 7. [Validation and Report Generation](#7-validation-and-report-generation)
-8. [Appendix](#appendix)
+
+[Appendix](#appendix)
    - A. [Troubleshooting](#a-troubleshooting)
    - B. [Teardown](#b-teardown)
    - C. [Driver Installation Methods](#c-driver-installation-methods-and-deviceconfig)
@@ -86,14 +92,14 @@ This guide provides detailed instructions for deploying an AI/ML infrastructure 
 +-------------------------------------------------------------------------+
 |                         Ubuntu 22.04 / 24.04                            |
 +-------------------------------------------------------------------------+
-|  +------------------------------------------------------------------+  |
+|  +-------------------------------------------------------------------+  |
 |  |                       x86 Server (UEFI)                           |  |
 |  |  +------------+  +------------+  +------------+  +------------+   |  |
 |  |  | AMD        |  | AMD        |  | AMD        |  | AMD        |   |  |
 |  |  | Instinct   |  | Instinct   |  | Instinct   |  | Instinct   |   |  |
 |  |  | MI350P     |  | MI350P     |  | MI350P     |  | MI350P     |   |  |
 |  |  +------------+  +------------+  +------------+  +------------+   |  |
-|  +------------------------------------------------------------------+  |
+|  +-------------------------------------------------------------------+  |
 +-------------------------------------------------------------------------+
 ```
 
@@ -154,7 +160,7 @@ This guide focuses on **single-node deployment** (K3S or MicroK8s), which is ide
 | Credential | Source | Purpose |
 |------------|--------|---------|
 | HuggingFace Token | [huggingface.co](https://huggingface.co/settings/tokens) | Model downloads (gated models like Llama, Gemma) |
-| Docker Hub Credentials | [hub.docker.com](https://hub.docker.com/settings/security) | Required for private AIM images (`silogenai/*`), not needed for public images (`amdenterpriseai/*`) |
+| Docker Hub Credentials | [hub.docker.com](https://hub.docker.com/settings/security) | Optional. Authenticates Docker Hub pulls to avoid anonymous rate limits; public images (`amdenterpriseai/*`) need no credentials |
 | SSH Key Pair | Generated locally | Node access |
 
 ### 2.3 Tested Configuration
@@ -241,7 +247,7 @@ git clone https://github.com/amd-enterprise-ai/solution-blueprints.git
 cd solution-blueprints/infra-blueprints/k3s-microk8s
 ```
 
-> **Note:** The playbooks live in the [Solution Blueprints repository](https://github.com/amd-enterprise-ai/solution-blueprints/tree/main/infra-blueprints/k3s-microk8s) under `infra-blueprints/k3s-microk8s`. Run every command in this guide from that directory.
+> **Note:** The playbooks live in the Solution Blueprints repository under `infra-blueprints/k3s-microk8s`. Run every command in this guide from that directory.
 
 ```bash
 # Install Ansible (Ubuntu/Debian)
@@ -303,18 +309,21 @@ Create your secrets file from the template:
 cp vars/secrets.yml.example vars/secrets.yml
 ```
 
-Edit `vars/secrets.yml` with your credentials:
+All values in the template are empty. Fill in only the credentials you have, and leave the rest
+empty. The playbooks use any non-empty value as-is: placeholder Docker Hub credentials make
+Docker Hub pulls fail with 401 instead of falling back to anonymous pulls.
+
+Example with values filled in (replace them with your real token and credentials, or leave them `""`):
 
 ```yaml
 # HuggingFace token for gated models (Llama, Gemma, etc.)
 huggingface_token: "hf_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
 
-# Docker Hub credentials for private AIM images (silogenai/*)
+# Docker Hub credentials (optional, avoids anonymous pull rate limits).
+# Leave both empty to pull anonymously. For an organization access token (dckr_oat_...),
+# use the organization name as the username.
 dockerhub_username: "your-dockerhub-username"
 dockerhub_token: "dckr_pat_xxxxxxxxxxxxxxxxxxxxxxxxxxxx"
-
-# Registry to use: "silogenai" (private) or "amdenterpriseai" (public)
-aim_image_registry: "amdenterpriseai"
 ```
 
 **Optional:** Encrypt secrets with Ansible Vault for added security:
@@ -339,7 +348,7 @@ The configuration is split across three files:
 
 ```yaml
 # Kubernetes (set based on kubernetes_distribution in configuration.yml)
-k3s_version: "v1.36.6+k3s1"      # For K3S (v1.36.1 crash-looped: cloud-controller RBAC error)
+k3s_version: "v1.36.6+k3s1"      # For K3S
 microk8s_channel: "1.36/stable"  # For MicroK8s
 
 # AMD GPU Driver
@@ -349,7 +358,7 @@ amdgpu_version: "31.40"  # Repo format: https://repo.radeon.com/amdgpu/31.40/
 
 # Platform Components
 cert_manager_version: "v1.15.1"
-gateway_api_version: "v1.5.0"  # Minimum: installed only if CRDs are missing or older (K3s's bundled Traefik may already provide newer ones)
+gateway_api_version: "v1.5.0"  # Minimum: installed only if CRDs are missing or older (K3S's bundled Traefik may already provide newer ones)
 gpu_operator_version: "v1.5.1"
 # Device plugin / node labeller images (pinned; the operator chart defaults to the
 # mutable :latest / :labeller-latest tags). Tags: https://hub.docker.com/r/rocm/k8s-device-plugin/tags
@@ -399,8 +408,12 @@ blueprint_namespaces:
 # kubernetes_distribution: Choose which Kubernetes to install
 #   "k3s"      - Lightweight K3S (default)
 #   "microk8s" - Canonical MicroK8s
+#   "external" - Existing cluster not installed by this blueprint. Set
+#                kubeconfig_paths.external below to its kubeconfig on the node,
+#                have that cluster's kubectl on the node's PATH, and run with
+#                --skip-tags k3s,microk8s
 #
-kubernetes_distribution: "k3s"  # Options: k3s, microk8s
+kubernetes_distribution: "k3s"  # Options: k3s, microk8s, external
 
 
 # Kubeconfig path - auto-configured based on kubernetes_distribution
@@ -410,6 +423,7 @@ kubeconfig_path: "{{ kubeconfig_paths[kubernetes_distribution] | default('/etc/r
 kubeconfig_paths:
   k3s: "/etc/rancher/k3s/k3s.yaml"
   microk8s: "/var/snap/microk8s/current/credentials/client.config"
+  external: "/etc/kubernetes/admin.conf"  # Set to your existing cluster's kubeconfig on the node
 
 # K3S Installation Settings (only used when kubernetes_distribution: "k3s")
 k3s_install_script_url: "https://get.k3s.io"
@@ -467,7 +481,8 @@ microk8s_metallb_range: ""  # Leave empty to skip MetalLB, or set to IP range
 # KServe creates one Traefik Ingress per InferenceService, so no manual Service/Ingress
 # is needed. Traefik is the only supported ingress controller (K3S built-in, MicroK8s
 # 'ingress' addon). Hostnames:
-#   AIM Engine (AIMService "google-gemma-3-27b")      -> google-gemma-3-27b.<domain>
+#   AIM Engine (AIMService "google-gemma-3-27b" in ns "blueprints")
+#                                                     -> google-gemma-3-27b.blueprints.<domain>
 #   KServe direct (ISVC "mistral-small-3-2-24b" in ns "blueprints")
 #                                                     -> mistral-small-3-2-24b-blueprints.<domain>
 # Clients must resolve these names to the node IP (DNS or /etc/hosts).
@@ -580,7 +595,7 @@ nfs_storage_path: "/scratch/"  # Custom host path for NFS data (e.g. "/mnt/disk0
 
 | Parameter | Default | Values | Description |
 |-----------|---------|--------|-------------|
-| `install_kubernetes` | `true` | `true`, `false` | Install Kubernetes cluster (K3S or MicroK8s based on `kubernetes_distribution`). With `false`, the K3S/MicroK8s install, firewall, addon and networking changes are skipped; kubeconfig and local kubectl setup still run. Set `false` for existing cluster |
+| `install_kubernetes` | `true` | `true`, `false` | Install Kubernetes cluster (K3S or MicroK8s based on `kubernetes_distribution`). With `false`, the K3S/MicroK8s install and the MicroK8s firewall, addon and networking changes are skipped (on K3S the firewalld trusted-zone rules are still added when firewalld is active). Kubeconfig export, local kubectl setup, verification and the Helm install still run. Set `false` for an existing K3S/MicroK8s cluster |
 | `install_nfs_storage` | `true` | `true`, `false` | Install NFS provisioner. Set `false` if using existing storage class |
 | `blueprint_namespaces` | `[blueprints]` | List | Namespaces prepared for Solution Blueprints. The `hf-token` and (optional) registry secrets are created in each. The KServe and AIM Engine example manifests deploy into `blueprints` |
 
@@ -590,8 +605,9 @@ nfs_storage_path: "/scratch/"  # Custom host path for NFS data (e.g. "/mnt/disk0
 
 | Parameter | Default | Values | Description |
 |-----------|---------|--------|-------------|
-| `kubernetes_distribution` | `k3s` | `k3s`, `microk8s` | K3S or MicroK8s Kubernetes distribution |
-| `kubeconfig_path` | Set from `kubernetes_distribution` (K3s: `/etc/rancher/k3s/k3s.yaml`) | Path | Kubeconfig location on remote node |
+| `kubernetes_distribution` | `k3s` | `k3s`, `microk8s`, `external` | K3S or MicroK8s Kubernetes distribution, or `external` for an existing cluster this blueprint did not install |
+| `kubeconfig_path` | Set from `kubernetes_distribution` via `kubeconfig_paths` (K3S: `/etc/rancher/k3s/k3s.yaml`) | Path | Kubeconfig location on remote node |
+| `kserve_ingress_domain` | `local` | Domain | Hostname suffix for model Ingresses created by KServe. AIM Engine models get `<aimservice-name>.<namespace>.<domain>`, KServe direct models `<isvc-name>-<namespace>.<domain>`. Clients must resolve these names to the node IP (DNS or `/etc/hosts`). The ingress class is fixed to `traefik` |
 | `setup_local_kubectl` | `true` | `true`, `false` | On the machine running Ansible: install kubectl, fetch the kubeconfig to `~/.kube/<distribution>-aim-config` (server address set to the inventory host), and create `~/.kube/config` only if it does not exist |
 
 ##### K3S Installation Settings (only when `kubernetes_distribution: k3s`)
@@ -644,12 +660,11 @@ Most DeviceConfig settings use sensible defaults. Override only if needed:
 | `nfs_storage_size` | `500Gi` | In-cluster NFS server storage size |
 | `nfs_storage_path` | `/scratch/` (shipped) | Custom host path for NFS data (e.g., `/mnt/disk0/nfs`). When set, a hostPath PV (`nfs-data-pv`) and StorageClass `nfs-data` back the NFS server. Set to `""` to use the distribution's default provisioner (`local-path` on K3S, `microk8s-hostpath` on MicroK8s) on the root filesystem |
 | `storage_class_name` | `mlstorage` | StorageClass name the Solution Blueprints expect (the NFS provisioner creates it and makes it the default). Do not change unless you also override `storageClassName` in every blueprint |
-| `kserve_ingress_domain` | `local` | Hostname suffix for model Ingresses created by KServe. AIM Engine models get `<aimservice-name>.<namespace>.<domain>`, KServe direct models `<isvc-name>-<namespace>.<domain>`. Clients must resolve these names to the node IP (DNS or `/etc/hosts`). The ingress class is fixed to `traefik` |
 | `external_nfs_server` | None | External NFS server IP/hostname (when `install_nfs_storage: false`) |
 | `external_nfs_path` | None | External NFS export path (e.g., `/exports/k3s`) |
 | `external_nfs_storage_class` | `storage_class_name` (`mlstorage`) | StorageClass name to create for external NFS |
 
-> **Tip:** If your root filesystem has limited space, set `nfs_storage_path` to a larger disk (e.g., `/mnt/disk0/nfs`). This creates a hostPath PV on that disk instead of using the default local-path provisioner. Model caches can be 30-100GB+ per model.
+> **Tip:** If your root filesystem has limited space, set `nfs_storage_path` to a larger disk (e.g., `/mnt/disk0/nfs`). This creates a hostPath PV on that disk instead of using the distribution's built-in provisioner (`local-path` or `microk8s-hostpath`) on the root filesystem. Model caches can be 30-100GB+ per model.
 
 > **Important:** The `nfs_storage_path` must be on a **local filesystem** (ext4, xfs, etc.), not an NFS mount. NFS Ganesha cannot create exports on top of another NFS filesystem. If your data disk is NFS-mounted (e.g., `/home/user` from a NAS), use a different local path or set `install_nfs_storage: false` and configure `external_nfs_server` to use the existing NFS directly.
 
@@ -686,7 +701,7 @@ install_kubernetes: false       # skip the cluster install; kubeconfig/local kub
 rocm_install_method: "direct"
 ```
 
-For a cluster that is neither K3S nor MicroK8s, skip the cluster step entirely: `ansible-playbook site.yml --skip-tags k3s,microk8s --ask-become-pass`.
+For a cluster that is neither K3S nor MicroK8s, set `kubernetes_distribution: "external"`, point `kubeconfig_paths.external` at that cluster's kubeconfig on the node, make sure its `kubectl` is on the node's PATH, and run `ansible-playbook site.yml --skip-tags k3s,microk8s --ask-become-pass`.
 
 **Option 4: Custom NFS Path** (use a separate disk for storage)
 ```yaml
@@ -719,7 +734,7 @@ ansible gpu_nodes -m ping --ask-become-pass
 
 Expected output:
 ```
-10.216.180.138 | SUCCESS => {
+<node-ip> | SUCCESS => {
     "changed": false,
     "ping": "pong"
 }
@@ -753,60 +768,65 @@ The playbooks install components in dependency order:
 
 ```
 +------------------------------------------------------------------+
-| 01_preflight - System Validation                                  |
-|   - Ubuntu version verification (22.04 or 24.04)                  |
-|   - AMD GPU hardware detection                                    |
+| 01_preflight - System Validation                                 |
+|   - Ubuntu version verification (22.04 or 24.04)                 |
+|   - AMD GPU hardware detection                                   |
 +------------------------------------------------------------------+
                                  |
                                  v
 +------------------------------------------------------------------+
-| 02_setup_driver - GPU Driver (only for rocm_install_method: direct)|
-|   - AMD GPU kernel driver (amdgpu-dkms)                            |
-|   - Repository configuration                                       |
-|   - System reboot (if needed)                                      |
+| 02_setup_driver - AMD GPU Driver                                 |
+|   - AMD apt repository configuration (both methods)              |
+|   - amdgpu-dkms kernel driver (rocm_install_method: direct only) |
+|   - System reboot (if needed, direct only)                       |
 +------------------------------------------------------------------+
                                  |
                                  v
 +------------------------------------------------------------------+
-| 03_install_k3s / 03_install_microk8s - Kubernetes Cluster         |
-|   - K3S or MicroK8s installation (based on kubernetes_distribution)|
-|   - Helm package manager                                          |
-|   - Local kubectl setup (kubeconfig copy)                         |
+| 03_install_k3s / 03_install_microk8s - Kubernetes Cluster        |
+|   - K3S or MicroK8s (based on kubernetes_distribution)           |
+|   - Helm package manager                                         |
+|   - Local kubectl setup (kubeconfig copy)                        |
 +------------------------------------------------------------------+
                                  |
                                  v
 +------------------------------------------------------------------+
-| 04_install_platform - Platform Prerequisites                      |
-|   - cert-manager (TLS certificates)                               |
-|   - Gateway API CRDs                                              |
+| 04_install_platform - Platform Prerequisites                     |
+|   - cert-manager (TLS certificates)                              |
+|   - Gateway API CRDs                                             |
 +------------------------------------------------------------------+
                                  |
                                  v
 +------------------------------------------------------------------+
-| 05_install_storage - Storage Layer                                |
-|   - NFS server provisioner (or external NFS StorageClass)         |
-|   - Local container registry (gpu-operator mode, KMM images)      |
+| 05_install_storage - Storage Layer                               |
+|   - NFS server provisioner (or external NFS StorageClass)        |
+|   - Local container registry (gpu-operator mode, KMM images)     |
 +------------------------------------------------------------------+
                                  |
                                  v
 +------------------------------------------------------------------+
-| 06_install_gpu_operator - AMD GPU Operator                        |
-|   - GPU Operator with KMM (or direct driver mode)                 |
-|   - DeviceConfig for GPU detection                                |
+| 06_install_gpu_operator - AMD GPU Operator                       |
+|   - GPU Operator with KMM (or direct driver mode)                |
+|   - DeviceConfig for GPU detection                               |
 +------------------------------------------------------------------+
                                  |
                                  v
 +------------------------------------------------------------------+
-| 07_install_kserve - Inference Platform                            |
-|   - KServe controller and CRDs (RawDeployment)                    |
-|   - Traefik Ingress with stable hostnames for every model         |
+| 07_install_kserve - Inference Platform                           |
+|   - KServe controller and CRDs (RawDeployment)                   |
+|   - Traefik Ingress with stable hostnames for every model        |
 +------------------------------------------------------------------+
                                  |
                                  v
 +------------------------------------------------------------------+
-| 08_install_aim - AI Model Engine                                  |
-|   - AIM Engine CRDs and controller                                |
-|   - blueprint namespaces, hf-token and registry secrets           |
+| 08_install_aim - AI Model Engine                                 |
+|   - AIM Engine CRDs and controller                               |
+|   - blueprint namespaces, hf-token and registry secrets          |
++------------------------------------------------------------------+
+                                 |
+                                 v
++------------------------------------------------------------------+
+| 09_validate - Validation summary (runs on every site.yml run)    |
 +------------------------------------------------------------------+
 ```
 
@@ -817,17 +837,17 @@ The playbooks install components in dependency order:
 The playbooks are organized as modular steps imported by `site.yml`:
 
 ```
-site.yml                              # Main entry point
-├── playbooks/01_preflight.yml        # Step 1: System validation
-├── playbooks/02_setup_driver.yml     # Step 2: AMD GPU driver
-├── playbooks/03_install_k3s.yml      # Step 3a: K3S cluster
-├── playbooks/03_install_microk8s.yml # Step 3b: MicroK8s cluster
-├── playbooks/04_install_platform.yml # Step 4: cert-manager, Gateway API
-├── playbooks/05_install_storage.yml  # Step 5: NFS, local registry
+site.yml                                   # Main entry point
+├── playbooks/01_preflight.yml             # Step 1: System validation
+├── playbooks/02_setup_driver.yml          # Step 2: AMD GPU driver
+├── playbooks/03_install_k3s.yml           # Step 3a: K3S cluster
+├── playbooks/03_install_microk8s.yml      # Step 3b: MicroK8s cluster
+├── playbooks/04_install_platform.yml      # Step 4: cert-manager, Gateway API
+├── playbooks/05_install_storage.yml       # Step 5: NFS, local registry
 ├── playbooks/06_install_gpu_operator.yml  # Step 6: AMD GPU Operator
-├── playbooks/07_install_kserve.yml   # Step 7: KServe
-├── playbooks/08_install_aim.yml      # Step 8: AIM Engine
-└── playbooks/09_validate.yml         # Step 9: Validation summary
+├── playbooks/07_install_kserve.yml        # Step 7: KServe
+├── playbooks/08_install_aim.yml           # Step 8: AIM Engine
+└── playbooks/09_validate.yml              # Step 9: Validation summary
 ```
 
 #### Install All Components
@@ -900,7 +920,7 @@ ansible-playbook playbooks/03_install_microk8s.yml --tags local-kubectl --ask-be
 ```bash
 # Component tags (in dependency order)
 ./scripts/deploy.sh --tags "preflight"            # Pre-flight checks
-./scripts/deploy.sh --tags "driver"                 # GPU drivers (may reboot)
+./scripts/deploy.sh --tags "driver"               # GPU drivers (may reboot)
 ./scripts/deploy.sh --tags "k3s"                  # K3S cluster (or "microk8s")
 ./scripts/deploy.sh --tags "platform"             # cert-manager, Gateway API
 ./scripts/deploy.sh --tags "storage"              # NFS provisioner, registry
@@ -909,8 +929,10 @@ ansible-playbook playbooks/03_install_microk8s.yml --tags local-kubectl --ask-be
 ./scripts/deploy.sh --tags "aim"                  # AIM Engine
 
 # Skip specific components
-ansible-playbook site.yml --skip-tags k3s --ask-become-pass  # Use existing K8s
-ansible-playbook site.yml --skip-tags driver --ask-become-pass # Pre-installed drivers
+# Existing cluster that is neither K3S nor MicroK8s: set kubernetes_distribution: "external"
+# (see Section 3.3.3). For an existing K3S/MicroK8s cluster, use install_kubernetes: false instead
+ansible-playbook site.yml --skip-tags k3s,microk8s --ask-become-pass
+ansible-playbook site.yml --skip-tags driver --ask-become-pass   # Pre-installed drivers
 ```
 
 **Step timing:**
@@ -1002,8 +1024,8 @@ sudo microk8s status --wait-ready
 sudo usermod -a -G microk8s $USER
 newgrp microk8s
 
-# MicroK8s ships no plain kubectl; the playbook installs this wrapper so the
-# kubectl commands in this guide work
+# MicroK8s ships no plain kubectl; the playbook (04_install_platform.yml) installs
+# this wrapper so the kubectl commands in this guide work
 printf '#!/bin/sh\nexec microk8s kubectl "$@"\n' | sudo tee /usr/local/bin/kubectl >/dev/null
 sudo chmod +x /usr/local/bin/kubectl
 
@@ -1127,7 +1149,7 @@ kubectl wait --for=condition=ready pod \
   -n kube-amd-gpu --timeout=600s
 ```
 
-Create the DeviceConfig. The operator does not deploy the device plugin, node labeller or metrics exporter (and the GPU checks in [5.4](#54-verify-gpu-detection) fail) until a DeviceConfig exists. The playbook replaces the operator's auto-created `default` DeviceConfig with one named `gpu-config`. This is the direct-driver variant (`driver.enable: false`):
+Create the DeviceConfig. Until one exists, the operator does not deploy the device plugin, node labeller or metrics exporter, and the GPU checks in [Section 5.4](#54-verify-gpu-detection) fail. The playbook deletes the chart's auto-created `default` DeviceConfig and applies its own, named `gpu-config`. This is the direct-driver variant (`driver.enable: false`):
 
 ```bash
 kubectl delete deviceconfig default -n kube-amd-gpu --ignore-not-found
@@ -1159,7 +1181,7 @@ kubectl wait --for=jsonpath='{.status.conditions[?(@.type=="Ready")].status}'=Tr
 
 #### Step 7: Install Gateway API and KServe
 
-**Install Gateway API** (the playbook installs it in step 4 and only when the CRDs are missing or older than `gateway_api_version`; K3s's bundled Traefik may already ship them):
+**Install Gateway API** (the playbook installs it in `04_install_platform.yml`, and only when the CRDs are missing or older than `gateway_api_version`; K3S's bundled Traefik may already ship them):
 ```bash
 kubectl apply -f https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.5.0/standard-install.yaml
 
@@ -1212,9 +1234,13 @@ helm upgrade --install kserve oci://ghcr.io/kserve/charts/kserve-resources \
   --namespace kserve \
   --version v0.18.0 \
   --values /tmp/kserve-values.yaml
+
+# Wait for the KServe controller to be ready
+kubectl wait --for=condition=ready pod -l control-plane=kserve-controller-manager \
+  -n kserve --timeout=300s
 ```
 
-See [6.10 External Access via Ingress](#610-external-access-via-ingress-recommended) for how the hostnames work.
+See [Section 6.10](#610-external-access-via-ingress-recommended) for how the hostnames work.
 
 #### Step 8: Install AIM Engine
 
@@ -1249,11 +1275,11 @@ kubectl create namespace blueprints
 kubectl create secret generic hf-token -n blueprints --from-literal=token=<your-huggingface-token>
 ```
 
-The playbook also patches `HF_TOKEN` into the runtime config, adds fallback AMD GPU profiles, and creates registry secrets and `imagePullSecrets` patches for private images. None of these are needed for the public `amdenterpriseai/*` images used by the examples, except the `hf-token` secret for gated models.
+The playbook also adds fallback AMD GPU profiles to the runtime config. When a HuggingFace token is set in `vars/secrets.yml`, it patches `HF_TOKEN` into the runtime config and creates the `hf-token` secret. When Docker Hub credentials are set, it creates the `dockerhub-registry` secret and adds it as `imagePullSecrets` to the `default` service account of each blueprint namespace and to the AIM controller service account. The public `amdenterpriseai/*` images used by the examples need no registry secret; gated models need the `hf-token` secret.
 
 ### 5.4 Verify GPU Detection
 
-Run these verification commands regardless of which installation method you used.
+Run these verification commands regardless of which installation method you used. Run the host commands (`lsmod`, `ls /dev/kfd`, ...) on the GPU node.
 
 ```bash
 # Check amdgpu kernel module is loaded
@@ -1337,7 +1363,7 @@ kubectl get storageclass                          # Storage classes
 ```
 
 Example output:
-```bash
+```text
 # GPU Operator (kube-amd-gpu namespace)
 amd-gpu-operator-...-controller-manager-...   1/1   Running   0   25h
 amd-gpu-operator-kmm-controller-...           1/1   Running   0   25h
@@ -1416,7 +1442,7 @@ After infrastructure installation, both **AIM Engine** and **KServe** are availa
 
 ### 6.2 Deploy Models - Interactive Menu (Recommended)
 
-After running `./scripts/deploy.sh`, you can immediately deploy models from your local machine - no additional setup required. The deployment script automatically:
+After running `./scripts/deploy.sh`, you can deploy models from your local machine. The deployment script automatically:
 - Installs `kubectl` on the machine running Ansible (if not present)
 - Copies the kubeconfig to `~/.kube/<distribution>-aim-config` with the correct remote server URL
 - Creates `~/.kube/config` from it only if that file does not exist yet; otherwise run `export KUBECONFIG=~/.kube/k3s-aim-config` (or `microk8s-aim-config`) first
@@ -1433,8 +1459,6 @@ This will:
 3. Offer to create the `hf-token` secret in the `blueprints` namespace if it does not exist (press Enter to skip), and for KServe create the shared `model-cache` PVC
 4. Display available models from pre-configured YAMLs
 5. Deploy the selected model and wait for it to be ready
-
-> **Note:** `deploy.sh` fetches the kubeconfig for you. If you already have a different `~/.kube/config`, point `KUBECONFIG` at the `*-aim-config` file as shown in 5.2.
 
 Example session:
 
@@ -1505,26 +1529,28 @@ AIM Engine is the recommended method - it auto-resolves GPU requirements and man
 
 The AIM Engine example manifests deploy into the `blueprints` namespace. The infra playbooks
 create that namespace and, when tokens are set in `vars/secrets.yml`, the `hf-token` and
-`silogenai-registry` secrets in it. Check with `kubectl get secret -n blueprints`; create them
+`dockerhub-registry` secrets in it. Check with `kubectl get secret -n blueprints`; create them
 manually only if they are missing.
 
-**HuggingFace Token** (required for gated models like Llama, Gemma):
+**HuggingFace Token** (required for Llama, the example `deploy-models.sh` marks `[requires HF token]`; recommended for the other models):
 
 ```bash
 kubectl create secret generic hf-token -n blueprints \
   --from-literal=token=<your-huggingface-token>
 ```
 
-**Docker Hub Registry Secret** (only required for private AIM images):
+**Docker Hub Registry Secret** (optional, avoids anonymous Docker Hub pull rate limits):
 
 ```bash
-kubectl create secret docker-registry silogenai-registry -n blueprints \
+kubectl create secret docker-registry dockerhub-registry -n blueprints \
   --docker-server=docker.io \
   --docker-username=<your-dockerhub-username> \
   --docker-password=<your-dockerhub-token>
+kubectl patch serviceaccount default -n blueprints \
+  -p '{"imagePullSecrets": [{"name": "dockerhub-registry"}]}'
 ```
 
-> **Note:** Both AIM Engine and KServe example YAMLs use public AMD images (`amdenterpriseai/*`) by default and do not require a registry secret.
+> **Note:** Both AIM Engine and KServe example YAMLs use public AMD images (`amdenterpriseai/*`) and do not require a registry secret.
 
 #### Step 2: Deploy the Model
 
@@ -1555,7 +1581,9 @@ kubectl get inferenceservice -n blueprints
 | `Pending` | InferenceService created, model downloading or loading |
 | `Running` | Model serving requests (the `Ready` condition is also `True`) |
 
-> **Note:** If AIMService stays at `Starting` after profiles are discovered (check `kubectl get aimprofile -n blueprints`), force a reconcile (any annotation change triggers one):
+> **Note:** `deploy-models.sh` stops waiting as soon as it sees `Failed`. If it reports `ProfileNotFound`, wait a few minutes and watch `kubectl get aimservice -n blueprints -w`, or run `./examples/test-inference.sh <model-name>`, which keeps waiting.
+
+> **Note (AIM Engine 0.2.6 and earlier):** If AIMService stays at `Starting` after its model cache is ready (check `kubectl get aimprofilecache -n blueprints`), force a reconcile (any annotation change triggers one). This blueprint installs 0.2.7, which fixes this (see Appendix A):
 > ```bash
 > kubectl annotate aimservice <name> -n blueprints aim.eai.amd.com/reconcile=$(date +%s) --overwrite
 > ```
@@ -1595,14 +1623,14 @@ kubectl apply -f examples/kserve-model-deployments/openai-gpt-oss-20b.yaml
 kubectl get inferenceservice -n blueprints -w
 
 # View vLLM startup logs
-kubectl logs -n blueprints -l serving.kserve.io/inferenceservice=<model-name> -f
+kubectl logs -n blueprints -l serving.kserve.io/inferenceservice=<model-name> -c kserve-container -f
 ```
 
 #### Troubleshooting: vLLM Argument Errors
 
 If the predictor pod fails with errors like `unrecognized arguments: --swap-space`, the AIM runtime image version doesn't match the profile's vLLM arguments.
 
-**Fix:** Ensure the YAML uses `amdenterpriseai/*:0.11.1` images (the default in example YAMLs), or update the image to match the profile version.
+**Fix:** Ensure the YAML uses the image versions of the example YAMLs (`amdenterpriseai/*:0.11.1`; `0.13.0` for Gemma), or update the image to match the profile version.
 
 ### 6.6 NFS Storage for Model Cache
 
@@ -1661,12 +1689,15 @@ kubectl logs -n $NS -l aim.eai.amd.com/service.name=openai-gpt-oss-20b,component
 Waits for the model to be ready, then sends `/v1/models` and a chat completion through the Traefik ingress (falling back to `kubectl port-forward`). It works for both AIM Engine and KServe direct deployments and exits non-zero on failure:
 
 ```bash
+# Usage: ./examples/test-inference.sh <model-name> [namespace]   (needs jq)
 # <model-name> is the metadata.name in the example YAML (run without arguments to list models)
 ./examples/test-inference.sh google-gemma-3-27b          # AIM Engine
 ./examples/test-inference.sh meta-llama-3-3-70b          # KServe direct
 
 # Optional: NODE_IP (default: host of your kubeconfig server), INGRESS_PORT, METHOD, TIMEOUT
-NODE_IP=10.0.0.5 METHOD=port-forward ./examples/test-inference.sh google-gemma-3-27b
+# (NODE_IP and INGRESS_PORT apply to the ingress method only)
+NODE_IP=10.0.0.5 METHOD=ingress ./examples/test-inference.sh google-gemma-3-27b
+METHOD=port-forward ./examples/test-inference.sh google-gemma-3-27b
 ```
 
 #### Option A: Using the Access Script
@@ -1678,10 +1709,10 @@ kubectl get svc -n blueprints
 # Local access only (from this machine)
 ./scripts/provision-inference-endpoint.sh <service-name> blueprints 8080 local
 
-# External access (from any machine on the network)
+# External access (from any machine on the network; binds 0.0.0.0)
 ./scripts/provision-inference-endpoint.sh <service-name> blueprints 8080 external
 
-# Examples (the namespace argument defaults to "blueprints"):
+# Examples (defaults: namespace "blueprints", port 8080, access type "external"):
 ./scripts/provision-inference-endpoint.sh google-gemma-3-27b-<hash>-predictor blueprints
 ./scripts/provision-inference-endpoint.sh mistral-small-3-2-24b-predictor blueprints 8080 external
 ```
@@ -1739,7 +1770,7 @@ Both K3S and MicroK8s support Traefik as the ingress controller:
 | Distribution | Traefik Setup | LoadBalancer |
 |--------------|---------------|--------------|
 | **K3S** | Built-in (automatic) | ServiceLB (built-in) |
-| **MicroK8s** | `microk8s enable ingress` | `microk8s enable metallb:<IP-range>` |
+| **MicroK8s** | `ingress` addon (enabled by the playbook via `microk8s_addons`) | MetalLB (enabled by the playbook when `microk8s_metallb_range` is set) |
 
 > **Note for MicroK8s**: The `traefik` community addon is deprecated. Use `microk8s enable ingress` instead, which installs Traefik in the `ingress` namespace with IngressClasses `public` (default), `traefik`, and `nginx`.
 
@@ -1790,7 +1821,7 @@ kubectl get nodes -o wide
 
 # Add to /etc/hosts (replace with your node IP)
 # one line per node IP; list the hostnames of the models you deployed (see Available Hostnames below)
-10.216.180.138  google-gemma-3-27b.blueprints.local openai-gpt-oss-20b.blueprints.local mistral-small-3-2-24b-blueprints.local
+<node-ip>  google-gemma-3-27b.blueprints.local openai-gpt-oss-20b.blueprints.local mistral-small-3-2-24b-blueprints.local
 ```
 
 #### Test Ingress Endpoints
@@ -1824,7 +1855,7 @@ curl -H "Host: openai-gpt-oss-20b.blueprints.local" http://${NODE_IP}:${PORT}/v1
 
 ```bash
 # List models
-curl http://google-gemma-3-27b.blueprints.local/v1/models                 # AIM Engine
+curl http://google-gemma-3-27b.blueprints.local/v1/models      # AIM Engine
 curl http://mistral-small-3-2-24b-blueprints.local/v1/models   # KServe direct
 
 # Chat completion
@@ -1870,8 +1901,8 @@ kubectl get ingressclass
 # Check Ingress has ADDRESS assigned
 kubectl get ingress -A
 
-# If ADDRESS is empty, ingress controller may not be enabled:
-# MicroK8s: microk8s enable ingress
+# If ADDRESS is empty, the ingress controller may not be enabled
+# (MicroK8s: check that "ingress" is in microk8s_addons, or run: microk8s enable ingress)
 
 # Test with explicit Host header and NodePort (MicroK8s without MetalLB)
 # Get NodePort: kubectl get svc -n ingress traefik
@@ -1922,7 +1953,7 @@ kubectl get aimclusterruntimeconfig -A
 ### 7.1 Overview
 
 The validation framework provides comprehensive health checks and generates reports for the deployed AI stack. Reports are generated in HTML, Markdown and JSON formats in the `reports/` directory.
-The validation framework automatically detects the Kubernetes distribution (K3S or MicroK8s) and checks appropriate components. Optional components like metrics-server are marked as "OPTIONAL" rather than failing validation.
+The validation framework checks the components of the distribution set in `kubernetes_distribution` (K3S or MicroK8s). Optional components like metrics-server are marked as "OPTIONAL" rather than failing validation.
 
 ### 7.2 Quick Validation
 
@@ -1977,7 +2008,7 @@ ansible-playbook playbooks/validate_gpu_metrics.yml --ask-become-pass
 
 ### 7.6 Validation Tags
 
-Only `validate_ai_components.yml` has tags: `all`, `gpu`, `gpu-operator`, `rocm`, `platform`, `certmgr`, `gateway`, `storage`, `nfs`, `kserve`, `aim`. The cluster, AIM deployment and GPU metrics playbooks have none. Run them individually instead:
+Only `validate_ai_components.yml` has tags: `all`, `gpu`, `gpu-operator`, `rocm`, `platform`, `certmgr`, `gateway`, `storage`, `nfs`, `kserve`, `aim`. The cluster, AIM deployment and GPU metrics playbooks have none. A run with `--tags` executes only the matching checks: it prints no summary and does not write `reports/ai-components.json`. Run the playbooks individually instead:
 
 ```bash
 # Validate one AI component
@@ -1993,7 +2024,7 @@ ansible-playbook playbooks/validate_aim_deployment.yml --ask-become-pass
 
 The stack validation report (`reports/stack-validation-*.html|md|json`) contains:
 
-**Executive Summary** - overall pass/fail counts.
+**Executive Summary** - health of the cluster, the AI components and the AIM deployments.
 
 **Cluster Information:**
 - Node status and resource availability
@@ -2001,18 +2032,19 @@ The stack validation report (`reports/stack-validation-*.html|md|json`) contains
 - Pod statistics and component status
 
 **AI/GPU Components:**
-- GPU information and GPU Operator status (DeviceConfig)
-- KServe controller and webhooks
-- AIM Engine CRDs and controller
-- cert-manager and NFS storage status
+- GPU driver, GPU Operator (DeviceConfig)
+- cert-manager and Gateway API
+- KServe controller
+- NFS storage
+- AIM Engine controller and CRDs
 
 **AIM Deployments:**
 - AIMModels, AIMServices and InferenceServices
 - Predictor pod status and software versions
 
-**Recommendations / Validation Commands** - suggested follow-up checks.
+**Recommendations / Validation Commands** - suggested follow-up checks (Markdown report only).
 
-The separate GPU metrics report (`reports/gpu-metrics.*`) adds per-GPU temperature (°C), power consumption (W), memory utilization (%) and GPU utilization (%).
+The separate GPU metrics report (`reports/gpu-metrics.*`) adds per-GPU VRAM, temperature (°C), power draw and cap (W), GPU and memory controller utilization (%), clocks and ECC error counts (see Appendix E.4).
 
 ---
 
@@ -2097,7 +2129,7 @@ kubectl describe node | grep -A 10 "Allocated resources"
 
 #### AIMService Stuck in "Starting" or "Failed" Status
 
-The AIM controller may not automatically re-reconcile when dependent resources (ProfileCache, Artifacts) become ready. This can cause the AIMService to remain in `Starting` or `Failed` status even after all prerequisites are ready.
+Affects AIM Engine 0.2.6 and earlier; this blueprint installs 0.2.7 (see the version note below). The AIM controller may not automatically re-reconcile when dependent resources (ProfileCache, Artifacts) become ready. This can cause the AIMService to remain in `Starting` or `Failed` status even after all prerequisites are ready.
 
 **Symptoms:**
 ```bash
@@ -2142,11 +2174,11 @@ kubectl logs -n blueprints <predictor-pod> | grep 'Set env var'
 
 **Pod crash-looping with `AIM_PROFILE_ID` error:**
 
-The AIM image requires explicit profile selection. Set `AIM_PROFILE_ID` in the container env. Valid values are printed in the pod logs on first crash.
+The AIM image could not select a profile for the GPU. Set `AIM_PROFILE_ID` in the container env (valid values are printed in the pod logs on first crash), or set `AIM_ALLOW_UNOPTIMIZED=true` as the KServe example YAMLs do.
 
 **Pod stuck loading / startup probe killing it:**
 
-Large models (32B+) take 15-20 min to load. The startup probe allows 30 min (`failureThreshold: 180`). If still restarting:
+Large models (32B+) can take 15-30 min on first boot (download plus loading, see Section 6.8). The startup probe in the KServe examples allows 60 min (`periodSeconds: 20`, `failureThreshold: 180`). If still restarting:
 
 ```bash
 # Check for incomplete weight cache
@@ -2184,6 +2216,8 @@ The container will recompile the aiter modules on startup using the correct libr
 
 After a pod crash or unclean shutdown, GPU memory may remain allocated by orphaned/zombie processes, causing new pods to fail with "insufficient VRAM" errors.
 
+> **Note:** `amd-smi`, `rocm-smi` and `rocminfo` are host ROCm userspace tools. The playbooks do not install them; without them, use the metrics exporter (Appendix E).
+
 **Diagnose:**
 ```bash
 # Check GPU processes
@@ -2219,8 +2253,8 @@ kubectl: command not found
 **Solution:**
 
 ```bash
-# Clear bash's command cache
-hash -r
+# Drop the MicroK8s kubectl alias in the current shell and clear bash's command cache
+unalias kubectl 2>/dev/null; hash -r
 
 # Or log out and log back in
 
@@ -2230,7 +2264,7 @@ which kubectl
 # MicroK8s: /usr/local/bin/kubectl (wrapper script)
 ```
 
-The playbooks automatically handle this, but if you encounter issues after a manual switch, the above commands will fix it.
+The playbooks automatically handle this (the MicroK8s install adds `alias kubectl='microk8s kubectl'` to `~/.bashrc`, and the MicroK8s uninstall removes it), but if you encounter issues after a manual switch, the above commands will fix it. Remove a leftover `alias kubectl=` line from `~/.bashrc` if one remains.
 
 #### Webhook Timeouts on Multi-NIC Hosts (MicroK8s)
 
@@ -2282,9 +2316,11 @@ mount | grep nfs
 
 > **Important**: Delete your Solution Blueprint deployments before running destroy. Destroy removes AIM services but not workloads you deployed yourself, and the GPU Operator cannot unload the `amdgpu` module while a pod still uses a GPU. The GPU Operator step waits up to 2 minutes for GPU pods to terminate, then stops and lists the remaining pods. Add `-e ignore_gpu_workloads=true` to skip this check.
 
+> **Important**: Destroy also deletes all InferenceServices, ServingRuntimes and ClusterServingRuntimes in every namespace, and every PVC of the `mlstorage` class in all namespaces unless you add `-e keep_pvcs=true`.
+
 **Method 1: Destroy script**
 
-> **Note:** Use `-y` or `--no-prompt` to skip confirmation prompts (for automation/scripting).
+> **Note:** Use `-y` or `--no-prompt` to skip the confirmation prompt (for automation/scripting). The script still asks for the sudo password (`--ask-become-pass`).
 
 ```bash
 # Option 1: AI stack only (keeps Kubernetes cluster)
@@ -2354,12 +2390,13 @@ ansible-playbook playbooks/uninstall_aim.yml --ask-become-pass -e keep_crds=true
 | Playbook | Removes | Dependencies |
 |----------|---------|--------------|
 | `uninstall_aim.yml` | AIM Engine, CRDs | Run first |
-| `uninstall_kserve.yml` | KServe, InferenceServices | After AIM |
-| `uninstall_gpu_operator.yml` | GPU Operator, DeviceConfig, KMM. With `-e remove_direct_driver=true` also the DKMS driver, the `blacklist-amdgpu*.conf` files and the AMD apt repo. Other options: `-e keep_namespace=true`, `-e skip_confirmation=true` | After KServe |
+| `uninstall_kserve.yml` | KServe, InferenceServices, ServingRuntimes, ClusterServingRuntimes | After AIM |
+| `uninstall_gpu_operator.yml` | GPU Operator, DeviceConfig, KMM. With `-e remove_direct_driver=true` also the DKMS driver, the `blacklist-amdgpu*.conf` files and the AMD apt repo. Other options: `-e ignore_gpu_workloads=true`, `-e keep_namespace=true`, `-e skip_confirmation=true` | After KServe |
 | `uninstall_storage.yml` | NFS provisioner, local registry | After GPU Operator |
 | `uninstall_platform.yml` | cert-manager. Gateway API CRDs only with `-e remove_gateway_api_crds=true` (they may be shared, e.g. with K3S Traefik) | After Storage |
-| `uninstall_driver.yml` | amdgpu-dkms, AMD repository. `-e reboot_after=true` reboots to unload the kernel modules | Optional, requires reboot |
-| `uninstall_microk8s.yml` | MicroK8s snap and data (run as step 6b of `destroy.yml --tags microk8s`) | Last |
+| `uninstall_driver.yml` | amdgpu-dkms, AMD repository. `-e reboot_after=true` reboots to unload the kernel modules | Last (step 7). Optional, requires reboot |
+| `destroy.yml --tags k3s` | K3S cluster (`k3s-uninstall.sh`), KUBECONFIG entries (step 6, no separate playbook) | After Platform |
+| `uninstall_microk8s.yml` | MicroK8s snap and data (run as step 6b of `destroy.yml --tags microk8s`) | After Platform |
 
 #### Manual Removal
 
@@ -2381,7 +2418,10 @@ helm uninstall kserve-crd -n kserve
 kubectl get crd -o name | grep '\.kserve\.io$' | xargs -r kubectl delete --wait=false
 kubectl delete namespace kserve
 
-# Remove AMD GPU Operator
+# Remove AMD GPU Operator (delete the DeviceConfig first so the operator unloads amdgpu)
+kubectl delete deviceconfig --all -n kube-amd-gpu --timeout=5m
+kubectl delete module --all -n kube-amd-gpu --timeout=30s
+kubectl delete nodemodulesconfig --all --timeout=30s
 helm uninstall amd-gpu-operator -n kube-amd-gpu
 kubectl delete namespace kube-amd-gpu
 
@@ -2393,7 +2433,8 @@ kubectl delete namespace nfs
 kubectl delete namespace registry
 sudo sed -i '/registry\.registry\.svc\.cluster\.local/d' /etc/hosts
 sudo rm -f /etc/rancher/k3s/registries.yaml && sudo systemctl restart k3s        # K3S
-sudo rm -rf "/var/snap/microk8s/current/args/certs.d/registry.registry.svc.cluster.local:5000"  # MicroK8s (uninstall_storage.yml does this)
+sudo rm -rf "/var/snap/microk8s/current/args/certs.d/registry.registry.svc.cluster.local:5000" \
+  && sudo microk8s stop && sudo microk8s start                                    # MicroK8s
 
 # Remove Gateway API (use the version you installed; skip on K3S if Traefik's
 # bundled Gateway API CRDs should stay, deleting them breaks its Gateway provider)
@@ -2426,7 +2467,7 @@ sudo reboot
 | **GPU Operator** | Yes | - | DeviceConfig, KMM artifacts |
 | **Storage** | Yes | - | NFS provisioner, local registry |
 | **Platform** | Yes | `-e remove_gateway_api_crds=true` | cert-manager. Gateway API CRDs are kept by default |
-| **PVCs/PVs** | Yes | `-e keep_pvcs=true` (storage) | PVCs of the `mlstorage` class and the registry PVC |
+| **PVCs/PVs** | Yes | `-e keep_pvcs=true` (storage) | PVCs of the `mlstorage` class in all namespaces and the registry PVC |
 | **Namespaces** | Yes | - | Force-deleted if stuck |
 | **CRDs** | Yes | `-e keep_crds=true` (AIM, KServe) | AIM Engine, KServe and cert-manager CRDs. Gateway API CRDs only with `-e remove_gateway_api_crds=true`. GPU Operator / KMM CRDs are left in place |
 | **Kubernetes Cluster** | No | `--tags k3s` or `--tags microk8s` | K3S: /var/lib/rancher, MicroK8s: /var/snap/microk8s |
@@ -2440,14 +2481,16 @@ Reference: https://instinct.docs.amd.com/projects/gpu-operator/en/latest/install
 
 #### Method 1: Pre-installed/Inbox Drivers (Recommended for stable environments)
 
+> **Note:** The shipped default in `vars/configuration.yml` is `rocm_install_method: "gpu-operator"` (Method 2).
+
 ```yaml
 rocm_install_method: "direct"
 ```
 
-- Driver installed **directly on host** using DKMS before K3S deployment
+- Driver installed **directly on host** using DKMS before the Kubernetes (K3S / MicroK8s) deployment
 - GPU Operator sets `driver.enable: false` in DeviceConfig
 - Operator only deploys device plugin, node labeller, and metrics exporter
-- Driver persists across K3S reinstalls
+- Driver persists across Kubernetes reinstalls
 
 **Generated DeviceConfig:**
 ```yaml
@@ -2472,6 +2515,7 @@ spec:
 
 **Verify:**
 ```bash
+# amd-smi and rocminfo need the host ROCm tools (not installed by the playbooks)
 amd-smi version
 rocminfo
 kubectl get deviceconfig -n kube-amd-gpu
@@ -2485,7 +2529,7 @@ rocm_install_method: "gpu-operator"
 
 - GPU Operator installs driver via KMM (Kernel Module Management)
 - Sets `driver.enable: true` and `driver.blacklist: true` in DeviceConfig
-- **Requires node reboot** after DeviceConfig is applied
+- May require a node reboot so the blacklisted inbox `amdgpu` is unloaded (only if it is already loaded)
 - Cloud-native approach, driver lifecycle managed by Kubernetes
 - Driver build takes 5-15 minutes
 
@@ -2502,6 +2546,8 @@ spec:
     blacklist: true  # Required - blacklist inbox driver
     version: "31.40"  # Repository path format (NOT package version like 31.40.0)
     image: registry.registry.svc.cluster.local:5000/amdgpu-driver  # Local registry
+    imageRegistryTLS:
+      insecure: true   # built-in local registry serves plain HTTP
     # Optional: for private registry
     # imageRegistrySecret:
     #   name: my-registry-secret
@@ -2516,13 +2562,9 @@ spec:
     feature.node.kubernetes.io/amd-gpu: "true"
 ```
 
-**Post-installation steps:**
+**Post-installation steps** (only if the inbox `amdgpu` was loaded; the playbook already runs `update-initramfs -u` after writing the blacklist):
 ```bash
 # Reboot nodes to apply driver blacklist
-sudo reboot
-
-# If amdgpu still loaded after reboot, update initramfs
-sudo update-initramfs -u
 sudo reboot
 ```
 
@@ -2547,7 +2589,7 @@ Reference: https://rocm.docs.amd.com/en/latest/compatibility/compatibility-matri
 
 ### D. Local Container Registry for Driver Images
 
-When using `rocm_install_method: "gpu-operator"`, the GPU Operator uses KMM (Kernel Module Management) to build driver images. These images need to be stored in a container registry. This section explains how to deploy a local registry in K3S, similar to OpenShift's internal registry.
+When using `rocm_install_method: "gpu-operator"`, the GPU Operator uses KMM (Kernel Module Management) to build driver images. These images need to be stored in a container registry. This section explains how to deploy a local registry in K3S / MicroK8s, similar to OpenShift's internal registry.
 
 #### Why a Local Registry is Needed
 
@@ -2555,7 +2597,7 @@ When the GPU Operator manages drivers (`driver.enable: true`), the following wor
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
-│                         K3S Cluster                             │
+│                    K3S / MicroK8s Cluster                       │
 │                                                                 │
 │  ┌─────────────────┐      ┌──────────────────────────────────┐ │
 │  │  GPU Operator   │      │     Local Registry               │ │
@@ -2630,6 +2672,8 @@ spec:
     enable: true
     blacklist: true
     image: registry.registry.svc.cluster.local:5000/amdgpu-driver
+    imageRegistryTLS:
+      insecure: true   # built-in local registry serves plain HTTP
     version: "31.40"
 ```
 
@@ -2658,9 +2702,9 @@ This allows K3S containerd to pull from the insecure (HTTP) registry.
 
 **MicroK8s:** the playbook instead writes `/var/snap/microk8s/current/args/certs.d/registry.registry.svc.cluster.local:5000/hosts.toml`.
 
-#### Registry Comparison: OpenShift vs K3S
+#### Registry Comparison: OpenShift vs K3S / MicroK8s
 
-| Feature | OpenShift Internal Registry | K3S Local Registry |
+| Feature | OpenShift Internal Registry | K3S / MicroK8s Local Registry |
 |---------|----------------------------|-------------------|
 | **Endpoint** | `image-registry.openshift-image-registry.svc:5000` | `registry.registry.svc.cluster.local:5000` |
 | **Deployment** | Auto-deployed by OpenShift | Deployed via playbook |
@@ -2689,7 +2733,7 @@ curl http://<node-ip>:30500/v2/amdgpu-driver/tags/list
 docker tag myimage:latest <node-ip>:30500/myimage:latest
 docker push <node-ip>:30500/myimage:latest
 
-# Delete an image (if REGISTRY_STORAGE_DELETE_ENABLED=true)
+# Delete an image (deletion is enabled: REGISTRY_STORAGE_DELETE_ENABLED=true)
 curl -X DELETE http://<node-ip>:30500/v2/myimage/manifests/<digest>
 ```
 
@@ -2707,11 +2751,13 @@ kubectl run test-registry --rm -i --restart=Never \
   --image=busybox \
   --command -- wget -qO- http://registry.registry.svc.cluster.local:5000/v2/_catalog
 
-# Check K3S registry config
-cat /etc/rancher/k3s/registries.yaml
+# Check the registry config
+cat /etc/rancher/k3s/registries.yaml                                                          # K3S
+cat "/var/snap/microk8s/current/args/certs.d/registry.registry.svc.cluster.local:5000/hosts.toml"  # MicroK8s
 
-# Verify containerd can reach registry
-crictl pull registry.registry.svc.cluster.local:5000/test:latest
+# Verify containerd can reach registry (use a tag from: curl .../v2/amdgpu-driver/tags/list)
+sudo k3s crictl pull registry.registry.svc.cluster.local:5000/amdgpu-driver:<tag>             # K3S
+sudo microk8s ctr image pull --plain-http registry.registry.svc.cluster.local:5000/amdgpu-driver:<tag>  # MicroK8s
 ```
 
 ### E. AMD GPU Metrics Exporter
@@ -2844,6 +2890,8 @@ scrape_configs:
 
 #### E.8 View Metrics via CLI
 
+These need the host ROCm tools, which the playbooks do not install; otherwise use the metrics exporter queries in Appendix E.5.
+
 ```bash
 # Using rocm-smi on host
 rocm-smi
@@ -2938,7 +2986,7 @@ KMM (Kernel Module Management) is a Kubernetes operator that builds and loads ke
 │  Local Registry                               Push driver image          │
 │  ┌──────────────────────────────────────────────────────────────────┐   │
 │  │ registry.registry.svc.cluster.local:5000/amdgpu-driver:          │   │
-│  │   ubuntu-24.04-6.8.0-138-generic-31.50                           │   │
+│  │   ubuntu-24.04-6.8.0-138-generic-31.40                           │   │
 │  └──────────────────────────────────────────────────────────────────┘   │
 │                         │                                                │
 │                         ▼                                                │
@@ -3007,7 +3055,7 @@ ansible-playbook playbooks/06_install_gpu_operator.yml --ask-become-pass
 The playbook will:
 1. Install GPU Operator with KMM controller
 2. Apply DeviceConfig with `driver.enable: true`
-3. Wait up to ~5 minutes for the DeviceConfig to be Ready (it does not fail on timeout; the KMM build takes 5-15 minutes, so monitor it as in F.5)
+3. Wait up to ~5 minutes for the DeviceConfig to be Ready (it does not fail on timeout; the KMM build takes 5-15 minutes, so monitor it as in Appendix F.5)
 
 #### F.5 Build Process
 
@@ -3047,14 +3095,11 @@ After successful build, verify the driver is correctly loaded:
 # Check amdgpu module is loaded
 lsmod | grep amdgpu
 
-# Check kernel module version
+# Check the version of the loaded kernel module
 cat /sys/module/amdgpu/version
-# Expected output for package 31.50: 6.16.13
-
-# Detailed module info
-modinfo amdgpu | grep -E "^version|^filename"
-# filename should show KMM path: /lib/modules/<kernel>/updates/dkms/amdgpu.ko.zst
-# version should match the package (e.g., 6.16.13 for 31.50)
+# Expected output for the shipped 31.40: 6.19.14.31400000
+# (modinfo reads the module file on the host, not the KMM-loaded module,
+#  so use /sys/module/amdgpu/version to check what is loaded)
 ```
 
 **Step 2: Verify Kubernetes sees the GPUs**
@@ -3065,7 +3110,7 @@ kubectl describe node | grep -i "amd.com/gpu"
 
 # Key labels to verify:
 #   amd.com/gpu: 2                    # Number of GPUs
-#   amd.com/gpu.driver-version: 6.16.13   # Driver version
+#   amd.com/gpu.driver-version: 6.19.14   # Driver version
 #   amd.com/gpu.vram: 144G            # VRAM per GPU
 #   amd.com/gpu.device-id: 75a8       # MI350P device ID
 ```
@@ -3110,7 +3155,6 @@ curl http://<node-ip>:30500/v2/amdgpu-driver/tags/list
 #!/bin/bash
 echo "=== Driver Version Check ==="
 echo "Kernel module version: $(cat /sys/module/amdgpu/version)"
-echo "Module file: $(modinfo amdgpu | grep ^filename | awk '{print $2}')"
 echo ""
 echo "=== Kubernetes GPU Status ==="
 kubectl describe node | grep -E "amd.com/gpu:|amd.com/gpu.driver-version"
@@ -3134,7 +3178,7 @@ https://rocm.docs.amd.com/en/latest/compatibility/compatibility-matrix.html
 **Verify the mapping:**
 
 ```bash
-# Check module version
+# Check module version (direct DKMS install; with KMM use cat /sys/module/amdgpu/version)
 modinfo amdgpu | grep -E "^version|^filename"
 
 # Example output:
@@ -3250,8 +3294,9 @@ REGISTRY_IP=$(kubectl get svc registry -n registry -o jsonpath='{.spec.clusterIP
 # Add to /etc/hosts
 echo "$REGISTRY_IP registry.registry.svc.cluster.local" | sudo tee -a /etc/hosts
 
-# Restart K3S (on MicroK8s: sudo microk8s stop && sudo microk8s start)
+# Restart K3S
 sudo systemctl restart k3s
+# MicroK8s: sudo microk8s stop && sudo microk8s start
 ```
 
 **Registry push fails:**
@@ -3261,8 +3306,9 @@ sudo systemctl restart k3s
 kubectl get pods -n registry
 kubectl logs -n registry -l app=registry
 
-# Check K3S registry config exists
-cat /etc/rancher/k3s/registries.yaml
+# Check the registry config exists
+cat /etc/rancher/k3s/registries.yaml                                                          # K3S
+cat "/var/snap/microk8s/current/args/certs.d/registry.registry.svc.cluster.local:5000/hosts.toml"  # MicroK8s
 
 # Test registry connectivity
 kubectl run test --rm -i --restart=Never --image=busybox -- \
@@ -3273,17 +3319,22 @@ kubectl run test --rm -i --restart=Never --image=busybox -- \
 
 To upgrade the KMM-managed driver:
 
-```bash
-# 1. Update version in vars/versions.yml
-amdgpu_version: "31.60"  # New version
+**Step 1: Update the version in `vars/versions.yml`**
 
-# 2. Uninstall current GPU operator
+```yaml
+amdgpu_version: "31.60"  # New version
+```
+
+**Step 2: Reinstall the GPU Operator and monitor the new build**
+
+```bash
+# Uninstall current GPU operator
 ansible-playbook playbooks/uninstall_gpu_operator.yml --ask-become-pass -e skip_confirmation=true
 
-# 3. Reinstall with new version
+# Reinstall with new version
 ansible-playbook playbooks/06_install_gpu_operator.yml --ask-become-pass
 
-# 4. Monitor new build
+# Monitor new build
 kubectl get pods -n kube-amd-gpu -w
 kubectl logs -n kube-amd-gpu -l kmm.node.kubernetes.io/job-type=build -f
 ```
@@ -3295,7 +3346,7 @@ kubectl logs -n kube-amd-gpu -l kmm.node.kubernetes.io/job-type=build -f
 | **Driver location** | Container image in registry | Host filesystem |
 | **Build time** | 5-15 min per kernel version | During package install |
 | **Kernel updates** | Auto-rebuilds for new kernels | Manual DKMS rebuild |
-| **Rollback** | Change image tag | Reinstall package |
+| **Rollback** | Set `amdgpu_version` back and re-apply the DeviceConfig | Reinstall package |
 | **Multi-node** | Centralized build, distributed load | Build on each node |
 | **Air-gapped** | Pre-build and push images | Mirror apt repos |
 | **Reboot needed** | Only if inbox driver loaded | Yes, after DKMS install |
@@ -3315,9 +3366,10 @@ kubectl logs -n kube-amd-gpu -l kmm.node.kubernetes.io/job-type=build -f
 ### G. References
 
 - [K3S Documentation](https://k3s.io)
+- [MicroK8s Documentation](https://microk8s.io/docs)
 - [AMD ROCm Documentation](https://rocm.docs.amd.com/)
 - [AMD GPU Operator Documentation](https://github.com/ROCm/gpu-operator)
-- [AMD GPU Operator KMM Guide](https://instinct.docs.amd.com/projects/gpu-operator/en/latest/installation/kubernetes-helm.html)
+- [AMD GPU Operator Helm Installation](https://instinct.docs.amd.com/projects/gpu-operator/en/latest/installation/kubernetes-helm.html)
 - [KServe Documentation](https://kserve.github.io/website/)
 - [AIM Engine Documentation](https://enterprise-ai.docs.amd.com/en/latest/aim-engine/README.html)
 - [Gateway API Documentation](https://gateway-api.sigs.k8s.io/)
@@ -3326,7 +3378,7 @@ kubectl logs -n kube-amd-gpu -l kmm.node.kubernetes.io/job-type=build -f
 
 ### H. Multi-Distribution Support
 
-The playbooks support K3S and MicroK8s Kubernetes distributions through the `kubernetes_distribution` variable in `vars/configuration.yml`.
+The playbooks support K3S and MicroK8s Kubernetes distributions, and existing clusters (`external`), through the `kubernetes_distribution` variable in `vars/configuration.yml`.
 
 #### Supported Distributions
 
@@ -3334,6 +3386,7 @@ The playbooks support K3S and MicroK8s Kubernetes distributions through the `kub
 |-------------|-------|----------|
 | **K3S** | `k3s` | Lightweight, single-binary Kubernetes (default) |
 | **MicroK8s** | `microk8s` | Canonical's Kubernetes for Ubuntu |
+| **External** | `external` | Existing cluster not installed by this blueprint (set `kubeconfig_paths.external`, run with `--skip-tags k3s,microk8s`) |
 
 #### Configuration
 
@@ -3341,7 +3394,7 @@ The playbooks support K3S and MicroK8s Kubernetes distributions through the `kub
 # vars/configuration.yml
 
 # Choose your Kubernetes distribution
-kubernetes_distribution: "k3s"  # Options: k3s, microk8s
+kubernetes_distribution: "k3s"  # Options: k3s, microk8s, external
 ```
 
 #### Distribution-Specific Settings
@@ -3375,6 +3428,7 @@ microk8s_service_cidr: "10.152.183.0/24"
 |-------------|--------------|
 | K3S | `/etc/rancher/k3s/k3s.yaml` |
 | MicroK8s | `/var/snap/microk8s/current/credentials/client.config` |
+| External | `/etc/kubernetes/admin.conf` (set `kubeconfig_paths.external` to your cluster's kubeconfig on the node) |
 
 #### Key Differences
 
@@ -3387,7 +3441,7 @@ microk8s_service_cidr: "10.152.183.0/24"
 
 #### Validation
 
-The validation playbooks automatically detect the distribution and check appropriate components:
+The validation playbooks check the components of the distribution set in `kubernetes_distribution`:
 
 ```bash
 # Full stack validation (works for both K3S and MicroK8s)
@@ -3418,6 +3472,6 @@ Docker and the Docker logo are trademarks or registered trademarks of Docker, In
 Ubuntu is a registered trademark of Canonical Ltd. Red Hat and OpenShift are trademarks or registered trademarks of Red Hat, Inc. or its subsidiaries in the United States and other countries.
 
 ---
-**Last Updated:** November 2026
+**Last Updated:** December 2026
 
 **Version:** 1.7

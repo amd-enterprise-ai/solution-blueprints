@@ -1,0 +1,24 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# Config for the scripted demo (examples/demo_script.py): two stations with crates of 36 fruits; the kiwi
+# crate starts with 6 kiwis, so after PO-1001 (2) and PO-1002 (1) only 3 are left and PO-1004 (5 kiwis)
+# ships partially. PO-1005 then finds no kiwi -> rejected. A supplier delivery refills the crates.
+#   uv run restock-sim --config configs/demo.toml
+
+[[scene.stations]]
+name = "station_1"
+y = -1.0
+trays = [
+  { item = "apple", center = [0.10, -0.55], layout = "pile", capacity = 36, tilt = 0.0, trough = 0.0, crate_lip = 0.05, crate_side = 0.05 },
+  { item = "orange", center = [0.10, 0.55], layout = "pile", capacity = 36, tilt = 0.0, trough = 0.0, crate_lip = 0.05, crate_side = 0.05 },
+]
+
+[[scene.stations]]
+name = "station_2"
+y = 1.0
+trays = [
+  { item = "kiwi", center = [0.10, -0.55], layout = "pile", capacity = 36, tilt = 0.0, trough = 0.0, crate_lip = 0.05, crate_side = 0.05, fill = 6 },
+  { item = "pear", center = [0.10, 0.55], layout = "pile", capacity = 36, tilt = 0.0, trough = 0.0, crate_lip = 0.05, crate_side = 0.05 },
+]

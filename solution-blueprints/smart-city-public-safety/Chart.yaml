@@ -1,0 +1,28 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+apiVersion: v2
+name: aimsb-smart-city-public-safety
+description: On-premises real-time crowd intelligence and incident reporting for city operations, on AMD Instinct and AMD Radeon GPUs
+type: application
+version: 0.1.0
+
+maintainers:
+- name: AMD
+  url: https://www.amd.com/
+
+dependencies:
+- name: aimchart-llm
+  version: 0.3.0
+  repository: oci://registry-1.docker.io/amdenterpriseai
+  alias: llm
+
+annotations:
+  org.opencontainers.image.vendor: AMD
+  com.amd.aim.title: "Smart City Public Safety"
+  com.amd.aim.tags: "computer-vision, agentic, rag, report-generation"
+  com.amd.aim.verticals: "knowledge-work"
+  com.amd.aim.hfToken.required: "not-applicable"
+  com.amd.aim.description.short: "Real-time crowd intelligence and policy-grounded incident reporting from city camera streams, on AMD GPUs."
+  com.amd.aim.description.full: "An on-premises GenAI solution for real-time crowd intelligence and incident reporting. RTSP camera streams are processed on AMD GPUs (OmDet-Turbo person and vehicle detection and DM-Count crowd density through ROCm and MIGraphX), each zone is graded SAFE or CRITICAL against its configured threshold, and an Orchestrator with two AMD GAIA agents (an Investigator over TimescaleDB and an SOP Advisor over Milvus RAG) produces policy-grounded incident reports. The report-generation LLM is served by an AMD Inference Microservice (AIM) through the aimchart-llm subchart. Runs on AMD Instinct and AMD Radeon GPUs, deployed on Kubernetes with Helm."

@@ -1,0 +1,157 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+suite: optional components
+release:
+  name: rge
+tests:
+  - it: should drop the ui container port when the UI is disabled
+    templates:
+      - deployment.yaml
+    set:
+      enableUI: false
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.containers[0].ports
+          count: 1
+      - contains:
+          path: spec.template.spec.containers[0].ports
+          content:
+            name: api
+            containerPort: 8000
+
+  - it: should drop the ui Service port when the UI is disabled
+    templates:
+      - service.yaml
+    set:
+      enableUI: false
+    asserts:
+      - lengthEqual:
+          path: spec.ports
+          count: 1
+      - contains:
+          path: spec.ports
+          content:
+            name: api
+            port: 8000
+            targetPort: 8000
+
+  - it: should start both the api and the ui when the UI is enabled
+    templates:
+      - deployment.yaml
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].args[0]
+          pattern: python /opt/app/rge_api\.py
+      - matchRegex:
+          path: spec.template.spec.containers[0].args[0]
+          pattern: streamlit run /opt/app/rge_ui\.py
+      - matchRegex:
+          path: spec.template.spec.containers[0].args[0]
+          pattern: --server\.port 8501
+
+  - it: should start the api alone when the UI is disabled
+    templates:
+      - deployment.yaml
+    set:
+      enableUI: false
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].args[0]
+          pattern: python /opt/app/rge_api\.py
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].args[0]
+          pattern: streamlit
+
+  - it: should render a plain Deployment when kaiwo is disabled
+    templates:
+      - deployment.yaml
+    asserts:
+      - isKind:
+          of: Deployment
+      - equal:
+          path: metadata.name
+          value: aimsb-ai-report-generator-rge
+
+  - it: should wrap the Deployment in a KaiwoService when kaiwo is enabled
+    templates:
+      - deployment.yaml
+    set:
+      kaiwo.enabled: true
+    asserts:
+      - isKind:
+          of: KaiwoService
+      - equal:
+          path: metadata.name
+          value: aimsb-ai-report-generator-rge
+      - equal:
+          path: spec.deployment.kind
+          value: Deployment
+      - contains:
+          path: spec.deployment.spec.template.spec.containers[0].env
+          content:
+            name: LLM_API_BASE_URL
+            value: "http://aimsb-rge-llm-rge/v1"
+
+  - it: should not render an HTTPRoute unless routing is enabled
+    templates:
+      - httproute.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: should render an HTTPRoute against the configured gateway when enabled
+    templates:
+      - httproute.yaml
+    set:
+      http_route.enabled: true
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: HTTPRoute
+      - equal:
+          path: spec.parentRefs[0].name
+          value: https
+      - equal:
+          path: spec.parentRefs[0].namespace
+          value: envoy-gateway-system
+
+  - it: should point at a custom gateway when configured
+    templates:
+      - httproute.yaml
+    set:
+      http_route.enabled: true
+      http_route.gateway.name: custom-gateway
+      http_route.gateway.namespace: custom-namespace
+    asserts:
+      - equal:
+          path: spec.parentRefs[0].name
+          value: custom-gateway
+      - equal:
+          path: spec.parentRefs[0].namespace
+          value: custom-namespace
+
+  - it: should use an ephemeral PVC when a storage class is set
+    templates:
+      - deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.volumes[0].ephemeral.volumeClaimTemplate.spec.storageClassName
+          value: mlstorage
+      - equal:
+          path: spec.template.spec.volumes[0].ephemeral.volumeClaimTemplate.spec.resources.requests.storage
+          value: 20Gi
+
+  - it: should fall back to an emptyDir when no storage class is set
+    templates:
+      - deployment.yaml
+    set:
+      storage.ephemeral.storageClassName: null
+    asserts:
+      - equal:
+          path: spec.template.spec.volumes[0].emptyDir.sizeLimit
+          value: 20Gi
+      - notExists:
+          path: spec.template.spec.volumes[0].ephemeral

@@ -1,0 +1,133 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+suite: install into a namespace at baseline Pod Security without RBAC rights
+templates:
+  - monitoring.yaml
+  - pipeline.yaml
+release:
+  name: sc
+  namespace: smart-city
+tests:
+  # Baseline Pod Security rejects seccompProfile.type=Unconfined.
+  - it: should set no securityContext on the pipeline container by default
+    template: pipeline.yaml
+    documentSelector:
+      path: spec.selector.matchLabels.app
+      value: aimsb-smart-city-public-safety-sc-pipeline
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].securityContext
+
+  - it: should pass pipeline.securityContext through to the pipeline container
+    template: pipeline.yaml
+    documentSelector:
+      path: spec.selector.matchLabels.app
+      value: aimsb-smart-city-public-safety-sc-pipeline
+    set:
+      pipeline.securityContext:
+        seccompProfile:
+          type: Unconfined
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].securityContext
+          value:
+            seccompProfile:
+              type: Unconfined
+
+  # Both exporters are DaemonSets with hostPath volumes, and Prometheus needs a
+  # ServiceAccount and Role only to find their pods. Both are off by default, which leaves
+  # the ConfigMap, the Prometheus Deployment, its PVC and Service, and the simulator Job.
+  - it: should render no ServiceAccount, RBAC object or DaemonSet by default
+    template: monitoring.yaml
+    asserts:
+      - hasDocuments:
+          count: 5
+      - containsDocument:
+          kind: ServiceAccount
+          apiVersion: v1
+          name: aimsb-smart-city-public-safety-sc-prometheus
+        not: true
+      - containsDocument:
+          kind: Role
+          apiVersion: rbac.authorization.k8s.io/v1
+          name: aimsb-smart-city-public-safety-sc-prometheus
+        not: true
+      - containsDocument:
+          kind: RoleBinding
+          apiVersion: rbac.authorization.k8s.io/v1
+          name: aimsb-smart-city-public-safety-sc-prometheus
+        not: true
+      - containsDocument:
+          kind: DaemonSet
+          apiVersion: apps/v1
+          name: aimsb-smart-city-public-safety-sc-node-exporter
+        not: true
+      - containsDocument:
+          kind: DaemonSet
+          apiVersion: apps/v1
+          name: aimsb-smart-city-public-safety-sc-amd-metrics
+        not: true
+
+  # The Prometheus ServiceAccount is not rendered here, so the Deployment must not name it.
+  - it: should run Prometheus under the namespace's default ServiceAccount by default
+    template: monitoring.yaml
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - notExists:
+          path: spec.template.spec.serviceAccountName
+
+  - it: should have Prometheus scrape only the API by default
+    template: monitoring.yaml
+    documentSelector:
+      path: kind
+      value: ConfigMap
+    asserts:
+      - matchRegex:
+          path: data["prometheus.yml"]
+          pattern: aimsb-smart-city-public-safety-sc-api:8000
+      - notMatchRegex:
+          path: data["prometheus.yml"]
+          pattern: kubernetes_sd_configs
+
+  # One exporter by itself still has to be discovered.
+  - it: should give Prometheus its ServiceAccount when only the node exporter is enabled
+    template: monitoring.yaml
+    set:
+      nodeExporter.enabled: true
+    asserts:
+      - containsDocument:
+          kind: ServiceAccount
+          apiVersion: v1
+          name: aimsb-smart-city-public-safety-sc-prometheus
+          any: true
+      - containsDocument:
+          kind: DaemonSet
+          apiVersion: apps/v1
+          name: aimsb-smart-city-public-safety-sc-node-exporter
+          any: true
+      - containsDocument:
+          kind: DaemonSet
+          apiVersion: apps/v1
+          name: aimsb-smart-city-public-safety-sc-amd-metrics
+        not: true
+
+  - it: should render both exporters as DaemonSets when they are enabled
+    template: monitoring.yaml
+    set:
+      amdMetricsExporter.enabled: true
+      nodeExporter.enabled: true
+    asserts:
+      - containsDocument:
+          kind: DaemonSet
+          apiVersion: apps/v1
+          name: aimsb-smart-city-public-safety-sc-node-exporter
+          any: true
+      - containsDocument:
+          kind: DaemonSet
+          apiVersion: apps/v1
+          name: aimsb-smart-city-public-safety-sc-amd-metrics
+          any: true

@@ -1,0 +1,137 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# Set this to use an external hallucination-detection endpoint instead of the
+# bundled Deployment/Service in this chart (both are skipped when set).
+existingService: null
+
+nameOverride: null
+fullnameOverride: null
+
+image:
+  repository: "docker.io/amdenterpriseai/image-aimchart-ghds-api"
+  tag: ""  # defaults to .Chart.Version
+
+# Released images are public. If your cluster cannot pull the image anonymously, set imagePullSecrets (a list of
+# Secret names, e.g. [{name: my-registry}]).
+imagePullPolicy: "Always"
+imagePullSecrets: []
+
+# Port the Service exposes. The container itself always listens on 8000.
+port: 8000
+
+resources:
+  requests:
+    cpu: "1"
+    memory: "2Gi"
+  limits:
+    cpu: "4"
+    memory: "8Gi"
+
+# Hugging Face id of the NLI model that checks whether the source supports each summary sentence.
+env:
+  NLI_MODEL: "MoritzLaurer/DeBERTa-v3-base-mnli-fever-anli"
+  # Maximum length, in characters, allowed for each of "source" and "summary" in
+  # a POST /v1/check request. Requests exceeding this are rejected with HTTP 413.
+  MAX_INPUT_CHARS: 100000
+  # A summary sentence whose entailment by the source is below this value is reported as a fabrication.
+  # The default is built into the service and fits the default NLI_MODEL; refit it if you change that model.
+  # SUPPORT_THRESHOLD: 0.00118
+  # Maximum number of LLM calls the service has in flight at once (default 6). A request runs its independent
+  # LLM calls concurrently; lower this when the LLM endpoint is shared, 1 runs them one after another.
+  # LLM_CONCURRENCY: 6
+  # Threads the NLI model uses. By default the container's CPU limit (resources.limits.cpu), at most 8.
+  # NLI_THREADS: 4
+
+# Wait for the LLM before starting this service.
+modelWait:
+  image: curlimages/curl:8.8.0
+  pollSeconds: 10
+
+readinessProbe:
+  periodSeconds: 10
+  initialDelaySeconds: 5
+  httpGet: { path: "/ready", port: 8000 }
+
+livenessProbe:
+  periodSeconds: 10
+  initialDelaySeconds: 5
+  httpGet: { path: "/health", port: 8000 }
+
+# ── LLM (MedGemma by default) ────────────────────────────────────────────────
+# Deployed by this chart unless llm.existingService points at an OpenAI-compatible endpoint.
+llm:
+  enabled: true
+  # Per-platform defaults for the in-chart LLM. Select one with llm.platform or global.platform:
+  # instinct (default), epyc or radeon.
+  platformDefaults:
+    instinct:
+      platform: instinct
+      image: "docker.io/amdenterpriseai/aim-google-medgemma-27b-it:0.13.0"
+      # MedGemma needs more host memory while loading than the per-GPU formula gives, so resources are explicit.
+      resources:
+        requests:
+          cpu: "4"
+          memory: "64Gi"
+        limits:
+          cpu: "16"
+          memory: "192Gi"
+          amd.com/gpu: 1
+      env_vars: {}
+    epyc:
+      platform: epyc
+      image: "docker.io/amdenterpriseai/aim-epyc-meta-llama-llama-3-1-8b-instruct:0.11.0-preview"
+      gpus: 0
+      cpus: 188
+      memory: 128
+      env_vars:
+        AIM_PRECISION: "bf16"
+        AIM_ALLOW_UNOPTIMIZED: "true"
+    radeon:
+      platform: radeon
+      image: "docker.io/amdenterpriseai/aim-radeon-qwen-qwen3-vl-8b-instruct:0.12.0-preview"
+      gpus: 1
+      memory_per_gpu: 32
+      cpu_per_gpu: 4
+      env_vars: {}
+
+  # Set llm.enabled to false and point this at an external OpenAI-compatible
+  # endpoint to skip deploying the in-chart LLM entirely.
+  existingService: ""
+  # If that external endpoint requires auth, set one of the two below — sent as
+  # an `Authorization: Bearer <token>` header.
+  apiKey: ""
+  apiKeySecretRef: {}
+  # apiKeySecretRef:
+  #   name: my-llm-api-key
+  #   key: api-key
+
+  metadata:
+    labels: {}
+    project_id: null
+    user_id: null
+    workload_id: null
+
+  replicas: 1
+  imagePullSecrets: []
+
+  kaiwo:
+    enabled: false
+
+  customProfiles: {}
+
+  storage:
+    ephemeral:
+      quantity: 80Gi
+      # Empty (default): an emptyDir limited to `quantity` is used. Set a StorageClass name to use a
+      # generic ephemeral PVC instead.
+      storageClassName: ""
+      accessModes:
+        - ReadWriteOnce
+    dshm:
+      sizeLimit: 64Gi
+  env_vars:
+    HF_TOKEN:
+      name: hf-token
+      key: hf-token

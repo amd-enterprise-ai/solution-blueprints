@@ -1,0 +1,147 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# The app is a stock python image that builds itself at startup: the entrypoint
+# pip-installs from a requirements file and seeds the database from a gallery
+# file, both mounted off the ConfigMap. Nothing in Kubernetes validates that
+# pairing. A renamed ConfigMap, a moved mount path or a renamed data key all
+# render valid YAML and schedule normally, then fail in the container.
+suite: config volume contract
+release:
+  name: ags
+tests:
+  # The "-config" suffix is appended independently in configmap.yaml and in
+  # deployment.yaml; the two are only equal by convention.
+  - it: should mount the ConfigMap the chart actually creates
+    templates:
+      - deployment.yaml
+      - configmap.yaml
+    asserts:
+      - equal:
+          path: metadata.name
+          value: aimsb-autogenstudio-ags-config
+        template: configmap.yaml
+      - equal:
+          path: spec.template.spec.volumes[0].configMap.name
+          value: aimsb-autogenstudio-ags-config
+        template: deployment.yaml
+
+  - it: should publish the two files the entrypoint reads
+    templates:
+      - configmap.yaml
+    asserts:
+      - isNotNullOrEmpty:
+          path: data["requirements.txt"]
+      - isNotNullOrEmpty:
+          path: data["default-gallery.json"]
+
+  # The entrypoint runs envsubst over the gallery, so every variable the gallery
+  # interpolates has to exist in the process environment or the model client is
+  # silently configured with an empty string -- the app then starts, serves its
+  # UI, and fails only when an agent is run. MODEL_NAME and a fallback for
+  # LLM_API_KEY are exported by the entrypoint itself; OPENAI_API_BASE_URL can
+  # only come from the container env, which llm_wiring_test.yaml pins.
+  - it: should interpolate the gallery against variables the container provides
+    templates:
+      - configmap.yaml
+      - deployment.yaml
+    asserts:
+      - matchRegex:
+          path: data["default-gallery.json"]
+          pattern: \$\{OPENAI_API_BASE_URL\}
+        template: configmap.yaml
+      - matchRegex:
+          path: data["default-gallery.json"]
+          pattern: \$\{MODEL_NAME\}
+        template: configmap.yaml
+      - matchRegex:
+          path: data["default-gallery.json"]
+          pattern: \$\{LLM_API_KEY\}
+        template: configmap.yaml
+      # The two the container env does not carry have to be exported by the
+      # entrypoint before envsubst runs, or the gallery is interpolated with
+      # empty strings and the app fails only once an agent is run.
+      - matchRegex:
+          path: spec.template.spec.containers[0].args[0]
+          pattern: 'export LLM_API_KEY="\$\{LLM_API_KEY:-none\}"'
+        template: deployment.yaml
+      - matchRegex:
+          path: spec.template.spec.containers[0].args[0]
+          pattern: 'export MODEL_NAME'
+        template: deployment.yaml
+
+  # The entrypoint hardcodes /mnt/config/<name> for both files, so the mount path
+  # and the data keys are part of the same contract as the names above.
+  - it: should read both files from the path the volume is mounted at
+    templates:
+      - deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts[0].mountPath
+          value: /mnt/config
+      - matchRegex:
+          path: spec.template.spec.containers[0].args[0]
+          pattern: -r /mnt/config/requirements\.txt
+      - matchRegex:
+          path: spec.template.spec.containers[0].args[0]
+          pattern: envsubst < /mnt/config/default-gallery\.json
+
+  # The probes dial the port by its `http` name, so the name and the container
+  # port have to stay together; the entrypoint is what makes the app listen there.
+  # The Service's targetPort is the same contract from the other side: it has to
+  # follow this override too, or traffic sent through the Service lands on a port
+  # nothing is listening on anymore.
+  - it: should serve on the port the probes and the entrypoint agree on
+    templates:
+      - deployment.yaml
+      - service.yaml
+    set:
+      service.port: 9090
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].ports[0].containerPort
+          value: 9090
+        template: deployment.yaml
+      - equal:
+          path: spec.template.spec.containers[0].ports[0].name
+          value: http
+        template: deployment.yaml
+      - matchRegex:
+          path: spec.template.spec.containers[0].args[0]
+          pattern: --host 0\.0\.0\.0 --port 9090
+        template: deployment.yaml
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.httpGet.port
+          value: http
+        template: deployment.yaml
+      - equal:
+          path: spec.ports[0].targetPort
+          value: 9090
+        template: service.yaml
+
+  # Contract: httproute.yaml backends the Service by name and port. Both are
+  # derived separately from the Service's own template.
+  - it: should back the http route with the app's own service
+    templates:
+      - httproute.yaml
+      - service.yaml
+    set:
+      http_route.enabled: true
+    asserts:
+      - equal:
+          path: metadata.name
+          value: aimsb-autogenstudio-ags
+        template: service.yaml
+      - equal:
+          path: spec.ports[0].port
+          value: 8081
+        template: service.yaml
+      - equal:
+          path: spec.rules[0].backendRefs[0].name
+          value: aimsb-autogenstudio-ags
+        template: httproute.yaml
+      - equal:
+          path: spec.rules[0].backendRefs[0].port
+          value: 8081
+        template: httproute.yaml

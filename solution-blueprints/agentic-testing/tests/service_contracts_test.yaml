@@ -1,0 +1,79 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# service_wiring_test.yaml pins the addresses the UI derives. Those assertions only prove
+# the UI is self-consistent: they would still pass if the Service underneath were renamed,
+# because the UI would go on deriving the same stale string. These render the Services
+# themselves and pin the names the UI depends on, so a drift on either side fails here
+# rather than at deploy time.
+#
+# The llm Service is the important one. The UI builds its address from the subchart's own
+# helper, while the Service name comes from the subchart's separate fullname template, so a
+# subchart bump can move one without the other. playwright-mcp is weaker: both sides build
+# the name from release.fullname plus a literal suffix, duplicated across two files.
+#
+# The port is deliberately not pinned on both sides. Service and URL both read
+# .Values.playwrightMcp.port, so they cannot disagree; suite 1 covers the derivation instead.
+suite: service contracts
+release:
+  name: test
+tests:
+  - it: should expose the llm subchart under the name the UI dials
+    templates:
+      - charts/llm/templates/service.yml
+    asserts:
+      - isKind:
+          of: Service
+      - equal:
+          path: metadata.name
+          value: aimsb-agentic-testing-llm-test
+      - equal:
+          path: spec.ports[0].port
+          value: 80
+      - equal:
+          path: spec.selector.app
+          value: aimsb-agentic-testing-llm-test
+
+  - it: should route the llm service to the port the container listens on
+    templates:
+      - charts/llm/templates/service.yml
+    asserts:
+      - equal:
+          path: spec.ports[0].targetPort
+          value: 8000
+
+  - it: should expose playwright-mcp under the name the UI dials
+    templates:
+      - playwright-mcp-service.yaml
+    asserts:
+      - isKind:
+          of: Service
+      - equal:
+          path: metadata.name
+          value: aimsb-agentic-testing-test-playwright-mcp
+
+  # Both sides of the selector contract. Pinning only the Service would stay
+  # green if the Deployment's pod labels were refactored, leaving the Service
+  # with no endpoints -- valid YAML, clean apply, no traffic.
+  - it: should select the pods the playwright-mcp deployment creates
+    templates:
+      - playwright-mcp-service.yaml
+      - playwright-mcp-deployment.yaml
+    asserts:
+      - equal:
+          path: spec.selector['app.kubernetes.io/component']
+          value: playwright-mcp
+        template: playwright-mcp-service.yaml
+      - equal:
+          path: spec.selector['app.kubernetes.io/name']
+          value: aimsb-agentic-testing
+        template: playwright-mcp-service.yaml
+      - equal:
+          path: spec.template.metadata.labels['app.kubernetes.io/component']
+          value: playwright-mcp
+        template: playwright-mcp-deployment.yaml
+      - equal:
+          path: spec.template.metadata.labels['app.kubernetes.io/name']
+          value: aimsb-agentic-testing
+        template: playwright-mcp-deployment.yaml

@@ -1,0 +1,301 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# Components reach each other by Service name, assembled in the templates or hardcoded
+# in an image. Each address below is pinned together with the Service it lands on.
+suite: service wiring
+templates:
+  - app.yaml
+  - ai.yaml
+  - infra.yaml
+  - pipeline.yaml
+  - monitoring.yaml
+release:
+  name: sc
+tests:
+  - it: should point the API at the in-chart database, vector store, LLM and embedder
+    template: app.yaml
+    documentSelector:
+      path: spec.selector.matchLabels.app
+      value: aimsb-smart-city-public-safety-sc-api
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DATABASE_URL
+            value: "postgresql://$(POSTGRES_USER):$(POSTGRES_PASSWORD)@aimsb-smart-city-public-safety-sc-timescaledb:5432/smartcity_db"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: MILVUS_HOST
+            value: aimsb-smart-city-public-safety-sc-milvus
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: MILVUS_PORT
+            value: "19530"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: VLLM_BASE_URL
+            value: "http://aimsb-smart-city-public-safety-llm-sc/v1"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: EMBED_BASE_URL
+            value: "http://aimsb-smart-city-public-safety-sc-embed:8000"
+
+  - it: should write the simulator's data to the database the API reads
+    template: monitoring.yaml
+    documentSelector:
+      path: metadata.name
+      value: aimsb-smart-city-public-safety-sc-simulator
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DATABASE_URL
+            value: "postgresql://$(POSTGRES_USER):$(POSTGRES_PASSWORD)@aimsb-smart-city-public-safety-sc-timescaledb:5432/smartcity_db"
+
+  - it: should serve TimescaleDB where the database URL points
+    template: infra.yaml
+    documentSelector:
+      path: spec.selector.app
+      value: aimsb-smart-city-public-safety-sc-timescaledb
+    asserts:
+      - equal:
+          path: metadata.name
+          value: aimsb-smart-city-public-safety-sc-timescaledb
+      - equal:
+          path: spec.ports[0].port
+          value: 5432
+
+  - it: should serve Milvus where the API looks for it
+    template: infra.yaml
+    documentSelector:
+      path: spec.selector.app
+      value: aimsb-smart-city-public-safety-sc-milvus
+    asserts:
+      - equal:
+          path: spec.ports[0].port
+          value: 19530
+
+  - it: should serve the embedder where the API looks for it
+    template: ai.yaml
+    documentSelector:
+      path: spec.selector.app
+      value: aimsb-smart-city-public-safety-sc-embed
+    asserts:
+      - equal:
+          path: metadata.name
+          value: aimsb-smart-city-public-safety-sc-embed
+      - equal:
+          path: spec.ports[0].port
+          value: 8000
+
+  - it: should point the gateway at the API, MediaMTX and Prometheus
+    template: app.yaml
+    documentSelector:
+      path: spec.selector.matchLabels.app
+      value: aimsb-smart-city-public-safety-sc-frontend
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: API_HOST
+            value: aimsb-smart-city-public-safety-sc-api
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: MEDIAMTX_HOST
+            value: aimsb-smart-city-public-safety-sc-mediamtx
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: PROMETHEUS_HOST
+            value: aimsb-smart-city-public-safety-sc-prometheus
+
+  # frontend/nginx.conf.template proxies to fixed ports on those hosts: the API on 8000,
+  # Prometheus on 9090, MediaMTX's WHEP on 8889 and HLS on 8888.
+  - it: should serve the API on the port the gateway proxies to
+    template: app.yaml
+    documentSelector:
+      path: spec.selector.app
+      value: aimsb-smart-city-public-safety-sc-api
+    asserts:
+      - equal:
+          path: metadata.name
+          value: aimsb-smart-city-public-safety-sc-api
+      - equal:
+          path: spec.ports[0].port
+          value: 8000
+
+  - it: should serve Prometheus on the port the gateway proxies to
+    template: monitoring.yaml
+    documentSelector:
+      path: spec.selector.app
+      value: aimsb-smart-city-public-safety-sc-prometheus
+    asserts:
+      - equal:
+          path: metadata.name
+          value: aimsb-smart-city-public-safety-sc-prometheus
+      - equal:
+          path: spec.ports[0].port
+          value: 9090
+
+  - it: should serve MediaMTX's RTSP, HLS and WHEP where the pipeline and gateway expect them
+    template: pipeline.yaml
+    documentSelector:
+      path: spec.selector.app
+      value: aimsb-smart-city-public-safety-sc-mediamtx
+    asserts:
+      - equal:
+          path: metadata.name
+          value: aimsb-smart-city-public-safety-sc-mediamtx
+      - contains:
+          path: spec.ports
+          content:
+            name: rtsp
+            port: 8554
+            targetPort: 8554
+      - contains:
+          path: spec.ports
+          content:
+            name: hls
+            port: 8888
+            targetPort: 8888
+      - contains:
+          path: spec.ports
+          content:
+            name: whep
+            port: 8889
+            targetPort: 8889
+
+  # MediaMTX advertises the port it listens on in its WebRTC candidates, so the gateway must
+  # listen and forward on that same port for browsers to connect.
+  - it: should have MediaMTX listen for ICE over TCP on the configured port
+    template: pipeline.yaml
+    documentSelector:
+      path: spec.selector.matchLabels.app
+      value: aimsb-smart-city-public-safety-sc-mediamtx
+    set:
+      frontend.webrtcIceTcpPort: 8195
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: MTX_WEBRTCLOCALTCPADDRESS
+            value: ":8195"
+
+  - it: should have the gateway listen and forward ICE over TCP on the same port
+    template: app.yaml
+    documentSelector:
+      path: spec.selector.matchLabels.app
+      value: aimsb-smart-city-public-safety-sc-frontend
+    set:
+      frontend.webrtcIceTcpPort: 8195
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: WEBRTC_ICE_TCP_PORT
+            value: "8195"
+      - contains:
+          path: spec.template.spec.containers[0].ports
+          content:
+            containerPort: 8195
+
+  - it: should publish the camera feeds to the RTSP base the pipeline reads
+    template: pipeline.yaml
+    documentSelector:
+      path: spec.selector.matchLabels.app
+      value: aimsb-smart-city-public-safety-sc-publisher
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: INPUT_BASE_RTSP
+            value: "rtsp://aimsb-smart-city-public-safety-sc-mediamtx:8554/cam"
+
+  - it: should read the camera feeds from that RTSP base and publish back to the same MediaMTX
+    template: pipeline.yaml
+    documentSelector:
+      path: spec.selector.matchLabels.app
+      value: aimsb-smart-city-public-safety-sc-pipeline
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: INPUT_BASE_RTSP
+            value: "rtsp://aimsb-smart-city-public-safety-sc-mediamtx:8554/cam"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: MEDIAMTX_HOST
+            value: aimsb-smart-city-public-safety-sc-mediamtx
+
+  - it: should point Milvus at etcd and RustFS
+    template: infra.yaml
+    documentSelector:
+      path: spec.selector.matchLabels.app
+      value: aimsb-smart-city-public-safety-sc-milvus
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: ETCD_ENDPOINTS
+            value: "aimsb-smart-city-public-safety-sc-etcd:2379"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: MINIO_ADDRESS
+            value: "aimsb-smart-city-public-safety-sc-rustfs:9000"
+
+  - it: should serve etcd where Milvus looks for it
+    template: infra.yaml
+    documentSelector:
+      path: spec.selector.app
+      value: aimsb-smart-city-public-safety-sc-etcd
+    asserts:
+      - equal:
+          path: spec.ports[0].port
+          value: 2379
+
+  - it: should serve RustFS where Milvus looks for it
+    template: infra.yaml
+    documentSelector:
+      path: spec.selector.app
+      value: aimsb-smart-city-public-safety-sc-rustfs
+    asserts:
+      - equal:
+          path: spec.ports[0].port
+          value: 9000
+
+  - it: should send the API to an existing LLM given by host
+    template: app.yaml
+    documentSelector:
+      path: spec.selector.matchLabels.app
+      value: aimsb-smart-city-public-safety-sc-api
+    set:
+      llm.existingService: my-llm.example.org
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: VLLM_BASE_URL
+            value: "http://my-llm.example.org/v1"
+
+  - it: should keep an existing LLM's full URL as given
+    template: app.yaml
+    documentSelector:
+      path: spec.selector.matchLabels.app
+      value: aimsb-smart-city-public-safety-sc-api
+    set:
+      llm.existingService: https://llm.example.org/v1
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: VLLM_BASE_URL
+            value: "https://llm.example.org/v1"

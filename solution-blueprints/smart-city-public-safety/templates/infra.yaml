@@ -1,0 +1,228 @@
+{{/*
+Copyright © Advanced Micro Devices, Inc., or its affiliates.
+
+SPDX-License-Identifier: MIT
+*/}}
+{{- $fn := include "release.fullname" . -}}
+# ===================== TimescaleDB =====================
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $fn }}-timescaledb
+  labels: {{- include "release.labels" . | nindent 4 }}
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources: { requests: { storage: {{ .Values.postgres.persistence.size }} } }
+  {{- include "blueprint.storageClass" .Values.postgres.persistence.storageClassName | nindent 2 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fn }}-timescaledb
+  labels: {{- include "release.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  # The data volume is ReadWriteOnce, so the old pod releases it before the new one starts.
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: {{ $fn }}-timescaledb } }
+  template:
+    metadata:
+      labels: { app: {{ $fn }}-timescaledb }
+    spec:
+      containers:
+        - name: timescaledb
+          image: {{ .Values.postgres.image }}
+          # TimescaleDB's background workers run its scheduled jobs and send its usage
+          # telemetry. The blueprint schedules no job, and the Apache edition cannot run
+          # one, so they stay off.
+          args: ["-c", "timescaledb.max_background_workers=0"]
+          env:
+            {{- include "blueprint.databaseEnv" . | nindent 12 }}
+            - { name: POSTGRES_DB, value: "{{ .Values.postgres.database }}" }
+            # PGDATA is a subdirectory of the mount because initdb refuses a non-empty
+            # directory, and a new volume can contain lost+found.
+            - { name: PGDATA, value: "/var/lib/postgresql/data/pgdata" }
+            # timescaledb-tune sizes PostgreSQL once, when the volume is first initialised.
+            # These pass it the container's memory and CPU limits to size for.
+            - name: TS_TUNE_MEMORY_MB
+              valueFrom: { resourceFieldRef: { resource: limits.memory, divisor: 1Mi } }
+            - { name: TS_TUNE_MEMORY, value: "$(TS_TUNE_MEMORY_MB)MB" }
+            - name: TS_TUNE_NUM_CPUS
+              valueFrom: { resourceFieldRef: { resource: limits.cpu, divisor: "1" } }
+          ports: [{ containerPort: {{ .Values.postgres.port }} }]
+          resources: {{- toYaml .Values.postgres.resources | nindent 12 }}
+          volumeMounts: [{ name: data, mountPath: /var/lib/postgresql/data }]
+          readinessProbe:
+            # -d names the chart's database; pg_isready defaults to one named after the user.
+            exec: { command: ["pg_isready", "-U", "{{ .Values.postgres.user }}", "-d", "{{ .Values.postgres.database }}"] }
+            periodSeconds: 10
+      volumes:
+        - { name: data, persistentVolumeClaim: { claimName: {{ $fn }}-timescaledb } }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fn }}-timescaledb
+  labels: {{- include "release.labels" . | nindent 4 }}
+spec:
+  selector: { app: {{ $fn }}-timescaledb }
+  ports: [{ name: pg, port: {{ .Values.postgres.port }}, targetPort: {{ .Values.postgres.port }} }]
+---
+# ===================== etcd (Milvus metadata) =====================
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $fn }}-etcd
+  labels: {{- include "release.labels" . | nindent 4 }}
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources: { requests: { storage: {{ .Values.etcd.persistence.size }} } }
+  {{- include "blueprint.storageClass" .Values.etcd.persistence.storageClassName | nindent 2 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fn }}-etcd
+  labels: {{- include "release.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  # The data volume is ReadWriteOnce, so the old pod releases it before the new one starts.
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: {{ $fn }}-etcd } }
+  template:
+    metadata:
+      labels: { app: {{ $fn }}-etcd }
+    spec:
+      containers:
+        - name: etcd
+          image: {{ .Values.etcd.image }}
+          command: ["etcd", "--advertise-client-urls=http://0.0.0.0:2379", "--listen-client-urls=http://0.0.0.0:2379", "--data-dir=/etcd"]
+          env:
+            - { name: ETCD_AUTO_COMPACTION_MODE, value: "revision" }
+            - { name: ETCD_AUTO_COMPACTION_RETENTION, value: "1000" }
+            - { name: ETCD_QUOTA_BACKEND_BYTES, value: "4294967296" }
+          ports: [{ containerPort: 2379 }]
+          resources: {{- toYaml .Values.etcd.resources | nindent 12 }}
+          volumeMounts: [{ name: data, mountPath: /etcd }]
+      volumes:
+        - { name: data, persistentVolumeClaim: { claimName: {{ $fn }}-etcd } }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fn }}-etcd
+  labels: {{- include "release.labels" . | nindent 4 }}
+spec:
+  selector: { app: {{ $fn }}-etcd }
+  ports: [{ name: etcd, port: 2379, targetPort: 2379 }]
+---
+# ===================== RustFS (Milvus object store) =====================
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $fn }}-rustfs
+  labels: {{- include "release.labels" . | nindent 4 }}
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources: { requests: { storage: {{ .Values.rustfs.persistence.size }} } }
+  {{- include "blueprint.storageClass" .Values.rustfs.persistence.storageClassName | nindent 2 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fn }}-rustfs
+  labels: {{- include "release.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  # The data volume is ReadWriteOnce, so the old pod releases it before the new one starts.
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: {{ $fn }}-rustfs } }
+  template:
+    metadata:
+      labels: { app: {{ $fn }}-rustfs }
+    spec:
+      # RustFS runs as a non-root user; fsGroup makes the root-owned volume writable for it,
+      # which Milvus depends on.
+      securityContext:
+        fsGroup: 2000
+        fsGroupChangePolicy: OnRootMismatch
+      containers:
+        - name: rustfs
+          image: {{ .Values.rustfs.image }}
+          env:
+            - name: RUSTFS_ACCESS_KEY
+              valueFrom: { secretKeyRef: { name: {{ include "blueprint.credentialsSecret" . }}, key: rustfs-access-key } }
+            - name: RUSTFS_SECRET_KEY
+              valueFrom: { secretKeyRef: { name: {{ include "blueprint.credentialsSecret" . }}, key: rustfs-secret-key } }
+            - { name: RUSTFS_ADDRESS, value: "0.0.0.0:9000" }
+            - { name: RUSTFS_VOLUMES, value: "/data" }
+          ports: [{ containerPort: 9000 }]
+          resources: {{- toYaml .Values.rustfs.resources | nindent 12 }}
+          volumeMounts: [{ name: data, mountPath: /data }]
+      volumes:
+        - { name: data, persistentVolumeClaim: { claimName: {{ $fn }}-rustfs } }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fn }}-rustfs
+  labels: {{- include "release.labels" . | nindent 4 }}
+spec:
+  selector: { app: {{ $fn }}-rustfs }
+  ports: [{ name: s3, port: 9000, targetPort: 9000 }]
+---
+# ===================== Milvus (standalone) =====================
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $fn }}-milvus
+  labels: {{- include "release.labels" . | nindent 4 }}
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources: { requests: { storage: {{ .Values.milvus.persistence.size }} } }
+  {{- include "blueprint.storageClass" .Values.milvus.persistence.storageClassName | nindent 2 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fn }}-milvus
+  labels: {{- include "release.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  # The data volume is ReadWriteOnce, so the old pod releases it before the new one starts.
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: {{ $fn }}-milvus } }
+  template:
+    metadata:
+      labels: { app: {{ $fn }}-milvus }
+    spec:
+      containers:
+        - name: milvus
+          image: {{ .Values.milvus.image }}
+          args: ["milvus", "run", "standalone"]
+          env:
+            - { name: ETCD_ENDPOINTS, value: "{{ $fn }}-etcd:2379" }
+            - { name: MINIO_ADDRESS, value: "{{ $fn }}-rustfs:9000" }
+            - name: MINIO_ACCESS_KEY_ID
+              valueFrom: { secretKeyRef: { name: {{ include "blueprint.credentialsSecret" . }}, key: rustfs-access-key } }
+            - name: MINIO_SECRET_ACCESS_KEY
+              valueFrom: { secretKeyRef: { name: {{ include "blueprint.credentialsSecret" . }}, key: rustfs-secret-key } }
+            - { name: MINIO_USE_SSL, value: "false" }
+          ports: [{ containerPort: {{ .Values.milvus.port }} }, { containerPort: 9091 }]
+          resources: {{- toYaml .Values.milvus.resources | nindent 12 }}
+          volumeMounts: [{ name: data, mountPath: /var/lib/milvus }]
+          readinessProbe:
+            httpGet: { path: /healthz, port: 9091 }
+            initialDelaySeconds: 30
+            periodSeconds: 15
+      volumes:
+        - { name: data, persistentVolumeClaim: { claimName: {{ $fn }}-milvus } }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fn }}-milvus
+  labels: {{- include "release.labels" . | nindent 4 }}
+spec:
+  selector: { app: {{ $fn }}-milvus }
+  ports: [{ name: grpc, port: {{ .Values.milvus.port }}, targetPort: {{ .Values.milvus.port }} }]

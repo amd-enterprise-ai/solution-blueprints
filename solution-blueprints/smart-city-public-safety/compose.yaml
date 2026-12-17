@@ -1,0 +1,383 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+#
+# Single-node development runner for the Smart City Public Safety blueprint. The Helm chart
+# is the supported deployment; this runs the same application images on one GPU host. The
+# report LLM here is a vLLM container reading weights from the host Hugging Face cache, where
+# the chart deploys an AIM, and the API reaches either through VLLM_BASE_URL.
+#
+# Copy .env.example to .env and set the credentials first. Credentials have no defaults and
+# the stack refuses to start without POSTGRES_PASSWORD, RUSTFS_ACCESS_KEY, RUSTFS_SECRET_KEY
+# and HLS_CDN_SECRET. GPU assignment, decode mode and the pipeline's HSA override are also
+# set there for the target GPU family; vllm-llm sets its override in this file.
+#
+# Bring up:  docker compose up -d --build
+# UI:        https://<host>:${GATEWAY_PORT:-5173}
+#
+# vllm-llm downloads a large model on first start. To run without report generation, name
+# the other services explicitly instead of bringing up everything.
+name: smartcity
+
+x-logging: &default-logging
+  driver: "json-file"
+  options: { max-size: "10m", max-file: "3" }
+
+services:
+  timescaledb:
+    image: timescale/timescaledb:2.14.2-pg16-oss
+    container_name: smartcity_timescaledb
+    # No TimescaleDB background workers, as in the chart: the blueprint schedules no job.
+    command: ["-c", "timescaledb.max_background_workers=0"]
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-smartcity}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-smartcity_db}
+    volumes:
+      - timescaledb_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-smartcity} -d ${POSTGRES_DB:-smartcity_db}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    logging: *default-logging
+    restart: unless-stopped
+
+  etcd:
+    image: quay.io/coreos/etcd:v3.5.5
+    container_name: smartcity_etcd
+    environment:
+      ETCD_AUTO_COMPACTION_MODE: revision
+      ETCD_AUTO_COMPACTION_RETENTION: "1000"
+      ETCD_QUOTA_BACKEND_BYTES: "4294967296"
+    command: >
+      etcd --advertise-client-urls=http://etcd:2379
+      --listen-client-urls=http://0.0.0.0:2379 --data-dir=/etcd
+    volumes:
+      - etcd_data:/etcd
+    healthcheck:
+      test: ["CMD", "etcdctl", "endpoint", "health"]
+      interval: 30s
+      timeout: 20s
+      retries: 3
+    logging: *default-logging
+    restart: unless-stopped
+
+  rustfs:
+    image: rustfs/rustfs:1.0.0-beta.3
+    container_name: smartcity_rustfs
+    environment:
+      RUSTFS_ACCESS_KEY: ${RUSTFS_ACCESS_KEY:?set RUSTFS_ACCESS_KEY in .env}
+      RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY:?set RUSTFS_SECRET_KEY in .env}
+      RUSTFS_ADDRESS: 0.0.0.0:9000
+      RUSTFS_CONSOLE_ADDRESS: 0.0.0.0:9001
+      RUSTFS_VOLUMES: /data
+    volumes:
+      - rustfs_data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/health"]
+      interval: 30s
+      timeout: 20s
+      retries: 3
+    logging: *default-logging
+    restart: unless-stopped
+
+  milvus:
+    image: milvusdb/milvus:v2.4.0
+    container_name: smartcity_milvus
+    command: ["milvus", "run", "standalone"]
+    environment:
+      ETCD_ENDPOINTS: etcd:2379
+      MINIO_ADDRESS: rustfs:9000
+      MINIO_ACCESS_KEY_ID: ${RUSTFS_ACCESS_KEY:?set RUSTFS_ACCESS_KEY in .env}
+      MINIO_SECRET_ACCESS_KEY: ${RUSTFS_SECRET_KEY:?set RUSTFS_SECRET_KEY in .env}
+      MINIO_USE_SSL: "false"
+    volumes:
+      - milvus_data:/var/lib/milvus
+    depends_on:
+      etcd: { condition: service_healthy }
+      rustfs: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9091/healthz"]
+      interval: 30s
+      timeout: 20s
+      retries: 5
+    logging: *default-logging
+    restart: unless-stopped
+
+  # TEI embeddings (bge-small-en-v1.5), CPU.
+  vllm-embed:
+    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.6
+    container_name: smartcity_embed
+    command: --model-id ${EMBED_MODEL:-BAAI/bge-small-en-v1.5} --port 8000
+    volumes:
+      - tei_model_cache:/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+    logging: *default-logging
+    restart: unless-stopped
+
+  # Report-generation LLM: Qwen3-30B-A3B served by vLLM on ROCm.
+  vllm-llm:
+    # vllm/vllm-openai-rocm:v0.32.0, pinned by digest.
+    image: ${VLLM_IMAGE:-vllm/vllm-openai-rocm@sha256:14f6a575e1fb0a580b0f633c09e06f648709d60405b85f6a7ff3f80d49f39905}
+    container_name: smartcity_vllm_llm
+    devices: [/dev/kfd, /dev/dri]
+    group_add: ["${VIDEO_GID:-44}", "${RENDER_GID:-109}"]
+    cap_add: [SYS_PTRACE]
+    security_opt: [seccomp=unconfined]
+    ipc: host
+    shm_size: "16g"
+    environment:
+      HIP_VISIBLE_DEVICES: "${LLM_GPU_ID:-1}"
+      # Not taken from .env: ROCm 7.0 to 7.2 reject an empty HSA_OVERRIDE_GFX_VERSION, which
+      # is the Instinct setting. On Radeon (gfx1201), add HSA_OVERRIDE_GFX_VERSION: "12.0.1".
+      VLLM_USE_TRITON_FLASH_ATTN: "0"
+      HF_TOKEN: "${HF_TOKEN:-}"
+    volumes:
+      - ${HF_CACHE:-~/.cache/huggingface}:/root/.cache/huggingface
+    # The report agents call tools with tool_choice="auto", which vLLM accepts only when
+    # both tool-calling flags below are set.
+    command: >
+      --model ${LLM_MODEL:-Qwen/Qwen3-30B-A3B}
+      --served-model-name ${VLLM_SERVED_MODEL_NAME:-Qwen/Qwen3-30B-A3B}
+      --max-model-len 32768 --gpu-memory-utilization 0.85 --port 8000
+      --enable-auto-tool-choice
+      --tool-call-parser ${VLLM_TOOL_CALL_PARSER:-hermes}
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 30
+      start_period: 600s
+    logging: *default-logging
+    restart: unless-stopped
+
+  api:
+    build:
+      context: .
+      dockerfile: smart_city/Dockerfile
+    container_name: smartcity_api
+    volumes:
+      - reports_data:/app/data/reports
+      - ./smart_city/docs/policy:/app/data/docs:ro
+      - pipeline_stats:/pipeline_stats:ro
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-smartcity}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@timescaledb:5432/${POSTGRES_DB:-smartcity_db}
+      MILVUS_HOST: milvus
+      MILVUS_PORT: "19530"
+      VLLM_BASE_URL: ${VLLM_BASE_URL:-http://vllm-llm:8000}
+      VLLM_SERVED_MODEL_NAME: ${VLLM_SERVED_MODEL_NAME:-Qwen/Qwen3-30B-A3B}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      EMBED_BASE_URL: http://vllm-embed:8000
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      NUM_STREAMS: ${STREAM_COUNT:-4}
+      DOCS_INGEST_PATH: /app/data/docs
+      PIPELINE_STATS_FILE: /pipeline_stats/pipeline_stats.json
+      STREAMS_METADATA_FILE: /app/smart_city/config/streams_metadata.yaml
+      GPU_PLATFORM: ${GPU_PLATFORM:-instinct}
+    depends_on:
+      timescaledb: { condition: service_healthy }
+      milvus: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/v1/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    logging: *default-logging
+    restart: unless-stopped
+
+  amd-device-metrics-exporter:
+    image: rocm/device-metrics-exporter:v1.4.2
+    container_name: smartcity_amd_metrics
+    # The agent needs privileged to enumerate the cards; the device mounts alone are not enough.
+    privileged: true
+    devices: [/dev/dri, /dev/kfd]
+    volumes:
+      - /sys:/sys:ro
+    security_opt: [seccomp=unconfined]
+    group_add: ["${VIDEO_GID:-44}", "${RENDER_GID:-109}"]
+    logging: *default-logging
+    restart: unless-stopped
+
+  node-exporter:
+    image: prom/node-exporter:v1.8.2
+    container_name: smartcity_node_exporter
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/rootfs:ro
+    command:
+      - "--path.procfs=/host/proc"
+      - "--path.sysfs=/host/sys"
+      - "--path.rootfs=/rootfs"
+    logging: *default-logging
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v2.51.2
+    container_name: smartcity_prometheus
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=30d"
+    volumes:
+      - ./smart_city/metrics/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    depends_on:
+      - api
+    logging: *default-logging
+    restart: unless-stopped
+
+  mediamtx:
+    image: bluenviron/mediamtx:1.21.3
+    container_name: smartcity_mediamtx
+    environment:
+      MTX_HLS: "yes"
+      MTX_HLSADDRESS: :8888
+      # fmp4 (not lowLatency) + a CDN secret puts MediaMTX in CDN mode, which disables the
+      # HLS cookie/session system, so playback works through a reverse proxy or tunnel that
+      # does not round-trip cookies. The gateway injects the matching Authorization: Bearer
+      # header on /hls/ requests.
+      MTX_HLSVARIANT: fmp4
+      MTX_HLSCDNSECRET: "${HLS_CDN_SECRET:?set HLS_CDN_SECRET in .env}"
+      # Keep HLS muxers always running so the first playlist or segment request finds one.
+      MTX_HLSALWAYSREMUX: "yes"
+      # 1s segments (matching the encoder's 1s keyframes) for the lowest startup and live latency.
+      # 10 segments give a window of about 10 s, so the player can recover from a brief stall.
+      MTX_HLSSEGMENTCOUNT: "10"
+      MTX_HLSSEGMENTDURATION: "1s"
+      MTX_RTSPTRANSPORTS: tcp
+      MTX_WEBRTCADDITIONALHOSTS: ${PUBLIC_WEBRTC_HOSTS:-localhost,127.0.0.1}
+      MTX_WEBRTCLOCALTCPADDRESS: ":${WEBRTC_ICE_TCP_PORT:-8189}"
+      MTX_WEBRTCLOCALUDPADDRESS: ""
+    logging: *default-logging
+    restart: unless-stopped
+
+  rtsp-input-publisher:
+    build:
+      # Chart root, matching docker/build.yaml.
+      context: .
+      dockerfile: smart_city/combined_pipeline/docker/publisher.Dockerfile
+    container_name: smartcity_rtsp_publisher
+    depends_on:
+      mediamtx: { condition: service_started }
+    # The demo clips are downloaded into the image when it is built. To loop your own,
+    # mount a directory of .mp4 files over them:
+    #   volumes:
+    #     - ./videos:/videos:ro
+    environment:
+      STREAM_COUNT: "${STREAM_COUNT:-4}"
+      VIDEO_DIR: /videos
+      INPUT_BASE_RTSP: ${INPUT_BASE_RTSP:-rtsp://mediamtx:8554/cam}
+      REALTIME_INPUT: ${REALTIME_INPUT:-1}
+    logging: *default-logging
+    restart: unless-stopped
+
+  pipeline:
+    image: ${PIPELINE_IMAGE:-sc-pipeline:local}
+    build:
+      context: .
+      dockerfile: smart_city/combined_pipeline/docker/Dockerfile
+    container_name: smartcity_pipeline
+    shm_size: "4gb"
+    depends_on:
+      mediamtx: { condition: service_started }
+      rtsp-input-publisher: { condition: service_started }
+    devices: [/dev/kfd, /dev/dri]
+    group_add: ["${VIDEO_GID:-44}", "${RENDER_GID:-109}"]
+    security_opt: [seccomp=unconfined]
+    ulimits:
+      nofile: { soft: 65536, hard: 65536 }
+    volumes:
+      - pipeline_stats:/pipeline_stats
+      # Compiled MIGraphX programs, so only the first start compiles the models.
+      - pipeline_compile_cache:/compile_cache
+      # OmDet-Turbo and DM-Count ONNX are baked into the image at build time. Mounting the
+      # models directory shadows both. To try a different export, mount the one file:
+      #   - ./smart_city/models/omdet-turbo-swin-tiny.onnx:/app/models/omdet-turbo-swin-tiny.onnx:ro
+    environment:
+      # Instinct defaults: no HSA override, software decode.
+      HSA_OVERRIDE_GFX_VERSION: "${HSA_OVERRIDE_GFX_VERSION:-}"
+      ROCR_VISIBLE_DEVICES: "${PIPELINE_ROCR_DEVICES:-0,2}"
+      HSA_VISIBLE_DEVICES: "${PIPELINE_ROCR_DEVICES:-0,2}"
+      MIGRAPHX_DISABLE_MLIR: "${MIGRAPHX_DISABLE_MLIR:-0}"
+      STREAM_COUNT: "${STREAM_COUNT:-4}"
+      DENSITY_DISPLAY_STREAMS: "${DENSITY_DISPLAY_STREAMS:-4}"
+      DECODE_MODE: "${DECODE_MODE:-software}"
+      PAIRED_OUTPUT_FPS: "${PAIRED_OUTPUT_FPS:-30}"
+      OUTPUT_SCALE: "${OUTPUT_SCALE:-0.5}"
+      PIPELINE_STATS_FILE: /pipeline_stats/pipeline_stats.json
+      PIPELINE_COMPILE_CACHE_DIR: /compile_cache
+      # Absolute host GPU indices, not offsets into ROCR_VISIBLE_DEVICES above. Each
+      # worker process re-exports ROCR_VISIBLE_DEVICES with the single device named here,
+      # replacing the container-wide mask, so these values are not limited to that mask.
+      # On a shared node, set these to the GPUs this stack owns.
+      DETECTOR_START_GPU: "${DETECTOR_GPU_ID:-0}"
+      DENSITY_PHYSICAL_GPU: "${DMCOUNT_GPU_ID:-2}"
+      MEDIAMTX_HOST: mediamtx
+      INPUT_BASE_RTSP: ${INPUT_BASE_RTSP:-rtsp://mediamtx:8554/cam}
+    logging: *default-logging
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_GPU_PLATFORM: "${GPU_PLATFORM:-instinct}"
+        VITE_VIDEO_TRANSPORT: "${VIDEO_TRANSPORT:-hls}"
+        VITE_MAP_TILE_URL: "${MAP_TILE_URL:-}"
+        VITE_MAP_TILE_ATTRIBUTION: "${MAP_TILE_ATTRIBUTION:-}"
+    container_name: smartcity_frontend
+    environment:
+      # Must equal MediaMTX's MTX_HLSCDNSECRET above; the gateway sends it on every HLS request.
+      HLS_CDN_SECRET: "${HLS_CDN_SECRET:?set HLS_CDN_SECRET in .env}"
+      WEBRTC_ICE_TCP_PORT: "${WEBRTC_ICE_TCP_PORT:-8189}"
+    # BBR keeps video flowing to viewers on long or lossy links, where CUBIC backs off on every
+    # lost packet. Set GATEWAY_TCP_CONGESTION_CONTROL=cubic on hosts whose kernel lacks tcp_bbr.
+    sysctls:
+      net.ipv4.tcp_congestion_control: "${GATEWAY_TCP_CONGESTION_CONTROL:-bbr}"
+    ports:
+      - "${GATEWAY_PORT:-5173}:443"
+      - "${WEBRTC_ICE_TCP_PORT:-8189}:${WEBRTC_ICE_TCP_PORT:-8189}"
+    depends_on:
+      - api
+      - mediamtx
+    logging: *default-logging
+    restart: unless-stopped
+
+  simulator:
+    build:
+      context: .
+      dockerfile: smart_city/Dockerfile
+    container_name: smartcity_simulator
+    profiles: [seed]
+    depends_on:
+      timescaledb: { condition: service_healthy }
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-smartcity}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@timescaledb:5432/${POSTGRES_DB:-smartcity_db}
+      NUM_STREAMS: ${STREAM_COUNT:-4}
+    command: ["python", "-m", "smart_city.simulator.runner"]
+    restart: "no"
+    logging: *default-logging
+
+volumes:
+  timescaledb_data:
+  etcd_data:
+  rustfs_data:
+  milvus_data:
+  tei_model_cache:
+  prometheus_data:
+  reports_data:
+  pipeline_stats:
+  pipeline_compile_cache:
+
+networks:
+  default:
+    name: smartcity_net

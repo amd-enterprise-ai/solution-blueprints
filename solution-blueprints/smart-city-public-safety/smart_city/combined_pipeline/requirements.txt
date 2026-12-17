@@ -1,0 +1,14 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# Pipeline runtime dependencies. torch, torchvision and ROCm come from the pinned base image
+# and are deliberately absent: a torchvision wheel from PyPI is not built against the
+# image's ROCm torch and would replace it with one whose GPU kernels do not load.
+numpy==2.4.4
+onnx==1.21.0
+# ROCm build of ONNX Runtime with the MIGraphX execution provider, matched to the base
+# image's ROCm 7.2 and Python 3.12.
+onnxruntime-migraphx @ https://repo.radeon.com/rocm/manylinux/rocm-rel-7.2/onnxruntime_migraphx-1.23.2-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl
+opencv-python-headless==4.13.0.92
+PyYAML==6.0.3

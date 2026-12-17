@@ -1,0 +1,14 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+{{- if .Values.sim.config }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "release.fullname" . }}-config
+  labels:
+    app: {{ include "release.fullname" . }}
+data:
+  restock.toml: |
+    {{- .Values.sim.config | nindent 4 }}
+{{- end }}

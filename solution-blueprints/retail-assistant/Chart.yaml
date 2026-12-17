@@ -6,7 +6,7 @@ apiVersion: v2
 name: aimsb-retail-shopping-assistant
 description: A Helm chart for deploying the Retail Shopping Assistant on Kubernetes
 type: application
-version: 0.1.1
+version: 0.1.2
 appVersion: "1.0.0"
 maintainers:
 - name: AMD
@@ -34,7 +34,7 @@ dependencies:
   alias: vlm
 annotations:
   org.opencontainers.image.vendor: AMD
-  com.amd.aim.release.notes: "Retail Shopping Assistant v0.1.0"
+  com.amd.aim.release.notes: "Retail Shopping Assistant v0.1.2"
   com.amd.aim.description.full: "Multimodal retail shopping assistant with text and image-based product search, cart management, and guardrails"
   com.amd.aim.description.short: "Text and image retail shopping assistant with product search, cart, and safety guardrails."
   com.amd.aim.hfToken.required: "not-applicable"

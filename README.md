@@ -34,6 +34,7 @@ Each chart below is a deployable application. Open the folder link for the short
 | [ai-report-generator](solution-blueprints/ai-report-generator/README.md) | aimsb-ai-report-generator |
 | [autogen-studio](solution-blueprints/autogen-studio/README.md) | aimsb-autogenstudio |
 | [clinical-diagnostic-assistant](solution-blueprints/clinical-diagnostic-assistant/README.md) | aimsb-clinical-diagnostic-assistant |
+| [cofolding-agent](solution-blueprints/cofolding-agent/README.md) | aimsb-cofolding-agent |
 | [continuedev-assistant](solution-blueprints/continuedev-assistant/README.md) | aimsb-continuedev-assistant |
 | [financial-stock-intelligence](solution-blueprints/financial-stock-intelligence/README.md) | aimsb-financial-stock-intelligence |
 | [fintech-fraud-detection](solution-blueprints/fintech-fraud-detection/README.md) | aimsb-fintech-fraud-detection |
@@ -46,8 +47,11 @@ Each chart below is a deployable application. Open the folder link for the short
 | [preventative-healthcare](solution-blueprints/preventative-healthcare/README.md) | aimsb-preventative-healthcare |
 | [protein-prediction](solution-blueprints/protein-prediction/README.md) | aimsb-protein-prediction |
 | [retail-assistant](solution-blueprints/retail-assistant/README.md) | aimsb-retail-shopping-assistant |
+| [smart-city-public-safety](solution-blueprints/smart-city-public-safety/README.md) | aimsb-smart-city-public-safety |
 | [telecom-assistant](solution-blueprints/telecom-assistant/README.md) | aimsb-telecom-assistant |
 | [video-intelligence](solution-blueprints/video-intelligence/README.md) | aimsb-video-intelligence |
+| [vllm-semantic-router](solution-blueprints/vllm-semantic-router/README.md) | aimsb-vllm-semantic-router |
+| [warehouse-restocking](solution-blueprints/warehouse-restocking/README.md) | aimsb-warehouse-restocking |
 <!-- CHART_TABLE_END -->
 
 ## Platform Blueprints

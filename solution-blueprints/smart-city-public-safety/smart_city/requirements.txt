@@ -1,0 +1,51 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# torch and torchvision are not listed: the ROCm builds ship in the rocm/pytorch base
+# image, and the PyPI packages would replace them with CUDA builds.
+
+amd-gaia==0.19.0  # 0.17.3 and later store the RAG cache as signed JSON (CWE-502 fix)
+
+# Database
+asyncpg==0.29.0
+
+# Web framework
+# fastapi 0.120.4 accepts the starlette 0.49.1 pin below, which carries the
+# SNYK-PYTHON-STARLETTE-13733964 (ReDoS) fix.
+fastapi==0.120.4
+# TimescaleDB is a PostgreSQL extension; no extra client library needed
+
+# HTTP client (for OpenRouter / vLLM inference calls)
+httpx==0.27.0
+
+# PDF report rendering (Markdown to HTML to PDF with WeasyPrint)
+# Requires system packages: libpango-1.0-0 libpangocairo-1.0-0 fonts-liberation
+# pydyf dependency is managed by WeasyPrint 68.0 directly; no separate pin needed.
+markdown==3.8.1  # CVE-2025-69534 (DoS via malformed HTML sequences)
+# Pulled in by pymilvus through environs; must be >=3.13 for __version_info__
+marshmallow==3.26.2  # CVE-2025-68480 (DoS via Schema.load)
+numpy==1.26.4
+
+# Observability
+prometheus-client==0.20.0
+
+# Configuration
+pydantic==2.9.2
+pydantic-settings==2.2.1
+pymilvus==2.4.3
+
+# PDF parsing (doc_ingestor for RAG knowledge base ingestion)
+pypdf==6.10.2  # CVE-2025-55197, CVE-2025-62707, CVE-2025-62708, CVE-2026-24688, CVE-2026-27024, CVE-2026-27025, CVE-2026-27026, CVE-2026-27888, CVE-2026-28351, CVE-2026-28804, CVE-2026-31826, CVE-2026-33123, CVE-2026-33699, CVE-2026-40260, CVE-2026-41168, CVE-2026-41312, CVE-2026-41313, CVE-2026-41314
+python-multipart==0.0.27  # CVE-2024-53981, CVE-2026-24486, CVE-2026-42561, CVE-2026-40347
+pyyaml==6.0.1
+
+# LLM / RAG
+sentence-transformers==3.1.0
+
+# setuptools provides pkg_resources (required by pymilvus)
+setuptools==78.1.1  # CVE-2025-47273 (path traversal RCE)
+# Pinned to pick up the ReDoS fix; fastapi 0.120.4 allows starlette <0.50.0,>=0.40.0.
+starlette==0.49.1
+uvicorn[standard]==0.29.0
+weasyprint==68.0  # CVE-2025-68616 (SSRF bypass)

@@ -1,0 +1,131 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# The device plugin renumbers the GPUs it allocates to 0..N-1, so every device index
+# the pipeline receives is derived from its own amd.com/gpu limit.
+suite: gpu indices derived from the pipeline's allocation
+templates:
+  - pipeline.yaml
+  - app.yaml
+release:
+  name: sc
+tests:
+  - it: should give detection the first device and density the second of the default two
+    template: pipeline.yaml
+    documentSelector:
+      path: spec.selector.matchLabels.app
+      value: aimsb-smart-city-public-safety-sc-pipeline
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: ROCR_VISIBLE_DEVICES, value: "0,1" }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: HSA_VISIBLE_DEVICES, value: "0,1" }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: DETECTOR_START_GPU, value: "0" }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: GPU_COUNT, value: "1" }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: DENSITY_PHYSICAL_GPU, value: "1" }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: ALLOCATED_GPUS, value: "2" }
+
+  - it: should spread detection over every device but the last when four are allocated
+    template: pipeline.yaml
+    documentSelector:
+      path: spec.selector.matchLabels.app
+      value: aimsb-smart-city-public-safety-sc-pipeline
+    set:
+      pipeline.resources.limits:
+        amd.com/gpu: 4
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: ROCR_VISIBLE_DEVICES, value: "0,1,2,3" }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: DETECTOR_START_GPU, value: "0" }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: GPU_COUNT, value: "3" }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: DENSITY_PHYSICAL_GPU, value: "3" }
+
+  - it: should start detection at gpu.detectorId and stop short of the density device
+    template: pipeline.yaml
+    documentSelector:
+      path: spec.selector.matchLabels.app
+      value: aimsb-smart-city-public-safety-sc-pipeline
+    set:
+      pipeline.resources.limits:
+        amd.com/gpu: 4
+      gpu.detectorId: 1
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: DETECTOR_START_GPU, value: "1" }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: GPU_COUNT, value: "2" }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: DENSITY_PHYSICAL_GPU, value: "3" }
+
+  - it: should share a single allocated device between detection and density
+    template: pipeline.yaml
+    documentSelector:
+      path: spec.selector.matchLabels.app
+      value: aimsb-smart-city-public-safety-sc-pipeline
+    set:
+      pipeline.resources.limits:
+        amd.com/gpu: 1
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: ROCR_VISIBLE_DEVICES, value: "0" }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: DETECTOR_START_GPU, value: "0" }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: GPU_COUNT, value: "1" }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: DENSITY_PHYSICAL_GPU, value: "0" }
+
+  - it: should refuse a detector device outside the allocation
+    template: pipeline.yaml
+    set:
+      gpu.detectorId: 2
+    asserts:
+      - failedTemplate:
+          errorMessage: gpu.detectorId=2 is outside the pipeline's amd.com/gpu allocation of 2 device(s); valid indices are 0..1.
+
+  - it: should refuse a density device outside the allocation
+    template: pipeline.yaml
+    set:
+      gpu.dmcountId: 5
+    asserts:
+      - failedTemplate:
+          errorMessage: gpu.dmcountId=5 is outside the pipeline's amd.com/gpu allocation of 2 device(s). The device plugin renumbers allocated GPUs to 0..1, so set gpu.dmcountId within that range, raise pipeline.resources.limits."amd.com/gpu", or leave gpu.dmcountId unset to use the last allocated device.
+
+  # The API serves the GPU model the pipeline records, so it needs no GPU or device access.
+  - it: should give the API no GPU and no GPU device groups
+    template: app.yaml
+    documentSelector:
+      path: spec.selector.matchLabels.app
+      value: aimsb-smart-city-public-safety-sc-api
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].resources.limits['amd.com/gpu']
+      - notExists:
+          path: spec.template.spec.containers[0].resources.requests['amd.com/gpu']
+      - notExists:
+          path: spec.template.spec.securityContext

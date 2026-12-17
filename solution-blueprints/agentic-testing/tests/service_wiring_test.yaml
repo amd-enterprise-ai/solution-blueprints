@@ -1,0 +1,39 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# The UI reaches both the LLM and playwright-mcp through addresses the chart derives.
+# Neither address is written down anywhere the app can check, so a rename on either side
+# renders valid YAML, deploys cleanly, and only fails when the UI tries to send traffic.
+# service_contracts_test.yaml pins the other side of both.
+suite: ui service wiring
+templates:
+  - ui-deployment.yaml
+release:
+  name: test
+tests:
+  - it: should point the UI at the in-cluster LLM
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: LLM_BASE_URL
+            value: "http://aimsb-agentic-testing-llm-test/v1"
+
+  - it: should point the UI at the playwright-mcp SSE endpoint
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: MCP_URL
+            value: "http://aimsb-agentic-testing-test-playwright-mcp:8931/sse"
+
+  - it: should follow the configured playwright-mcp port
+    set:
+      playwrightMcp.port: 9999
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: MCP_URL
+            value: "http://aimsb-agentic-testing-test-playwright-mcp:9999/sse"

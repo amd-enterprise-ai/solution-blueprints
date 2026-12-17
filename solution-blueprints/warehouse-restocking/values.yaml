@@ -1,0 +1,122 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# Default values for aimsb-warehouse-restocking.
+metadata:
+  labels: {}
+
+# The application image: MuJoCo simulation, JSON socket API, web UI, agent and vision checks.
+image:
+  repository: registry-1.docker.io/amdenterpriseai/image-aimsb-warehouse-restocking-app
+  tag: "{{ .Chart.Version }}"
+imagePullPolicy: Always
+imagePullSecrets: []
+
+# The physics and the grasp planners run on the CPU, and so does the rendering of the camera images unless the pod
+# has a render GPU (see `render`). 4 CPU is enough; the higher limit lets the planners and the renderer burst when
+# the node has spare CPU. With less CPU the simulation runs slower than real time; the robots still finish every order.
+resources:
+  requests:
+    cpu: "4"
+    memory: 4Gi
+  limits:
+    cpu: "8"
+    memory: 4Gi
+
+# Extra environment variables: plain strings, or { name, key } to read from a Secret.
+env_vars: {}
+
+deployment:
+  ports:
+    http: 8080 # web UI and HTTP API (Service port 80)
+    socket: 5555 # JSON socket API for external orchestrators
+
+sim:
+  # Optional TOML overrides of the scene and services (see configs/default.toml in the blueprint).
+  # Empty: the built-in two-station layout. Example:
+  # config: |
+  #   realtime_factor = 1.0
+  #   [scene]
+  #   start = "low"   # full | random | low
+  #   seed = -1       # a new random start every time
+  #   [perception]
+  #   spill_check_interval_s = 120
+  config: ""
+
+startupProbe:
+  httpGet:
+    path: /health
+    port: http
+  periodSeconds: 5
+  failureThreshold: 24
+livenessProbe:
+  httpGet:
+    path: /health
+    port: http
+  periodSeconds: 10
+  failureThreshold: 3
+readinessProbe:
+  httpGet:
+    path: /health
+    port: http
+  periodSeconds: 10
+  failureThreshold: 3
+
+# kaiwo settings (if enabled, use kaiwo CRDs to have kaiwo operator manage the workload)
+kaiwo:
+  enabled: false
+
+http_route:
+  enabled: false
+  gateway:
+    name: https
+    namespace: envoy-gateway-system
+
+global:
+  platform: radeon
+
+# Rendering of the live camera stream and the vision-check images. AMD Radeon GPUs render them with OpenGL. AMD
+# Instinct GPUs are compute-only and cannot render, so on Instinct and EPYC the app renders on the CPU (Mesa llvmpipe)
+# and the live stream drops shadows and reflections to keep its frame rate.
+render:
+  # One GPU for the app pod, in addition to the AIM's GPU: auto (only when global.platform is radeon), true or false.
+  gpu: auto
+  # The app runs as user 1000 and can only open the GPU (/dev/dri/renderD*) as a member of the group that owns it:
+  # video (44) or render, whose ID differs between hosts. Extra IDs are harmless. Used only with a render GPU.
+  supplementalGroups: [44, 104, 105, 107, 109, 110, 991, 992, 993, 997, 998]
+  # The app's CPU request with a render GPU: the GPU takes the rendering, so it needs less guaranteed CPU (the
+  # limit in `resources` still lets it burst). Without a render GPU, `resources.requests.cpu` applies. "": always
+  # `resources.requests.cpu`.
+  cpuRequest: "2"
+
+# Vision-language model (aimchart-llm, aliased as `llm`) for the agent and the vision checks. It must accept
+# images (OpenAI-compatible chat with image_url parts).
+llm:
+  # false: no model; the simulation, UI and socket API run without the agent and vision checks.
+  enabled: true
+  # Use an existing OpenAI-compatible service instead of deploying one: a Service name or a full URL.
+  existingService: null
+  model: "" # model name on the service; empty = the first model it lists
+  apiKey: "" # API key of an external service (prefer apiKeySecretRef)
+  apiKeySecretRef: {}
+  # apiKeySecretRef:
+  #   name: my-secretname
+  #   key: api-key
+  storage:
+    ephemeral:
+      storageClassName: mlstorage
+      quantity: 128Gi
+  platformDefaults:
+    instinct:
+      image: "docker.io/amdenterpriseai/aim-mistralai-mistral-small-3-2-24b-instruct-2506:0.11.1"
+    radeon:
+      image: "docker.io/amdenterpriseai/aim-radeon-qwen-qwen3-vl-8b-instruct:0.12.0-preview"
+    epyc:
+      image: "docker.io/amdenterpriseai/aim-epyc-qwen-qwen2-5-vl-7b-instruct:0.13.0-preview"
+      gpus: 0
+      memory: 128
+      cpus: 188
+      env_vars:
+        AIM_PRECISION: "bf16"
+        AIM_ALLOW_UNOPTIMIZED: "true"

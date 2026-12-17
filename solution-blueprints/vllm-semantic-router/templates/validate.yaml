@@ -1,0 +1,83 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+#
+# Pre-render validation. All `fail` calls here fire before any resource is generated,
+# so the chart refuses to render an invalid configuration rather than producing a manifest
+# that would fail at apply time.
+
+{{/* Fail if the release name is the Helm default, which makes aimchart-llm services
+     use the current time as their name. */}}
+{{- if eq .Release.Name "release-name" }}
+  {{- fail "Pass a release name to helm template, e.g. `helm template my-deployment solution-blueprints/vllm-semantic-router`. Without one Helm uses `release-name`, and the AIM dependency names its Services after the current time." }}
+{{- end }}
+
+{{/* Fail if the release name does not start with a letter. Resource and hostname
+     prefixes are built from it, and a leading digit or punctuation makes them invalid. */}}
+{{- if not (regexMatch "^[A-Za-z]" .Release.Name) }}
+  {{- fail (printf "The release name must start with a letter (got %q). Pass a name such as `my-deployment`." .Release.Name) }}
+{{- end }}
+
+{{/* Fail if the shared Gateway name is empty. */}}
+{{- if and (or .Values.http_route.enabled .Values.http_route.api.enabled) (not .Values.http_route.gateway.name) }}
+  {{- fail "http_route.gateway.name is required. Set it to the name of the shared https Gateway this chart attaches its HTTPRoutes to." }}
+{{- end }}
+
+{{/* Fail if RBAC is requested without ServiceAccounts: the upstream Role and RoleBinding
+     would then bind to the namespace's default ServiceAccount, which every pod there uses. */}}
+{{- $saCreate := dig "semantic-router" "serviceAccount" "create" true (.Values | toJson | fromJson) }}
+{{- if and (dig "semantic-router" "rbac" "create" false (.Values | toJson | fromJson)) (not $saCreate) }}
+  {{- fail "semantic-router.rbac.create=true needs semantic-router.serviceAccount.create=true. Without the chart's ServiceAccounts, the Role would be bound to the namespace's default ServiceAccount." }}
+{{- end }}
+
+{{/* Fail if the router gateway mode is not standalone. This blueprint supports standalone
+     mode only; extproc mode is available in the official vLLM Semantic Router. */}}
+{{- $gatewayMode := dig "semantic-router" "gateway" "mode" "standalone" (.Values | toJson | fromJson) }}
+{{- if ne $gatewayMode "standalone" }}
+  {{- fail (printf "semantic-router.gateway.mode must be standalone (got %q). This blueprint supports standalone mode only; extproc mode is available in the official vLLM Semantic Router (https://github.com/vllm-project/semantic-router)." $gatewayMode) }}
+{{- end }}
+
+{{- $valsPlain := .Values | toJson | fromJson -}}
+
+{{/* The router serves the API itself, so reject settings that only work behind an AI Gateway. */}}
+{{- range (dig "semantic-router" "dashboard" "extraEnv" list $valsPlain) }}
+  {{- if eq (.name | default "") "TARGET_ENVOY_URL" }}
+    {{- fail "semantic-router.dashboard.extraEnv sets TARGET_ENVOY_URL, which points the dashboard at an AI Gateway this blueprint does not deploy; the upstream chart sets it to the router itself. Remove TARGET_ENVOY_URL from semantic-router.dashboard.extraEnv." }}
+  {{- end }}
+{{- end }}
+{{- range (dig "semantic-router" "config" "listeners" list $valsPlain) }}
+  {{- if lt (int .port) 1024 }}
+    {{- fail (printf "Listener %s uses port %d. The router binds its listeners as a non-root user, which cannot use ports below 1024. Use a port such as 8899." (.name | default "") (int .port)) }}
+  {{- end }}
+{{- end }}
+{{- $tierEndpoints := dig "semantic-router" "_tierEndpoints" dict $valsPlain }}
+{{- range $alias := list "general" "medium" "large" }}
+  {{- $existing := (index $.Values $alias | default dict).existingService | default "" | toString }}
+  {{- $mirrored := index $tierEndpoints $alias | default "" | toString }}
+  {{- if ne $existing $mirrored }}
+    {{- fail (printf "The router connects to each tier itself, so semantic-router._tierEndpoints.%s must equal %s.existingService (%q, got %q)." $alias $alias $existing $mirrored) }}
+  {{- end }}
+{{- end }}
+
+{{/* Live config sync needs the UI to be able to save, the models volume and the router flag. */}}
+{{- $syncArg := "--config=/app/models/config-live/config.yaml" }}
+{{- $routerArgs := dig "semantic-router" "args" list $valsPlain }}
+{{- if .Values.configSync.enabled }}
+  {{- if not (dig "semantic-router" "rbac" "create" false $valsPlain) }}
+    {{- fail "configSync.enabled needs semantic-router.rbac.create=true and serviceAccount.create=true, so the dashboard can save. Deploy with -f values-live-config.yaml." }}
+  {{- end }}
+  {{- if dig "semantic-router" "dashboard" "readonly" false $valsPlain }}
+    {{- fail "configSync.enabled is pointless with semantic-router.dashboard.readonly=true: the dashboard cannot save. Deploy with -f values-live-config.yaml, which sets readonly=false, or set semantic-router.dashboard.readonly=false." }}
+  {{- end }}
+  {{- if not (dig "semantic-router" "persistence" "enabled" true $valsPlain) }}
+    {{- fail "configSync.enabled needs semantic-router.persistence.enabled=true: the synced config lives on the router's models volume." }}
+  {{- end }}
+  {{- if not (has .Values.configSync.dashboardMode (list "restart" "mount")) }}
+    {{- fail (printf "configSync.dashboardMode must be restart or mount (got %q)." .Values.configSync.dashboardMode) }}
+  {{- end }}
+  {{- if not (has $syncArg $routerArgs) }}
+    {{- fail (printf "configSync.enabled needs %s in semantic-router.args. Deploy with -f values-live-config.yaml." $syncArg) }}
+  {{- end }}
+{{- else if has $syncArg $routerArgs }}
+  {{- fail (printf "semantic-router.args contains %s but configSync.enabled is false: the router would wait for a file nobody writes." $syncArg) }}
+{{- end }}

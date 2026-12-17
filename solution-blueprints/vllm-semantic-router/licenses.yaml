@@ -1,0 +1,21 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+components:
+  - name: vLLM Semantic Router (router and dashboard images)
+    spdx: Apache-2.0
+  - name: Python (config-sync image)
+    spdx: PSF-2.0
+  - name: Envoy Gateway, including the gateway-helm chart
+    spdx: Apache-2.0
+  - name: Kubernetes Gateway API
+    spdx: Apache-2.0
+  - name: vLLM
+    spdx: Apache-2.0
+  - name: Gemma 4 12B IT model weights (general AIM)
+    spdx: Apache-2.0
+  - name: Gemma 4 26B A4B IT model weights (medium AIM)
+    spdx: Apache-2.0
+  - name: gpt-oss-120b model weights (large AIM)
+    spdx: Apache-2.0

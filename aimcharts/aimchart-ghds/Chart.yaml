@@ -1,0 +1,25 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+apiVersion: v2
+name: aimchart-ghds
+description: Generic Hallucination Detection Service for AMD AIM
+type: application
+version: 0.1.0
+
+maintainers:
+  - name: AMD
+    url: https://www.amd.com/
+
+annotations:
+  org.opencontainers.image.vendor: AMD
+  com.amd.aim.title: "Generic Hallucination Detection Service"
+  com.amd.aim.description.full: >
+    Hallucination-detection microservice for medical-text summarization, intended as a
+    dependency for blueprints. Given a source text and its summary it reports omissions
+    (an LLM element check and an omission check, MedGemma on AMD Instinct) and fabrications (a DeBERTa NLI support check against the two
+    most relevant source sentences). Fabrication reports are a weak signal.
+  com.amd.aim.description.short: >
+    Omission and fabrication checks for medical summaries, via MedGemma and DeBERTa NLI.
+  com.amd.aim.hfToken.required: "true"

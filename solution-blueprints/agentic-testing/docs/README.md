@@ -129,6 +129,37 @@ This Solution Blueprint utilizes multiple components. For third-party license in
 | Streamlit | Apache-2.0 |
 | MCP (Model Context Protocol) | MIT |
 
+## Unit tests
+
+The suites in `tests/` render this chart's templates and assert on the resulting manifests.
+Nothing is deployed and no cluster is needed. They run with the
+[helm-unittest](https://github.com/helm-unittest/helm-unittest) plugin:
+
+```bash
+helm plugin install https://github.com/helm-unittest/helm-unittest   # once
+```
+
+Running the suites against the blueprint source requires vendoring the subcharts first,
+since the suites assert on subchart templates:
+
+```bash
+helm dependency build
+helm unittest .
+```
+
+The suites also ship inside the published chart, so you can run them against a release you
+have pulled. The subcharts are already vendored in the package, so there is no dependency
+build step here:
+
+```bash
+helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-agentic-testing --untar
+helm unittest ./aimsb-agentic-testing
+```
+
+That is worth doing if you change `values.yaml` or a template for your own deployment: the
+suites pin the service names and derived URLs the components use to reach each other, so
+they will tell you if an override has broken one of those contracts.
+
 ## Terms of Use
 
 AMD Solution Blueprints are released under the [MIT License](https://opensource.org/license/mit), which governs the parts of the software and materials created by AMD. Third-party software and materials used within the Solution Blueprint are governed by their respective licenses.

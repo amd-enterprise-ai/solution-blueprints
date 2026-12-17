@@ -1,0 +1,40 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# Overrides for restock-sim (all keys optional; the defaults are in src/restock/config.py and match
+# this file). Use: uv run restock-sim --config configs/default.toml
+
+host = "0.0.0.0"
+port = 5555
+realtime_factor = 1.0      # 2.0 = twice real time
+
+[scene.conveyor]
+speed = 0.6                # m/s
+start_y = -3.7             # box spawn (off screen)
+exit_y = 3.7               # box leaves the screen -> "completed"
+min_gap = 0.6              # m between boxes on the belt
+
+[scene.box]
+capacity = 12
+
+# Two arm stations along the belt, 2.0 m apart (one arm per two products). The box stops at y in front
+# of the robot. Each product is a horizontal crate of 36 fruits (flat floor, walls leaning outward,
+# rounded corners); crate centres are relative to the robot base.
+[[scene.stations]]
+name = "station_1"
+y = -1.0
+trays = [
+  { item = "apple", center = [0.10, -0.55], layout = "pile", capacity = 36, tilt = 0.0, trough = 0.0, crate_lip = 0.05, crate_side = 0.05 },
+  { item = "orange", center = [0.10, 0.55], layout = "pile", capacity = 36, tilt = 0.0, trough = 0.0, crate_lip = 0.05, crate_side = 0.05 },
+]
+robot = { kind = "ur5e_2f85", speed = 0.6, max_retries = 2 }
+
+[[scene.stations]]
+name = "station_2"
+y = 1.0
+trays = [
+  { item = "kiwi", center = [0.10, -0.55], layout = "pile", capacity = 36, tilt = 0.0, trough = 0.0, crate_lip = 0.05, crate_side = 0.05 },
+  { item = "pear", center = [0.10, 0.55], layout = "pile", capacity = 36, tilt = 0.0, trough = 0.0, crate_lip = 0.05, crate_side = 0.05 },
+]
+robot = { kind = "ur5e_2f85", speed = 0.6, max_retries = 2 }

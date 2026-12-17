@@ -13,7 +13,7 @@ metadata:
 spec:
   type: ClusterIP
   selector:
-    app.kubernetes.io/instance: {{ include "release.fullname" . }}
+    app.kubernetes.io/name: {{ include "release.name" . }}
     app.kubernetes.io/component: playwright-mcp
   ports:
     - name: http

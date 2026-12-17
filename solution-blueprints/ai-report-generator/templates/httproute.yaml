@@ -27,7 +27,7 @@ spec:
     - group: ""
       kind: Service
       name: {{ include "release.fullname" . }}
-      port: {{ .Values.deployment.ports.ui }}
+      port: {{ if .Values.enableUI }}{{ .Values.deployment.ports.ui }}{{ else }}{{ .Values.deployment.ports.api }}{{ end }}
       weight: 1
     timeouts:
       backendRequest: 3600s

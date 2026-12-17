@@ -1,0 +1,168 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# The pipeline has two volumes: the stats volume it shares with the API, and the cache of
+# its compiled MIGraphX programs.
+suite: pipeline stats and compile cache volumes
+templates:
+  - app.yaml
+  - pipeline.yaml
+release:
+  name: sc
+tests:
+  - it: should request the stats volume as ReadWriteMany by default
+    template: app.yaml
+    documentSelector:
+      path: metadata.name
+      value: aimsb-smart-city-public-safety-sc-pipeline-stats
+    asserts:
+      - equal:
+          path: spec.accessModes
+          value: ["ReadWriteMany"]
+
+  - it: should leave the API free to run on any node with a ReadWriteMany stats volume
+    template: app.yaml
+    documentSelector:
+      path: spec.selector.matchLabels.app
+      value: aimsb-smart-city-public-safety-sc-api
+    asserts:
+      - notExists:
+          path: spec.template.spec.affinity
+
+  - it: should request the stats volume as ReadWriteOnce when asked to
+    template: app.yaml
+    set:
+      pipeline.statsPersistence.accessMode: ReadWriteOnce
+    documentSelector:
+      path: metadata.name
+      value: aimsb-smart-city-public-safety-sc-pipeline-stats
+    asserts:
+      - equal:
+          path: spec.accessModes
+          value: ["ReadWriteOnce"]
+
+  # A ReadWriteOnce volume is mounted on one node at a time.
+  - it: should schedule the API onto the pipeline's node with a ReadWriteOnce stats volume
+    template: app.yaml
+    set:
+      pipeline.statsPersistence.accessMode: ReadWriteOnce
+    documentSelector:
+      path: spec.selector.matchLabels.app
+      value: aimsb-smart-city-public-safety-sc-api
+    asserts:
+      - equal:
+          path: spec.template.spec.affinity.podAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].labelSelector.matchLabels.app
+          value: aimsb-smart-city-public-safety-sc-pipeline
+      - equal:
+          path: spec.template.spec.affinity.podAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].topologyKey
+          value: kubernetes.io/hostname
+
+  - it: should refuse an access mode that two pods cannot share
+    template: app.yaml
+    set:
+      pipeline.statsPersistence.accessMode: ReadWriteOncePod
+    asserts:
+      - failedTemplate:
+          errorMessage: "pipeline.statsPersistence.accessMode=ReadWriteOncePod must be ReadWriteMany or ReadWriteOnce: two pods mount the volume."
+
+  - it: should keep the compiled programs on a volume of their own by default
+    template: pipeline.yaml
+    documentSelector:
+      path: metadata.name
+      value: aimsb-smart-city-public-safety-sc-pipeline-cache
+    asserts:
+      - isKind:
+          of: PersistentVolumeClaim
+      - equal:
+          path: spec.accessModes
+          value: ["ReadWriteOnce"]
+      - equal:
+          path: spec.resources.requests.storage
+          value: 2Gi
+      - notExists:
+          path: spec.storageClassName
+
+  - it: should pin the compile cache to a storage class when one is set
+    template: pipeline.yaml
+    set:
+      pipeline.compileCache.storageClassName: mlstorage
+      pipeline.compileCache.size: 5Gi
+    documentSelector:
+      path: metadata.name
+      value: aimsb-smart-city-public-safety-sc-pipeline-cache
+    asserts:
+      - equal:
+          path: spec.storageClassName
+          value: mlstorage
+      - equal:
+          path: spec.resources.requests.storage
+          value: 5Gi
+
+  - it: should mount the compile cache in the pipeline and tell it where the cache is
+    template: pipeline.yaml
+    documentSelector:
+      path: spec.selector.matchLabels.app
+      value: aimsb-smart-city-public-safety-sc-pipeline
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: PIPELINE_COMPILE_CACHE_DIR, value: "/compile_cache" }
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: { name: compile-cache, mountPath: /compile_cache }
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: compile-cache
+            persistentVolumeClaim: { claimName: aimsb-smart-city-public-safety-sc-pipeline-cache }
+
+  - it: should keep the compile cache in the pod when it is not persistent
+    template: pipeline.yaml
+    set:
+      pipeline.compileCache.persistent: false
+    documentSelector:
+      path: spec.selector.matchLabels.app
+      value: aimsb-smart-city-public-safety-sc-pipeline
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: compile-cache
+            emptyDir: { sizeLimit: 2Gi }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: PIPELINE_COMPILE_CACHE_DIR, value: "/compile_cache" }
+
+  # MediaMTX, its Service, the publisher and the pipeline, without a claim for the cache.
+  - it: should render no claim for a compile cache that is not persistent
+    template: pipeline.yaml
+    set:
+      pipeline.compileCache.persistent: false
+    asserts:
+      - hasDocuments:
+          count: 4
+
+  # The image runs as uid and gid 10001, and a new volume is root-owned on most storage.
+  - it: should make the pipeline's volumes writable for the image's user
+    template: pipeline.yaml
+    documentSelector:
+      path: spec.selector.matchLabels.app
+      value: aimsb-smart-city-public-safety-sc-pipeline
+    asserts:
+      - equal:
+          path: spec.template.spec.securityContext.fsGroup
+          value: 10001
+      - equal:
+          path: spec.template.spec.securityContext.fsGroupChangePolicy
+          value: OnRootMismatch
+
+  - it: should give the pipeline the device groups of the common node images
+    template: pipeline.yaml
+    documentSelector:
+      path: spec.selector.matchLabels.app
+      value: aimsb-smart-city-public-safety-sc-pipeline
+    asserts:
+      - equal:
+          path: spec.template.spec.securityContext.supplementalGroups
+          value: [44, 109, 110, 992, 993]

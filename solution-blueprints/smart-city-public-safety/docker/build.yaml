@@ -1,0 +1,35 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# Build configuration consumed by the CI image pipeline
+# (utils/build-and-push-chart-custom-images.sh). REGISTRY, ORG, and TAG are injected by CI;
+# TAG is the chart version, matching the {{ .Chart.Version }} tag referenced in values.yaml.
+# Contexts are relative to this docker/ directory and mirror the local compose.yaml build stanzas.
+# Third-party services (vLLM, TEI, MediaMTX, TimescaleDB, Milvus, etc.) use public images and are
+# not built here; only the four in-repo images are published.
+services:
+  api:
+    build:
+      context: ..
+      dockerfile: smart_city/Dockerfile
+    image: "${REGISTRY:?Must set REGISTRY}/${ORG:?Must set ORG}/image-aimsb-smart-city-public-safety-api:${TAG:?Must set TAG}"
+
+  frontend:
+    build:
+      context: ../frontend
+      dockerfile: Dockerfile
+    image: "${REGISTRY:?Must set REGISTRY}/${ORG:?Must set ORG}/image-aimsb-smart-city-public-safety-frontend:${TAG:?Must set TAG}"
+
+  pipeline:
+    build:
+      context: ..
+      dockerfile: smart_city/combined_pipeline/docker/Dockerfile
+    image: "${REGISTRY:?Must set REGISTRY}/${ORG:?Must set ORG}/image-aimsb-smart-city-public-safety-pipeline:${TAG:?Must set TAG}"
+
+  publisher:
+    # The build downloads the demo videos into the image, since the deployed pod mounts nothing.
+    build:
+      context: ..
+      dockerfile: smart_city/combined_pipeline/docker/publisher.Dockerfile
+    image: "${REGISTRY:?Must set REGISTRY}/${ORG:?Must set ORG}/image-aimsb-smart-city-public-safety-publisher:${TAG:?Must set TAG}"

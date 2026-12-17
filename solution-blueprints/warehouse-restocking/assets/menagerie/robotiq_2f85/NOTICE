@@ -1,0 +1,4 @@
+Robotiq 2F-85 gripper model (MJCF, meshes) from MuJoCo Menagerie:
+https://github.com/google-deepmind/mujoco_menagerie/tree/main/robotiq_2f85
+Derived by the MuJoCo Menagerie authors from the ROS-Industrial URDF description. Licensed under the terms in
+LICENSE in this folder.

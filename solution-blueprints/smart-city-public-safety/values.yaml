@@ -1,0 +1,400 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# Selects a block from platformDefaults below and the llm subchart's image. It sits under
+# `global` because that is the only key both this chart and the subchart read, so one
+# setting configures the pipeline and the LLM.
+global:
+  platform: instinct
+
+platformDefaults:
+  instinct:
+    hsaOverrideGfxVersion: ""        # gfx942/gfx950 are native, so no override
+    decodeMode: software
+    migraphxDisableMlir: "0"
+  radeon:
+    hsaOverrideGfxVersion: "12.0.1"  # gfx1201 / RDNA4 R9700S
+    decodeMode: hardware
+    # DM-Count's FP16 MLIR kernels fail on gfx1201. This is set on the whole pipeline pod,
+    # so OmDet-Turbo also runs without MLIR.
+    migraphxDisableMlir: "1"
+
+metadata:
+  labels: {}
+
+imagePullSecrets: []
+
+# Image for the init containers that hold the API and the simulator until their
+# dependencies accept connections.
+initImage: "busybox:1.36"
+initContainerResources:
+  requests: { cpu: "50m", memory: "64Mi" }
+  limits: { cpu: "200m", memory: "128Mi" }
+
+# The database, object-store and HLS credentials are read from this one Kubernetes Secret,
+# created before deploying (see docs/README.md). The LLM API key has its own settings under
+# llm. Rendering fails if the name is empty. Required keys:
+#   postgres-password   TimescaleDB password; letters and digits only, since it is placed
+#                       inside the database URL the API and simulator connect with
+#   rustfs-access-key   RustFS access key (the object store behind Milvus)
+#   rustfs-secret-key   RustFS secret key
+#   hls-cdn-secret      shared between the frontend gateway and MediaMTX to authorize HLS
+credentials:
+  existingSecret: "smart-city-credentials"
+
+# GPU assignment inside the pipeline pod.
+#
+# These are indices into the devices the pod is allocated, not host GPU indices:
+# the device plugin renumbers allocated GPUs to 0..N-1, where N is
+# pipeline.resources.limits."amd.com/gpu". The visible device mask, the detector device
+# count and the density device are all derived from that allocation, and an index
+# outside it fails when the chart renders.
+gpu:
+  # First device the object detector runs on.
+  detectorId: 0
+  # Unset means "the last allocated device", which is always valid. Set an explicit
+  # index only when the pipeline is allocated enough GPUs to justify it.
+  dmcountId: ~
+  # Group IDs owning /dev/kfd and /dev/dri/render* on the GPU nodes.
+  #
+  # The pipeline image runs as uid 10001. /dev/kfd and /dev/dri/render* are root:video or
+  # root:render with mode 0660, so the pipeline needs one of these groups to open them.
+  #
+  # Kubernetes needs numeric GIDs and they vary by node image, so the list below covers
+  # common values. Extra groups are harmless.
+  #
+  # Where the node's GID is not listed, the pipeline refuses to start and its log names
+  # the GID it needs: add that one here or set runAsRoot below. With access to a GPU node,
+  # `stat -c '%g' /dev/kfd /dev/dri/renderD*` shows it too; the group name is not
+  # reliable, since /dev/kfd is owned by video on some images and render on others.
+  deviceGroups:
+    - 44    # video, most images
+    - 109   # render, Debian/Ubuntu
+    - 110   # render, some Ubuntu node images
+    - 992   # render, RHEL-family and SUSE. These number system groups down from 999,
+    - 993   # so the GID depends on what else the node image installs.
+
+  # Escape hatch for a node whose device GID is not listed above: root opens the devices
+  # whatever group owns them. It also covers storage that hands out volumes only root can
+  # write and ignores fsGroup. Overrides the non-root user in the pipeline image.
+  # The baseline Pod Security level admits a container running as root, so this needs no
+  # more than the rest of the chart does.
+  runAsRoot: false
+
+# Concurrent RTSP streams, at least 1. Cost per stream is CPU-bound, so lower this first
+# when the pipeline cannot be given the cores it needs. Streams that stop producing frames
+# are reported STALE.
+streams:
+  count: 50
+  # How many streams, counting from the first, also run DM-Count and publish the paired
+  # detection and density view. Capped at count.
+  densityDisplay: 50
+  # Seconds without a frame after which the API reports a stream STALE rather than
+  # LIVE, and stops counting it in dashboard and KPI totals. The pipeline stamps
+  # each stream about every 2 s while it is producing.
+  staleAfterSeconds: 15
+
+# --- Values passed to the `llm` subchart (aimchart-llm) ---
+# The report-generation LLM is an AMD Inference Microservice. It selects its own serving
+# profile for the GPU it lands on, so there are no engine flags here.
+#
+# The endpoint must support OpenAI tool calling with tool_choice="auto"; the report
+# agents reach TimescaleDB and Milvus through tools. On vLLM that needs
+# --enable-auto-tool-choice and --tool-call-parser. Report generation fails with a
+# message naming them if the endpoint refuses.
+#
+# model is empty on purpose: the API reads the served id from /v1/models at first use, so
+# it cannot drift from the image set below. Set it to pin one model of a multi-model
+# endpoint, or when existingService points at an external provider.
+llm:
+  nameOverride: "aimsb-smart-city-public-safety-llm"
+  # Host or full URL of an already-running OpenAI-compatible endpoint. Set it to skip
+  # deploying an LLM entirely.
+  existingService: null
+  model: ""
+  # Bearer token for an external endpoint. Prefer apiKeySecretRef, which reads it from a
+  # Kubernetes Secret ({name: ..., key: ...}) instead of from this file.
+  apiKey: ""
+  apiKeySecretRef: {}
+  storage:
+    ephemeral:
+      # Empty puts the model cache in an emptyDir on the node's ephemeral storage. A class
+      # makes the subchart provision a volume of `quantity` instead. Either way the cache
+      # lasts only as long as the pod, so the weights are downloaded again when it is
+      # recreated.
+      storageClassName: ""
+      quantity: 200Gi
+    dshm:
+      sizeLimit: 16Gi
+  platformDefaults:
+    instinct:
+      image: "docker.io/amdenterpriseai/aim-qwen-qwen3-32b:0.11.1"
+      gpus: 1
+      memory_per_gpu: 64
+      cpu_per_gpu: 4
+    radeon:
+      image: "docker.io/amdenterpriseai/aim-radeon-qwen-qwen3-vl-8b-instruct:0.12.0-preview"
+      gpus: 1
+      memory_per_gpu: 32
+      cpu_per_gpu: 4
+
+# --- TEI embedding service (bge-small-en-v1.5), CPU ---
+embed:
+  image: "ghcr.io/huggingface/text-embeddings-inference:cpu-1.6"
+  model: "BAAI/bge-small-en-v1.5"
+  port: 8000
+  resources:
+    requests: { cpu: "2", memory: "4Gi" }
+    limits: { cpu: "4", memory: "8Gi" }
+
+# --- API server (FastAPI) ---
+# Image built and published by CI from smart_city/Dockerfile via docker/build.yaml. For
+# this and the three images below, repository and tag are rendered with tpl: the name
+# derives from the chart name and the tag tracks the chart version, so neither repeats the
+# blueprint name.
+api:
+  image:
+    repository: "registry-1.docker.io/amdenterpriseai/image-{{ .Chart.Name }}-api"
+    tag: "{{ .Chart.Version }}"
+  # Fixed: the image serves on 8000 and the gateway proxies to that port.
+  port: 8000
+  logLevel: INFO
+  # Probed every 10s, so this is the startup budget in tens of seconds. Raise it on a
+  # cluster where startup takes longer.
+  startupProbe:
+    failureThreshold: 40
+  resources:
+    requests: { cpu: "4", memory: "8Gi" }
+    limits: { cpu: "8", memory: "16Gi" }
+
+# --- Video pipeline (OmDet-Turbo + DM-Count, MIGraphX) ---
+# Image built and published by CI from smart_city/combined_pipeline/docker/Dockerfile.
+pipeline:
+  image:
+    repository: "registry-1.docker.io/amdenterpriseai/image-{{ .Chart.Name }}-pipeline"
+    tag: "{{ .Chart.Version }}"
+  # Size of /dev/shm, where the pipeline's processes exchange decoded frames.
+  shmSize: 4Gi
+  # securityContext of the pipeline container. Empty by default, so the pod is admitted
+  # at the baseline Pod Security level, which rejects seccompProfile.type=Unconfined.
+  securityContext: {}
+  # Frame rate of every published output stream, not only the paired view.
+  pairedOutputFps: 30
+  # Published frame size as a fraction of the 1280x640 the pipeline renders, from 0.25
+  # to 1. A browser downloads every camera tile it has on screen, and the bitrate follows
+  # the frame area: about 0.8 Mbit/s per tile at 0.5 and 2 Mbit/s at 1. At 0.5 a tile is
+  # 640x320, which is about the size the dashboard draws it. Encoding the smaller frame
+  # also takes less CPU. Use 1 where viewers are on the same network as the cluster and
+  # want full-size video.
+  #
+  # The dashboard connects only the tiles that are on screen, so eight tiles need about
+  # 6.5 Mbit/s at 0.5 and 16 Mbit/s at 1, and its player holds about three seconds of
+  # video. Where the connection between a browser and the cluster carries less than the
+  # tiles need, each tile plays for a few seconds, freezes while it waits for more video,
+  # and repeats: lower this value, down to 0.25.
+  outputScale: 0.5
+  # Seconds with no stream producing a frame before the liveness probe fails. The
+  # probe checks frame output, so a stalled pipeline is restarted.
+  healthStaleAfterSeconds: 60
+  startupProbe:
+    # 15 s period, so 80 probes allow 20 minutes. No stream publishes until the detector
+    # has its MIGraphX program, which the first start compiles. That takes several
+    # minutes and takes longer on smaller GPUs.
+    failureThreshold: 80
+  # Volume carrying the stats file the pipeline writes and the API reads from another pod.
+  # ReadWriteMany lets the two pods run on different nodes and needs a StorageClass that
+  # offers it, which local-path and most block storage do not. With ReadWriteOnce any
+  # class works: the chart then schedules the API onto the pipeline's node, since such a
+  # volume is mounted on one node at a time. The access mode of an existing claim cannot
+  # be changed. Empty storageClassName uses the cluster default class.
+  statsPersistence:
+    accessMode: ReadWriteMany
+    size: 1Gi
+    storageClassName: ""
+  # The MIGraphX programs the pipeline compiles from its two models, kept so that only
+  # the first start compiles (several minutes) and later starts load them (seconds). An
+  # entry is reused only for the same model, MIGraphX options, ROCm and ONNX Runtime
+  # versions and GPU architecture; anything else compiles again and replaces it.
+  # persistent keeps them on a PersistentVolumeClaim, across new pods and upgrades. Set
+  # it to false to keep them in the pod's ephemeral storage, where they last through a
+  # restart of the container but not through a new pod.
+  compileCache:
+    persistent: true
+    size: 2Gi
+    storageClassName: ""
+  # H.264 encoding, and on Instinct software H.264 decoding, dominate this pod, not
+  # inference, so CPU is what limits how many streams keep up. The limit is high while the
+  # request stays small deliberately: only the request affects scheduling, so the pod still
+  # fits a modest node and runs at a lower frame rate there. Where the cores are not
+  # available, lower streams.count rather than raising the request.
+  resources:
+    requests: { cpu: "16", memory: "16Gi" }
+    limits: { cpu: "96", memory: "64Gi", amd.com/gpu: 2 }
+
+# --- RTSP input publisher (loops demo videos onto MediaMTX) ---
+# Image built and published by CI from smart_city/combined_pipeline/docker/publisher.Dockerfile.
+publisher:
+  image:
+    repository: "registry-1.docker.io/amdenterpriseai/image-{{ .Chart.Name }}-publisher"
+    tag: "{{ .Chart.Version }}"
+  # 1 publishes each demo video at its own frame rate; 0 publishes it as fast as it can
+  # be read.
+  realtimeInput: 1
+  # One process sends every stream, copying the video without re-encoding it. The 50
+  # default streams hold about 0.2 GiB.
+  resources:
+    requests: { cpu: "500m", memory: "1Gi" }
+    limits: { cpu: "4", memory: "4Gi" }
+
+# --- Frontend gateway (nginx + SPA) ---
+# Image built and published by CI from frontend/Dockerfile.
+frontend:
+  image:
+    repository: "registry-1.docker.io/amdenterpriseai/image-{{ .Chart.Name }}-frontend"
+    tag: "{{ .Chart.Version }}"
+  # Port for WebRTC ICE over TCP. MediaMTX listens on it and advertises it, and the gateway
+  # listens and forwards on it, so browsers must be able to reach it.
+  webrtcIceTcpPort: 8189
+  # Addresses MediaMTX offers browsers as WebRTC candidates. Only used by frontend images
+  # built with VITE_VIDEO_TRANSPORT=webrtc; the published image plays HLS.
+  publicWebrtcHosts: "127.0.0.1,localhost"
+  resources:
+    requests: { cpu: "100m", memory: "128Mi" }
+    limits: { cpu: "2", memory: "512Mi" }
+
+# --- MediaMTX (RTSP ingest, HLS and WebRTC/WHEP republish) ---
+mediamtx:
+  image: "bluenviron/mediamtx:1.21.3"
+  # Every input and output stream passes through MediaMTX, which keeps the recent HLS
+  # segments of each one in memory, so memory grows with streams.count. The default 50
+  # demo streams need about 12 GiB. Most of that is the camera inputs: an HLS segment
+  # ends on a keyframe, and the demo clips have one every 8 seconds.
+  resources:
+    requests: { cpu: "2", memory: "12Gi" }
+    limits: { cpu: "8", memory: "16Gi" }
+
+# --- Persistent storage ---
+# Each storageClassName below defaults to "", which the templates turn into an omitted
+# field so the PVC gets the cluster's default StorageClass. Set one to pin a class (for
+# example "mlstorage").
+
+# --- TimescaleDB ---
+postgres:
+  # The -oss tag is the Apache-2.0 edition. It has none of the features under the
+  # Timescale License, and the blueprint uses none of them.
+  image: "timescale/timescaledb:2.14.2-pg16-oss"
+  user: smartcity
+  database: smartcity_db
+  # Fixed: TimescaleDB listens on 5432.
+  port: 5432
+  persistence: { size: 20Gi, storageClassName: "" }
+  # The limits are also what PostgreSQL is sized for: the chart passes them to
+  # timescaledb-tune, which runs once, when the volume is first initialised. Changing
+  # them later does not retune an existing database.
+  resources:
+    requests: { cpu: "500m", memory: "1Gi" }
+    limits: { cpu: "4", memory: "4Gi" }
+
+# --- Milvus + deps ---
+milvus:
+  image: "milvusdb/milvus:v2.4.0"
+  # Fixed: Milvus listens on 19530.
+  port: 19530
+  persistence: { size: 20Gi, storageClassName: "" }
+  resources:
+    requests: { cpu: "500m", memory: "2Gi" }
+    limits: { cpu: "4", memory: "8Gi" }
+etcd:
+  image: "quay.io/coreos/etcd:v3.5.5"
+  persistence: { size: 5Gi, storageClassName: "" }
+  resources:
+    requests: { cpu: "100m", memory: "256Mi" }
+    limits: { cpu: "1", memory: "1Gi" }
+rustfs:
+  image: "rustfs/rustfs:1.0.0-beta.3"
+  persistence: { size: 20Gi, storageClassName: "" }
+  resources:
+    requests: { cpu: "100m", memory: "256Mi" }
+    limits: { cpu: "1", memory: "2Gi" }
+
+# --- Monitoring ---
+# Prometheus scrapes the API. The two exporters below feed the dashboard's GPU, CPU and
+# memory graphs and are off by default, because they need more than a regular namespace
+# allows: DaemonSets, a ServiceAccount, RBAC objects and the privileged Pod Security level.
+# With them off the dashboard shows a note in place of those graphs, and nothing else
+# depends on them. When one is on, give `helm template` the namespace with --namespace: the
+# chart writes it into the permissions and the pod discovery of its Prometheus.
+prometheus:
+  image: "prom/prometheus:v2.51.2"
+  retention: 30d
+  persistence: { size: 10Gi, storageClassName: "" }
+  resources:
+    requests: { cpu: "200m", memory: "512Mi" }
+    limits: { cpu: "1", memory: "2Gi" }
+amdMetricsExporter:
+  image: "rocm/device-metrics-exporter:v1.4.2"
+  # The exporter opens /dev/kfd and /dev/dri directly so it can report every GPU on
+  # the node; a pod that requests amd.com/gpu sees only the GPUs allocated to it.
+  #
+  # The exporter's agent needs privileged to enumerate the cards, and it has a ClusterRole
+  # to read the nodes and pods that own each GPU.
+  enabled: false
+  # Node labels the DaemonSet is limited to. Empty runs it on every node. The pod mounts
+  # /dev/kfd, which exists only on GPU nodes, so on a cluster that mixes GPU and CPU-only
+  # nodes set a label your GPU nodes carry.
+  nodeSelector: {}
+  resources:
+    requests: { cpu: "100m", memory: "128Mi" }
+    limits: { cpu: "500m", memory: "512Mi" }
+nodeExporter:
+  image: "prom/node-exporter:v1.8.2"
+  # A DaemonSet that mounts the node's root filesystem through hostPath.
+  enabled: false
+  resources:
+    requests: { cpu: "50m", memory: "64Mi" }
+    limits: { cpu: "200m", memory: "256Mi" }
+
+# --- RAG knowledge base ---
+# Documents the API indexes into Milvus at startup, which the SOP Advisor agent searches.
+# The bundled policy and SOP documents ship inside the API image at this path. Report
+# generation matches each incident to a policy, so it needs documents to index.
+#
+# Set existingConfigMap to a ConfigMap of .md or .pdf files to index site-specific
+# documents instead; it is mounted over this path, replacing the bundled set. A ConfigMap
+# holds at most 1 MiB, so larger document sets need another volume type.
+rag:
+  docs:
+    path: /app/smart_city/docs/policy
+    existingConfigMap: ""
+
+# --- Simulator (a Job that seeds TimescaleDB with synthetic history) ---
+# The API runs the same seed at startup, so disabling the Job does not remove the
+# synthetic history.
+simulator:
+  enabled: true
+  resources:
+    requests: { cpu: "250m", memory: "512Mi" }
+    limits: { cpu: "2", memory: "2Gi" }
+
+# --- Ingress (HTTPRoute via gateway) ---
+# hostname is the DNS name that should route to this release, for example
+# "smart-city.example.com". Leave it empty and the route matches a Host header of
+# "<chart>-<release>.<domain>" instead; either way the route does not claim every
+# hostname on the gateway.
+http_route:
+  enabled: false
+  hostname: ""
+  gateway:
+    name: https
+    namespace: envoy-gateway-system
+
+# AIM images download their weights from Hugging Face on first start. The default models
+# are not gated, so no token is needed; where one is, the LLM reads it from a Secret
+# through its own env_vars block:
+#
+# llm:
+#   env_vars:
+#     HF_TOKEN:
+#       name: hf-token   # Secret name
+#       key: hf-token    # key within it

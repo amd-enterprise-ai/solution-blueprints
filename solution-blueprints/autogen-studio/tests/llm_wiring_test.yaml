@@ -1,0 +1,133 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# OPENAI_API_BASE_URL is the only address the app has for its model backend, and
+# it is not written literally anywhere. `container.env` in _helpers.tpl builds a
+# synthetic context (.Values.llm, and a Chart named after the `llm` alias) and
+# hands it to the subchart's own `aimchart-llm.url` helper. The string that comes
+# out therefore depends on the subchart's naming rules, so these assertions are
+# paired with subchart_contracts_test.yaml, which pins the other side.
+suite: llm endpoint and credential wiring
+templates:
+  - deployment.yaml
+release:
+  name: ags
+tests:
+  - it: should dial the bundled llm by the in-cluster name its subchart publishes
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OPENAI_API_BASE_URL
+            value: "http://aimsb-autogen-studio-llm-ags/v1"
+
+  # llm.nameOverride is what keeps both sides aligned by default. With it gone,
+  # the name falls back to the chart name on each side: the subchart uses the
+  # dependency's `alias:`, and container.env hardcodes the literal "llm" to match
+  # it. Renaming the alias in Chart.yaml without editing that literal would break
+  # the pairing, and only this configuration exposes it.
+  - it: should still agree with the subchart when the name override is removed
+    set:
+      llm.nameOverride: null
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OPENAI_API_BASE_URL
+            value: "http://llm-ags/v1"
+
+  - it: should treat a bare host:port external endpoint as plain http
+    set:
+      llm.existingService: my-llm.svc:8000
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OPENAI_API_BASE_URL
+            value: "http://my-llm.svc:8000/v1"
+
+  - it: should keep the scheme of an external endpoint and append the api suffix
+    set:
+      llm.existingService: https://api.example.com
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OPENAI_API_BASE_URL
+            value: "https://api.example.com/v1"
+
+  - it: should not double the api suffix when the endpoint already carries one
+    set:
+      llm.existingService: https://api.example.com/v1
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OPENAI_API_BASE_URL
+            value: "https://api.example.com/v1"
+
+  - it: should read the api key from a secret and keep the literal out of the pod spec
+    set:
+      llm.apiKey: sk-plaintext
+      llm.apiKeySecretRef:
+        name: my-llm-credentials
+        key: api-key
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: LLM_API_KEY
+            valueFrom:
+              secretKeyRef:
+                name: my-llm-credentials
+                key: api-key
+      # The secretRef branch must win outright: an env list carrying both would
+      # leave the plaintext key readable in the manifest.
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: LLM_API_KEY
+            value: sk-plaintext
+
+  - it: should fall back to a literal api key when no secret is referenced
+    set:
+      llm.apiKey: sk-plaintext
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: LLM_API_KEY
+            value: sk-plaintext
+
+  - it: should omit the api key when the backend needs none
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: LLM_API_KEY
+          any: true
+
+  - it: should pass an explicitly configured model through to the app
+    set:
+      llm.model: Qwen/Qwen3-32B
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: LLM_MODEL
+            value: Qwen/Qwen3-32B
+
+  # The entrypoint branches on LLM_MODEL being empty: unset, it polls the AIM
+  # service for /v1/models and takes the first id. Shipping the var with an empty
+  # value would send it down the "use the provided name" branch with nothing in it.
+  - it: should leave the model unset so the entrypoint discovers it from the service
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: LLM_MODEL
+          any: true
+
+  # The gallery file is envsubst'd against this environment at startup; the other
+  # half of that contract is in config_volume_test.yaml.

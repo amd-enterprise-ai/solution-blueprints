@@ -377,14 +377,22 @@ necessary in that case.
 This Solution Blueprint utilizes multiple components. For third-party license information, refer to
 each component's documentation. Key third-party components are listed below.
 
-| Component  | License             |
-|------------|---------------------|
-| FastAPI    | MIT                 |
-| LangGraph  | MIT                 |
-| ChromaDB   | Apache 2.0          |
-| PostgreSQL | PostgreSQL License  |
-| Redis      | BSD-3-Clause        |
-| Pydantic   | MIT                 |
+| Component         | License        |
+|-------------------|----------------|
+| FastAPI           | MIT            |
+| LangGraph         | MIT            |
+| ChromaDB          | Apache-2.0     |
+| PostgreSQL        | PostgreSQL     |
+| Redis             | BSD-3-Clause   |
+| Pydantic          | MIT            |
+| httpx             | BSD-3-Clause   |
+| uvicorn           | BSD-3-Clause   |
+| asyncpg           | Apache-2.0     |
+| Pillow            | MIT-CMU        |
+| python-multipart  | Apache-2.0     |
+| React             | MIT            |
+| ReactDOM          | MIT            |
+| PapaParse         | MIT            |
 
 The blueprint also relies on AMD Inference Microservices (AIMs) for the default LLM and VLM
 backends. These are governed by their respective model and image licenses; see the

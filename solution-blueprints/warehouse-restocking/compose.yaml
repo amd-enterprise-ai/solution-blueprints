@@ -1,0 +1,57 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# Single-machine deployment with Docker Compose (see docs/DEPLOYMENT.md).
+#
+#   docker compose --profile aim up -d                       # app + a local AIM on an AMD Radeon GPU
+#   LLM_BASE_URL=http://host:8000/v1 docker compose up -d    # app + an existing OpenAI-compatible VLM endpoint
+#   LLM_BASE_URL= docker compose up -d                       # app only: simulation and UI, no agent or vision
+#
+# Then open http://localhost:8080. The app image tag follows the chart version in Chart.yaml. The APIs have no
+# authentication, so the ports are published on this machine only (127.0.0.1); see docs/DEPLOYMENT.md before
+# opening them to other machines.
+name: warehouse-restocking
+
+services:
+  app:
+    image: registry-1.docker.io/amdenterpriseai/image-aimsb-warehouse-restocking-app:0.1.0
+    ports:
+      - "127.0.0.1:8080:8080" # web UI and HTTP API
+      - "127.0.0.1:5555:5555" # JSON socket API for external orchestrators
+    environment:
+      LLM_BASE_URL: ${LLM_BASE_URL-http://aim:8000/v1}
+      LLM_MODEL: ${LLM_MODEL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+    deploy:
+      resources:
+        limits:
+          cpus: "8"
+          memory: 4g
+    # On an AMD Radeon machine, uncomment to render the camera images on the GPU too (a smoother live stream); the
+    # AIM and the app share the card. Without it the app renders on the CPU. RENDER_GID is the ID of the host's
+    # render group: getent group render | cut -d: -f3
+    # devices:
+    #   - /dev/dri
+    # group_add:
+    #   - video
+    #   - "${RENDER_GID:-render}"
+    restart: unless-stopped
+
+  aim:
+    profiles: [aim]
+    image: ${AIM_IMAGE:-docker.io/amdenterpriseai/aim-radeon-qwen-qwen3-vl-8b-instruct:0.12.0-preview}
+    devices:
+      - /dev/kfd
+      - /dev/dri
+    group_add:
+      - video
+    shm_size: 16g
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - aim-cache:/workload # downloaded model weights survive restarts
+    restart: unless-stopped
+
+volumes:
+  aim-cache:

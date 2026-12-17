@@ -1,0 +1,219 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# nginx config template. The container entrypoint runs envsubst over the ${...} placeholders
+# below before starting nginx, so upstream hostnames work in both Docker Compose (service names
+# api/mediamtx/prometheus) and Kubernetes (release-prefixed Service names). Only these variables
+# are substituted (nginx's own $variables are left intact):
+#   API_HOST, MEDIAMTX_HOST, PROMETHEUS_HOST, HLS_CDN_SECRET, WEBRTC_ICE_TCP_PORT, GATEWAY_TLS_DIR
+
+# Fixed worker count: this gateway only proxies a few backends, and "auto" starts one worker
+# per CPU, which exhausts file descriptors on high-core nodes.
+worker_processes 4;
+
+error_log /var/log/nginx/error.log notice;
+pid       /var/run/nginx.pid;
+
+events {
+    worker_connections 1024;
+}
+
+http {
+    include      /etc/nginx/mime.types;
+    default_type application/octet-stream;
+    sendfile     on;
+    keepalive_timeout 65;
+
+    gzip on;
+    gzip_vary on;
+    gzip_proxied any;
+    gzip_comp_level 6;
+    gzip_min_length 256;
+    gzip_types
+        text/plain
+        text/css
+        text/javascript
+        application/javascript
+        application/json
+        application/xml
+        image/svg+xml;
+
+    # At most 30 API requests a second from one client address, with bursts of 50
+    # (see the /api/ location).
+    limit_req_zone $binary_remote_addr zone=api_limit:10m rate=30r/s;
+
+    server {
+        listen 80;
+        # HTTP/2 carries every camera tile's playlist and segment requests on one connection,
+        # where HTTP/1.1 limits a browser to six connections per host. Browsers only use
+        # HTTP/2 over HTTPS.
+        listen 443 ssl;
+        http2 on;
+        ssl_certificate     ${GATEWAY_TLS_DIR}/tls.crt;
+        ssl_certificate_key ${GATEWAY_TLS_DIR}/tls.key;
+        ssl_session_cache   shared:TLS:10m;
+        # Plain HTTP sent to the HTTPS port is redirected to HTTPS on the same address.
+        error_page 497 =301 https://$http_host$request_uri;
+        server_name _;
+        root /usr/share/nginx/html;
+        index index.html;
+
+        # Security headers. A location that sets any add_header of its own inherits none of
+        # these, so such locations repeat them.
+        add_header X-Frame-Options "SAMEORIGIN" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header X-XSS-Protection "1; mode=block" always;
+        add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+
+        # Answered by nginx itself, for the container's health check.
+        location /health {
+            access_log off;
+            default_type text/plain;
+            return 200 'ok';
+        }
+
+        location ^~ /api/ {
+            limit_req zone=api_limit burst=50 nodelay;
+            proxy_pass http://${API_HOST}:8000/api/;
+            proxy_http_version 1.1;
+            proxy_set_header Host $http_host;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto $scheme;
+            proxy_connect_timeout 60s;
+            proxy_send_timeout 60s;
+            proxy_read_timeout 60s;
+        }
+
+        # The API's WebSocket channels, which stay open for as long as the dashboard does.
+        location ^~ /ws/ {
+            proxy_pass http://${API_HOST}:8000/ws/;
+            proxy_http_version 1.1;
+            proxy_set_header Upgrade $http_upgrade;
+            proxy_set_header Connection "upgrade";
+            proxy_set_header Host $http_host;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_read_timeout 3600s;
+            proxy_send_timeout 3600s;
+        }
+
+        # The dashboard's metric graphs query Prometheus through here.
+        location ^~ /prometheus/ {
+            proxy_pass http://${PROMETHEUS_HOST}:9090/;
+            proxy_http_version 1.1;
+            proxy_set_header Host $http_host;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto $scheme;
+        }
+
+        # MediaMTX's WHEP endpoint, used when the dashboard is built to play over WebRTC.
+        location ^~ /webrtc/ {
+            # The same MediaMTX listener takes WebRTC publishing, without credentials. The
+            # gateway forwards playback only, so a viewer cannot publish over a camera.
+            location ~ /(whip|publish)(/|$) {
+                return 403;
+            }
+            proxy_pass http://${MEDIAMTX_HOST}:8889/;
+            proxy_http_version 1.1;
+            proxy_set_header Host $http_host;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto $scheme;
+            proxy_redirect ~^http://[^/]+/(.*)$ $scheme://$http_host/webrtc/$1;
+            proxy_redirect ~^/(.*)$ $scheme://$http_host/webrtc/$1;
+            proxy_buffering off;
+        }
+
+        # HLS media segments (fmp4). The upstream Content-Type is replaced with
+        # application/octet-stream because some proxies and tunnels drop "video/mp4" responses;
+        # hls.js parses segments by content, not by HTTP Content-Type. The Authorization header
+        # puts MediaMTX in CDN mode.
+        location ~ ^/hls/.+\.(mp4|m4s|ts)$ {
+            # Strip the /hls/ prefix (regex proxy_pass can't do it via a trailing slash) so
+            # MediaMTX receives /cam.../segment.mp4, matching the playlist location's mapping.
+            rewrite ^/hls/(.*)$ /$1 break;
+            proxy_pass http://${MEDIAMTX_HOST}:8888;
+            proxy_http_version 1.1;
+            proxy_set_header Host $http_host;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto $scheme;
+            proxy_set_header Authorization "Bearer ${HLS_CDN_SECRET}";
+            proxy_buffering off;
+            proxy_hide_header Content-Type;
+            default_type application/octet-stream;
+            add_header Cache-Control "no-store" always;
+            add_header Access-Control-Allow-Origin * always;
+            add_header X-Frame-Options "SAMEORIGIN" always;
+            add_header X-Content-Type-Options "nosniff" always;
+            add_header X-XSS-Protection "1; mode=block" always;
+            add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+        }
+
+        # HLS playlists. The Authorization: Bearer header puts MediaMTX in CDN mode, which
+        # disables its HLS cookie check, so playback works behind proxies or tunnels that do
+        # not round-trip Set-Cookie.
+        location /hls/ {
+            proxy_pass http://${MEDIAMTX_HOST}:8888/;
+            proxy_http_version 1.1;
+            proxy_set_header Host $http_host;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto $scheme;
+            proxy_set_header Authorization "Bearer ${HLS_CDN_SECRET}";
+            proxy_buffering off;
+            add_header Cache-Control "no-store" always;
+            add_header Access-Control-Allow-Origin * always;
+            add_header X-Frame-Options "SAMEORIGIN" always;
+            add_header X-Content-Type-Options "nosniff" always;
+            add_header X-XSS-Protection "1; mode=block" always;
+            add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+        }
+
+        # Every path the dashboard does not serve as a file is the single-page app.
+        location / {
+            try_files $uri $uri/ /index.html;
+        }
+
+        # The page names the bundle files of its build, so a browser checks it on every
+        # load and picks up a new build right after an upgrade.
+        location = /index.html {
+            add_header Cache-Control "no-cache" always;
+            add_header X-Frame-Options "SAMEORIGIN" always;
+            add_header X-Content-Type-Options "nosniff" always;
+            add_header X-XSS-Protection "1; mode=block" always;
+            add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+        }
+
+        # The build puts a content hash in the name of every file under /assets/, so a
+        # name never changes its content.
+        location /assets/ {
+            expires 1y;
+            add_header Cache-Control "public, immutable";
+            add_header X-Frame-Options "SAMEORIGIN" always;
+            add_header X-Content-Type-Options "nosniff" always;
+            add_header X-XSS-Protection "1; mode=block" always;
+            add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+            access_log off;
+        }
+
+        error_page 500 502 503 504 /50x.html;
+        location = /50x.html {
+            root /usr/share/nginx/html;
+            internal;
+        }
+    }
+}
+
+# WebRTC ICE over TCP: browsers connect to the host on WEBRTC_ICE_TCP_PORT and nginx forwards
+# to MediaMTX on the same port, the one MediaMTX advertises in its candidates. The stream module
+# is built into nginx:alpine, so no load_module is needed.
+stream {
+    server {
+        listen ${WEBRTC_ICE_TCP_PORT};
+        proxy_pass ${MEDIAMTX_HOST}:${WEBRTC_ICE_TCP_PORT};
+    }
+}

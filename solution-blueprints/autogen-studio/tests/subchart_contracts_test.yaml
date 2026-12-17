@@ -1,0 +1,63 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# llm_wiring_test.yaml asserts the address the app dials. Those assertions only
+# prove the parent is self-consistent: both sides run the same helper over the
+# same values, so a subchart bump that changed how the Service is named would
+# move them together and keep the suite green while the pod pointed at nothing.
+# These tests render the subchart's own templates and pin the name and port the
+# derived URL is made of, so a dependency bump that breaks the contract fails here.
+suite: llm subchart contracts
+release:
+  name: ags
+tests:
+  # Contract: OPENAI_API_BASE_URL is http://aimsb-autogen-studio-llm-ags/v1.
+  - it: should publish the llm under the name the app dials
+    templates:
+      - charts/llm/templates/service.yml
+    asserts:
+      - isKind:
+          of: Service
+      - equal:
+          path: metadata.name
+          value: aimsb-autogen-studio-llm-ags
+      - equal:
+          path: spec.selector.app
+          value: aimsb-autogen-studio-llm-ags
+
+  # The derived URL carries no port, which is only correct while the Service
+  # listens on 80. A subchart that moved to a non-default port would need
+  # container.env to start emitting one.
+  - it: should listen on the default http port the derived url assumes
+    templates:
+      - charts/llm/templates/service.yml
+    asserts:
+      - equal:
+          path: spec.ports[0].port
+          value: 80
+
+  # Pairs with "should still agree with the subchart when the name override is
+  # removed" in llm_wiring_test.yaml: this is the side that proves the fallback
+  # name comes from the `alias: llm` in Chart.yaml.
+  - it: should fall back to the dependency alias when the name override is removed
+    templates:
+      - charts/llm/templates/service.yml
+    set:
+      llm.nameOverride: null
+    asserts:
+      - equal:
+          path: metadata.name
+          value: llm-ags
+
+  # The app polls OPENAI_API_BASE_URL + /v1/models on startup and blocks until it
+  # answers, so the Service has to reach the port the AIM container serves on.
+  - it: should route to the port the aim container serves on
+    templates:
+      - charts/llm/templates/service.yml
+    set:
+      llm.env_vars.AIM_PORT: 9000
+    asserts:
+      - equal:
+          path: spec.ports[0].targetPort
+          value: 9000

@@ -1,0 +1,437 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# Default values for aimsb-vllm-semantic-router.
+#
+# The routing policy lives under `semantic-router.config`.
+
+# ---------------------------------------------------------------------------
+# Image pull secrets
+# ---------------------------------------------------------------------------
+imagePullSecrets: []
+
+# ---------------------------------------------------------------------------
+# AIM LLM backends
+# ---------------------------------------------------------------------------
+# Each tier below is deployed from the `aimchart-llm` dependency unless its
+# `existingService` is set; then nothing is deployed for that tier and the
+# router uses the given endpoint.
+
+# Catch-all fallback, Gemma 4 12B by default.
+# Keys in this block are passed to the `general` aimchart-llm dependency.
+general:
+  image: docker.io/amdenterpriseai/aim-google-gemma-4-12b-it:2026.22.0
+  platform: instinct
+  storage:
+    ephemeral:
+      quantity: 64Gi
+      # Storage class for model weights. Override with
+      # --set general.storage.ephemeral.storageClassName=<sc>.
+      storageClassName: mlstorage
+  env_vars:
+    AIM_CACHE_PATH: /workload/model-cache
+    HF_HOME: /workload/model-cache
+  # Reuse an LLM you already run instead of deploying this AIM.
+  # Accepts a Service name, <service>.<namespace>.svc.cluster.local:<port>, or
+  # a full URL. When set, also update semantic-router._tierModelIds.general to
+  # match the model name the external service reports on /v1/models.
+  existingService: null
+
+# Mid tier: Gemma 4 26B A4B IT by default; the routing decisions below enable
+# reasoning mode for this tier.
+medium:
+  image: docker.io/amdenterpriseai/aim-google-gemma-4-26b-a4b-it:2026.22.1
+  platform: instinct
+  storage:
+    ephemeral:
+      quantity: 128Gi
+      storageClassName: mlstorage
+  env_vars:
+    AIM_CACHE_PATH: /workload/model-cache
+    HF_HOME: /workload/model-cache
+  # Also update semantic-router._tierModelIds.medium when switching to an
+  # existingService with a different model name, and
+  # semantic-router._tierReasoning.medium when that model does not turn
+  # thinking on with chat_template_kwargs.enable_thinking.
+  existingService: null
+
+# Hard prompts and medium computer-science tasks.
+large:
+  image: docker.io/amdenterpriseai/aim-openai-gpt-oss-120b:2026.26.0
+  platform: instinct
+  storage:
+    ephemeral:
+      quantity: 256Gi
+      storageClassName: mlstorage
+  env_vars:
+    AIM_CACHE_PATH: /workload/model-cache
+    HF_HOME: /workload/model-cache
+  # Also update semantic-router._tierModelIds.large when switching to an
+  # existingService with a different model name.
+  existingService: null
+
+# Global values passed to all subcharts.
+global:
+  platform: instinct
+
+
+# ---------------------------------------------------------------------------
+# Upstream semantic-router subchart values
+# ---------------------------------------------------------------------------
+semantic-router:
+  replicaCount: 1
+
+  # This blueprint supports standalone mode only: the router serves the
+  # OpenAI-compatible API itself. Keep it at `standalone`; templates/validate.yaml
+  # rejects any other value. Extproc mode is available in the official vLLM
+  # Semantic Router.
+  gateway:
+    mode: standalone
+
+  # The default is a minimal deployment: no ServiceAccounts and no RBAC objects.
+  # The pods run as the namespace's default ServiceAccount, and the dashboard
+  # pages that read or save the router configuration do not load. Routing
+  # changes are made in the values and deployed again.
+  #
+  # For the full dashboard, set serviceAccount.create and rbac.create to true.
+  # rbac.create=true needs serviceAccount.create=true (the chart refuses to
+  # render otherwise) and creates:
+  #   - a namespaced Role and RoleBinding that let the dashboard read and save
+  #     the router ConfigMap;
+  #   - a ClusterRole and ClusterRoleBinding for the upstream IntelligentPool and
+  #     IntelligentRoute custom resources, which this blueprint does not use.
+  # serviceAccount.create creates one ServiceAccount for the router and one for
+  # the dashboard.
+  serviceAccount:
+    create: false
+
+  rbac:
+    create: false
+
+  # Extra CLI flags for the router binary. gateway.mode, --listener-address,
+  # --api-port and --api-bind are injected by the upstream chart and must not
+  # be repeated here. --secure=false is the upstream default; listed explicitly
+  # for visibility.
+  args:
+    - "--secure=false"
+
+  extraEnv: []
+
+  resources:
+    requests:
+      memory: 3Gi
+      cpu: "1"
+    limits:
+      memory: 7Gi
+      cpu: "2"
+
+  persistence:
+    enabled: true
+    # Empty: use the cluster default StorageClass. Use "-" to render storageClassName: "".
+    storageClassName: ""
+    size: 30Gi
+    accessMode: ReadWriteOnce
+
+  # ----- Dashboard -----
+  dashboard:
+    enabled: true
+    # Off: an internet-reachable deployment must not be claimable by the first
+    # visitor. Provision the admin account via envFrom (see below).
+    allowOpenBootstrap: false
+    # Read-only by default
+    readonly: true
+
+    resources:
+      requests:
+        memory: 128Mi
+        cpu: "100m"
+      limits:
+        memory: 512Mi
+        cpu: "500m"
+
+    # JWT signing secret. Leave existingSecret empty to use the upstream chart's
+    # per-start random fallback (fine for demos; sessions do not survive pod restarts).
+    # Set existingSecret to a stable Secret to keep sessions across restarts:
+    #   kubectl create secret generic <release>-dashboard-jwt \
+    #     --from-literal=jwt-secret=$(openssl rand -hex 32) -n <namespace>
+    jwtSecret:
+      existingSecret: ""
+      existingSecretKey: jwt-secret
+
+    # Admin account provisioned at startup from the DASHBOARD_ADMIN_* env vars.
+    # While allowOpenBootstrap is false, nobody can sign in unless these are set.
+    # Create a Secret with the full env var
+    # names as keys (DASHBOARD_ADMIN_EMAIL, DASHBOARD_ADMIN_NAME,
+    # DASHBOARD_ADMIN_PASSWORD) and reference it in envFrom.
+    # v0.5.0 requires an email address for DASHBOARD_ADMIN_EMAIL.
+    # Example:
+    #   kubectl create secret generic <release>-dashboard-admin \
+    #     --from-literal=DASHBOARD_ADMIN_EMAIL=admin@example.com \
+    #     --from-literal=DASHBOARD_ADMIN_NAME="Admin User" \
+    #     --from-literal=DASHBOARD_ADMIN_PASSWORD=<password-at-least-9-chars> \
+    #     -n <namespace>
+    # Then set envFrom below (e.g. to supply the admin Secret — see example above).
+    envFrom: []
+
+    # Extra dashboard environment variables. Keep TARGET_ENVOY_URL unset: the
+    # upstream chart then points the Playground at the router itself, and
+    # templates/validate.yaml rejects TARGET_ENVOY_URL here.
+    extraEnv: []
+
+    persistence:
+      enabled: true
+      storageClassName: ""
+      size: 1Gi
+      accessMode: ReadWriteOnce
+      mountPath: /app/data
+
+    # Keep disabled: this blueprint manages the dashboard HTTPRoute itself
+    # (templates/httproute-dashboard.yaml, enabled with `http_route.enabled`),
+    # attaching it to the shared `https` Gateway with the right hostname pattern
+    # and 600 s timeout. Enabling this would render a second HTTPRoute from the
+    # upstream subchart and cause a routing conflict.
+    httpRoute:
+      enabled: false
+
+  # ----- Router configuration -----
+  # The `providers` section is NOT listed here: it is generated dynamically
+  # from the tier configurations in templates/_helpers.tpl, so that the AIM
+  # service addresses always match the release name.
+  config:
+    version: v0.5
+    # listeners: not set here. The upstream default (one HTTP listener on port
+    # 8899) applies.
+    recipes:
+      - name: default
+        signals:
+          domains:
+          - name: computer science
+            description: "Programming, algorithms, data structures, debugging, systems and software design."
+            labels: ["computer science"]
+          - name: law
+            description: "Legislation, contracts, case law, compliance and regulatory questions."
+            labels: [law]
+          - name: business
+            description: "Strategy, management, marketing, accounting and operations."
+            labels: [business]
+          - name: history
+            description: "Historical events, periods, figures and long-form historical analysis."
+            labels: [history]
+          - name: economics
+            description: "Micro and macroeconomics, econometrics, markets and quantitative finance."
+            labels: [economics]
+          - name: math
+            description: "Algebra, calculus, probability, statistics and mathematical proofs."
+            labels: [math]
+          - name: physics
+            description: "Mechanics, thermodynamics, electromagnetism, quantum physics and related problems."
+            labels: [physics]
+
+          # Both rules read the same easy/medium/hard rating. A rule without
+          # `labels` matches nothing, so each rule lists the levels it matches.
+          complexity:
+          # Whether a prompt needs a reasoning-capable model: hard prompts only.
+          - name: needs_reasoning
+            description: "Escalate multi-step reasoning, derivation and analysis-heavy prompts."
+            labels: [hard]
+          # The full difficulty scale, for decisions that treat medium differently.
+          - name: difficulty
+            description: "How difficult a request is to answer well: easy, medium or hard."
+            labels: [easy, medium, hard]
+
+          jailbreak: []
+          pii: []
+
+        # HIGHER priority wins. The router picks the first matching decision, so
+        # specific rules carry large numbers and the catch-all carries the smallest.
+        decisions:
+          # One decision per tier. Computer science is split by difficulty:
+          # hard and medium -> large, easy -> medium. Prompts that need
+          # reasoning (rated hard) in any other domain also go to large.
+          - name: large-tier
+            description: "Prompts that need reasoning, in any domain, and medium computer-science prompts, go to the large model."
+            priority: 300
+            rules:
+              operator: OR
+              conditions:
+                - type: complexity
+                  name: needs_reasoning
+                  label: hard
+                - operator: AND
+                  conditions:
+                    - type: domain
+                      name: computer science
+                    - type: complexity
+                      name: difficulty
+                      label: medium
+            modelRefs:
+              - model: large
+                use_reasoning: false
+            algorithm:
+              type: static
+
+          - name: knowledge
+            description: "Business, history, law, economics, math, physics and easy computer-science prompts go to the medium model."
+            priority: 200
+            rules:
+              operator: OR
+              conditions:
+                - type: domain
+                  name: business
+                - type: domain
+                  name: history
+                - type: domain
+                  name: law
+                - type: domain
+                  name: economics
+                - type: domain
+                  name: math
+                - type: domain
+                  name: physics
+                - operator: AND
+                  conditions:
+                    - type: domain
+                      name: computer science
+                    - type: complexity
+                      name: difficulty
+                      label: easy
+            modelRefs:
+              # The large model (GPT-OSS) always reasons natively,
+              # so its decision needs no use_reasoning flag.
+              - model: medium
+                use_reasoning: true
+                reasoning_mode: enabled
+            algorithm:
+              type: static
+
+          # Small talk and every prompt that matches no decision above.
+          - name: catch-all
+            description: "Everything else, including everyday conversation and small talk, goes to the general model."
+            priority: 100
+            modelRefs:
+              - model: general
+                use_reasoning: false
+            algorithm:
+              type: static
+
+    global:
+      router:
+        strategy: priority
+        clear_route_cache: true
+      stores:
+        response_cache:
+          backend_type: memory
+          ttl_seconds: 3600
+          max_entries: 2048
+          eviction_policy: lru
+      services:
+        # Bind the management API on all interfaces so the dashboard pod can
+        # reach the router's HTTP management API across pod network boundaries.
+        management_api:
+          bind_address: "0.0.0.0"
+        observability:
+          metrics:
+            enabled: true
+
+  # Provider model IDs used by the router when forwarding requests to each tier.
+  # The router rewrites the request body's `model` field to `provider_model_id`
+  # before forwarding. These must match the model name the AIM's vLLM instance
+  # reports on /v1/models.
+  #
+  # These are defined here (under semantic-router:) rather than on the top-level
+  # tier keys because the effectiveConfig template override runs inside the
+  # subchart context and cannot read top-level general/medium/large values.
+  #
+  # Keep in sync with the `image:` on each tier above. When switching a tier's
+  # AIM via `existingService`, update the matching entry here too.
+  _tierModelIds:
+    general: "google/gemma-4-12B-it"
+    medium: "google/gemma-4-26B-A4B-it"
+    large: "openai/gpt-oss-120b"
+
+  # Copy of each tier's existingService, for the same reason
+  # as _tierModelIds. The router forwards requests to these endpoints itself.
+  # Leave empty for tiers deployed by this chart. validate.yaml fails the render
+  # if an entry does not match the tier's existingService.
+  _tierEndpoints:
+    general: ""
+    medium: ""
+    large: ""
+
+  # Thinking control for a tier, written as providers.models[].reasoning on a fresh
+  # install. On a route with use_reasoning: true the router sets
+  # chat_template_kwargs.enable_thinking to true, otherwise to false. enable_thinking
+  # is the Gemma 4 chat-template variable that puts <|think|> in the system prompt.
+  # modes must list "enabled" because the route sets reasoning_mode: enabled. Do not
+  # add "disabled: false": the field is a string in v0.5.0 and this family type
+  # does not use it.
+  _tierReasoning:
+    medium:
+      type: chat_template_kwargs
+      parameter: enable_thinking
+      modes: [enabled, disabled]
+      default_mode: enabled
+
+  # Disable all optional subchart dependencies.
+  dependencies:
+    semanticCache:
+      redis:
+        enabled: false
+      milvus:
+        enabled: false
+    responseApi:
+      redis:
+        enabled: false
+    observability:
+      jaeger:
+        enabled: false
+      prometheus:
+        enabled: false
+      grafana:
+        enabled: false
+
+# ---------------------------------------------------------------------------
+# Shared HTTPS Gateway (dashboard and API HTTPRoutes)
+# ---------------------------------------------------------------------------
+# The Gateway named below must already exist.
+http_route:
+  # true: expose the dashboard at https://<release-fullname>.<cluster-domain>/
+  enabled: false
+  api:
+    # true: expose the LLM API (the router) at
+    # https://<release-fullname>-api.<cluster-domain>/
+    enabled: false
+  gateway:
+    name: https
+    namespace: envoy-gateway-system
+
+# ---------------------------------------------------------------------------
+# Live config sync (opt-in: deploy with -f values-live-config.yaml)
+# ---------------------------------------------------------------------------
+# A small pod keeps the router config file on the router's models volume equal to the router
+# ConfigMap, so a dashboard save reaches the router in seconds without a rollout. It also
+# restarts the dashboard, whose subPath-mounted copy is otherwise stale after a save.
+configSync:
+  enabled: false
+  # Plain Python image that runs the sync script (standard library only), pinned by digest.
+  image: docker.io/library/python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+  imagePullPolicy: IfNotPresent
+  # How the dashboard is kept in step with a save (its subPath-mounted config file never updates,
+  # and it refuses to save while that file differs from the ConfigMap):
+  #   restart: restart the dashboard Deployment after a save. About 10-15 s without the UI.
+  #   mount:   once, patch the dashboard Deployment to read the synced file from the models volume.
+  #            No restart per save. The dashboard must run on the router's node, and the patch lives
+  #            outside Helm: the patch is not part of the rendered manifests, so a later
+  #            switch back needs the Deployment recreated.
+  # With the dashboard disabled, the sync only mirrors the config for the router and the dashboard is not touched.
+  dashboardMode: restart
+  # restart mode: seconds to wait after the last save, so several saves cause one restart.
+  restartDelaySeconds: 5
+  resources:
+    requests:
+      memory: 32Mi
+      cpu: 10m
+    limits:
+      memory: 128Mi
+      cpu: 100m

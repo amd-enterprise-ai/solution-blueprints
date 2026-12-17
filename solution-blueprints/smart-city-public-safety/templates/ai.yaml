@@ -1,0 +1,46 @@
+{{/*
+Copyright © Advanced Micro Devices, Inc., or its affiliates.
+
+SPDX-License-Identifier: MIT
+*/}}
+{{- $fn := include "release.fullname" . -}}
+# ===================== TEI embedding service (CPU) =====================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fn }}-embed
+  labels: {{- include "release.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: {{ $fn }}-embed } }
+  template:
+    metadata:
+      labels: { app: {{ $fn }}-embed }
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: embed
+          image: {{ .Values.embed.image }}
+          args: ["--model-id", "{{ .Values.embed.model }}", "--port", "{{ .Values.embed.port }}"]
+          ports: [{ containerPort: {{ .Values.embed.port }} }]
+          resources: {{- toYaml .Values.embed.resources | nindent 12 }}
+          readinessProbe:
+            httpGet: { path: /health, port: {{ .Values.embed.port }} }
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            failureThreshold: 30
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fn }}-embed
+  labels: {{- include "release.labels" . | nindent 4 }}
+spec:
+  selector: { app: {{ $fn }}-embed }
+  ports: [{ name: http, port: {{ .Values.embed.port }}, targetPort: {{ .Values.embed.port }} }]
+{{/*
+The report-generation LLM is not defined here: it comes from the aimchart-llm subchart
+declared as the `llm` dependency in Chart.yaml, configured under `.Values.llm`.
+*/}}

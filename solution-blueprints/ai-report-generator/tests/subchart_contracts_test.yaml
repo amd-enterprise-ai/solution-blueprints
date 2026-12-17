@@ -1,0 +1,23 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+suite: subchart contracts
+release:
+  name: rge
+tests:
+  - it: should expose the llm alias under the name the app dials
+    templates:
+      - charts/llm/templates/service.yml
+    asserts:
+      - isKind:
+          of: Service
+      - equal:
+          path: metadata.name
+          value: aimsb-rge-llm-rge
+      - equal:
+          path: spec.ports[0].port
+          value: 80
+      - equal:
+          path: spec.selector.app
+          value: aimsb-rge-llm-rge

@@ -1,0 +1,62 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+suite: app service wiring
+templates:
+  - deployment.yaml
+  - service.yaml
+release:
+  name: rge
+tests:
+  - it: should point the app at the in-cluster LLM
+    template: deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: LLM_API_BASE_URL
+            value: "http://aimsb-rge-llm-rge/v1"
+
+  - it: should tell the app the same ports it exposes as container ports
+    template: deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: API_PORT
+            value: "8000"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: UI_PORT
+            value: "8501"
+      - contains:
+          path: spec.template.spec.containers[0].ports
+          content:
+            name: api
+            containerPort: 8000
+      - contains:
+          path: spec.template.spec.containers[0].ports
+          content:
+            name: ui
+            containerPort: 8501
+
+  - it: should forward the Service to those same ports
+    template: service.yaml
+    asserts:
+      - contains:
+          path: spec.ports
+          content:
+            name: api
+            port: 8000
+            targetPort: 8000
+      - contains:
+          path: spec.ports
+          content:
+            name: ui
+            port: 8501
+            targetPort: 8501
+      - equal:
+          path: spec.selector.app
+          value: aimsb-ai-report-generator-rge

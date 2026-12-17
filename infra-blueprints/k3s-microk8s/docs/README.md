@@ -48,14 +48,62 @@ This is a quick start guide. For deployment options, deploying models and Soluti
 - [Ansible](https://docs.ansible.com/ansible/latest/installation_guide/) core 2.14+ on the machine you run the automation from
 - Optional: a Hugging Face token (gated models) and Docker Hub credentials (private AIM images)
 
+#### Install Ansible
+
+Install Ansible on the machine you run the automation from (not necessarily the GPU node). Verify with `ansible --version`; it must report core 2.14 or newer.
+
+```bash
+# Ubuntu 24.04: the distribution package is recent enough
+sudo apt update
+sudo apt install -y ansible
+
+# Ubuntu 22.04: the distribution package is too old (2.10), use the Ansible PPA
+sudo apt update
+sudo apt install -y software-properties-common
+sudo add-apt-repository --yes --update ppa:ansible/ansible
+sudo apt install -y ansible
+
+# Any OS with Python 3 (alternative)
+python3 -m pip install --user ansible-core
+```
+
+The Ansible collections the playbooks need are installed in the [Deployment](#deployment) step with `ansible-galaxy install -r requirements.yml`.
+
 ### Configuration
 
-Two files control the deployment. Both live in `vars/`, and the defaults work for a single-node K3s install. Only the few settings in the table below usually need attention.
+Three files control the deployment. The defaults in `vars/` work for a single-node K3s install; you only need to add your node to `inventory.ini` and review a few settings.
 
+* `inventory.ini`: the GPU node to deploy to. Created from `inventory.ini.example`. It is listed in `.gitignore`; do not commit it.
 * `vars/configuration.yml`: cluster, driver, and storage settings. Safe to commit.
 * `vars/secrets.yml`: tokens and credentials. Created from `vars/secrets.yml.example`. It is listed in `.gitignore`; never commit it. Optionally encrypt it with `ansible-vault encrypt vars/secrets.yml`.
 
 Component versions are not set here; they are pinned in `vars/versions.yml`. This includes the MicroK8s snap channel (`microk8s_channel`, default `1.36/stable`).
+
+#### inventory.ini
+
+Run these commands from `infra-blueprints/k3s-microk8s`. Create `inventory.ini` from the example:
+
+```bash
+cp inventory.ini.example inventory.ini
+```
+
+Add your GPU node under `[gpu_nodes]` by uncommenting one of the two example lines. Replace `<NODE_IP>` with the node's IP address or hostname, and `<USER>` with a user that can SSH to the node and use sudo:
+
+```ini
+[gpu_nodes]
+# Remote GPU node (you run Ansible from another machine):
+10.0.0.10 ansible_user=ubuntu
+
+# Or the GPU node itself (you run Ansible on it):
+# localhost ansible_connection=local ansible_user=ubuntu
+```
+
+Everything under `[gpu_nodes:vars]` has a working default. Change it only if needed:
+
+* `ansible_ssh_private_key_file`: uncomment and set it if you log in with a key other than your default SSH key.
+* `ansible_python_interpreter`: `/usr/bin/python3` matches Ubuntu; change it only if the node uses another path.
+
+Use one node per run. `kubernetes_distribution` applies to every host in the file, and with several nodes the kubeconfig fetched to your machine comes from the last one.
 
 #### configuration.yml
 
@@ -70,25 +118,31 @@ Check these settings before you deploy. Every other setting has a working defaul
 
 #### secrets.yml
 
-All values are optional. Set `huggingface_token` if you deploy gated models such as Llama and Gemma. See the [full `secrets.yml` reference](./DEPLOYMENT.md#secretsyml) in the deployment guide.
+All values are optional. To set any, create the file from the example and edit it:
+
+```bash
+cp vars/secrets.yml.example vars/secrets.yml
+```
+
+Set `huggingface_token` if you deploy gated models such as Llama and Gemma. See the [full `secrets.yml` reference](./DEPLOYMENT.md#secretsyml) in the deployment guide.
 
 ### Deployment
 
-From `infra-blueprints/k3s-microk8s`:
+Complete the [Configuration](#configuration) first: `inventory.ini`, `vars/configuration.yml` and, if you use tokens, `vars/secrets.yml`. Then run these commands from `infra-blueprints/k3s-microk8s`.
+
+#### 1. Install the Ansible collections
 
 ```bash
 ansible-galaxy install -r requirements.yml
+```
 
-cp inventory.ini.example inventory.ini        # add your GPU node
-vi vars/configuration.yml                     # kubernetes_distribution, rocm_gfx_arch, ...
-cp vars/secrets.yml.example vars/secrets.yml  # optional tokens
-vi vars/secrets.yml
+#### 2. Run the deployment
 
-# Update inventory.ini, vars/configuration.yml and vars/secrets.yml (if you use tokens) before running deploy.sh
+```bash
 ./scripts/deploy.sh
 ```
 
-Set `rocm_gfx_arch` and the other settings from [Configuration](#configuration) before you run `deploy.sh`. A reboot is required after a host driver install; the deployment handles it.
+`deploy.sh` asks for the sudo password of the SSH user (`--ask-become-pass`). A reboot is required after a host driver install; the deployment handles it.
 
 > **Note:** To run the deployment one step at a time, or to re-run a single step, see [Running single steps](./DEPLOYMENT.md#running-single-steps) in the deployment guide.
 
@@ -145,7 +199,7 @@ When you remove KServe on its own, delete the AIMServices first (`kubectl delete
 
 ## Third-party Components
 
-The stack installs or deploys these components. Some come bundled with a distribution or are deployed by another component: Traefik and CoreDNS with K3s (and the MicroK8s `ingress` and `dns` addons), Calico with MicroK8s, Kernel Module Management and Node Feature Discovery by the AMD GPU Operator, and Docker Distribution as the local registry for driver images. MetalLB is an optional MicroK8s addon. The list is the same as in [licenses.yaml](../licenses.yaml). For further license information, refer to each component's official documentation.
+The stack installs or deploys these components. Some come bundled with a distribution or are deployed by another component: Traefik and CoreDNS with K3s (and the MicroK8s `ingress` and `dns` addons), Calico with MicroK8s, Kernel Module Management and Node Feature Discovery by the AMD GPU Operator, and Docker Distribution as the local registry for driver images. MetalLB is an optional MicroK8s addon. For further license information, refer to each component's official documentation.
 
 | Component | License |
 |---------|---------|

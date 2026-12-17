@@ -1,0 +1,113 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+{{- if not .Values.existingService }}
+{{- $llmUrl := include "aimchart-ghds.llmUrl" . }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "aimchart-ghds.release.fullname" . }}
+  labels:
+    app: {{ include "aimchart-ghds.release.fullname" . }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: {{ include "aimchart-ghds.release.fullname" . }}
+  template:
+    metadata:
+      labels:
+        app: {{ include "aimchart-ghds.release.fullname" . }}
+    spec:
+      {{- if .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml .Values.imagePullSecrets | nindent 8 }}
+      {{- end }}
+      initContainers:
+        - name: wait-for-model
+          image: {{ .Values.modelWait.image | quote }}
+          imagePullPolicy: IfNotPresent
+          command: ["sh", "-e", "-u", "-c"]
+          args:
+            - |
+              check() {
+                if [ -n "${LLM_API_KEY:-}" ]; then
+                  curl -fsS -o /dev/null -m 5 -H "Authorization: Bearer ${LLM_API_KEY}" "${LLM_BASE_URL%/}/models"
+                else
+                  curl -fsS -o /dev/null -m 5 "${LLM_BASE_URL%/}/models"
+                fi
+              }
+              until check; do
+                echo "Waiting for model endpoint ${LLM_BASE_URL%/}/models..."
+                sleep {{ .Values.modelWait.pollSeconds }}
+              done
+          env:
+            - name: LLM_BASE_URL
+              value: {{ $llmUrl | quote }}
+            {{- if .Values.llm.apiKeySecretRef.name }}
+            - name: LLM_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.llm.apiKeySecretRef.name }}
+                  key: {{ .Values.llm.apiKeySecretRef.key }}
+            {{- else if .Values.llm.apiKey }}
+            - name: LLM_API_KEY
+              value: {{ .Values.llm.apiKey | quote }}
+            {{- end }}
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "64Mi"
+            limits:
+              cpu: "100m"
+              memory: "128Mi"
+      containers:
+        - name: api
+          image: {{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.Version }}
+          imagePullPolicy: {{ default "Always" .Values.imagePullPolicy | quote }}
+          ports:
+            - name: http
+              containerPort: 8000
+          env:
+            - name: LLM_BASE_URL
+              value: {{ $llmUrl | quote }}
+            {{- if .Values.llm.apiKeySecretRef.name }}
+            - name: LLM_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.llm.apiKeySecretRef.name }}
+                  key: {{ .Values.llm.apiKeySecretRef.key }}
+            {{- else if .Values.llm.apiKey }}
+            - name: LLM_API_KEY
+              value: {{ .Values.llm.apiKey | quote }}
+            {{- end }}
+            - name: NLI_MODEL
+              value: {{ .Values.env.NLI_MODEL | quote }}
+            {{- if hasKey .Values.env "MAX_INPUT_CHARS" }}
+            - name: MAX_INPUT_CHARS
+              value: {{ .Values.env.MAX_INPUT_CHARS | quote }}
+            {{- end }}
+            {{- if hasKey .Values.env "NLI_THREADS" }}
+            - name: NLI_THREADS
+              value: {{ .Values.env.NLI_THREADS | quote }}
+            {{- end }}
+            {{- if hasKey .Values.env "LLM_CONCURRENCY" }}
+            - name: LLM_CONCURRENCY
+              value: {{ .Values.env.LLM_CONCURRENCY | quote }}
+            {{- end }}
+            {{- if hasKey .Values.env "SUPPORT_THRESHOLD" }}
+            - name: SUPPORT_THRESHOLD
+              value: {{ .Values.env.SUPPORT_THRESHOLD | quote }}
+            {{- end }}
+          {{- if .Values.readinessProbe }}
+          readinessProbe:
+            {{- toYaml .Values.readinessProbe | nindent 12 }}
+          {{- end }}
+          {{- if .Values.livenessProbe }}
+          livenessProbe:
+            {{- toYaml .Values.livenessProbe | nindent 12 }}
+          {{- end }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+{{- end }}

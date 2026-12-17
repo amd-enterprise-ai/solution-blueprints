@@ -1,0 +1,106 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# Names come from Chart.yaml: the image repositories from the chart name, the image tags
+# from the chart version, and the dashboard's title from the com.amd.aim.title annotation.
+suite: names derived from the chart
+templates:
+  - app.yaml
+  - pipeline.yaml
+  - monitoring.yaml
+release:
+  name: sc
+tests:
+  - it: should pass the chart's title to the API, which serves it to the dashboard
+    template: app.yaml
+    documentSelector:
+      path: spec.selector.matchLabels.app
+      value: aimsb-smart-city-public-safety-sc-api
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: APP_TITLE
+            value: Smart City Public Safety
+
+  - it: should name the API image after the chart and tag it with the chart version
+    template: app.yaml
+    documentSelector:
+      path: spec.selector.matchLabels.app
+      value: aimsb-smart-city-public-safety-sc-api
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].image
+          pattern: ^registry-1\.docker\.io/silogenai/image-aimsb-smart-city-public-safety-api:\d+\.\d+\.\d+$
+
+  - it: should name the frontend image after the chart and tag it with the chart version
+    template: app.yaml
+    documentSelector:
+      path: spec.selector.matchLabels.app
+      value: aimsb-smart-city-public-safety-sc-frontend
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].image
+          pattern: ^registry-1\.docker\.io/silogenai/image-aimsb-smart-city-public-safety-frontend:\d+\.\d+\.\d+$
+
+  - it: should name the publisher image after the chart and tag it with the chart version
+    template: pipeline.yaml
+    documentSelector:
+      path: spec.selector.matchLabels.app
+      value: aimsb-smart-city-public-safety-sc-publisher
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].image
+          pattern: ^registry-1\.docker\.io/silogenai/image-aimsb-smart-city-public-safety-publisher:\d+\.\d+\.\d+$
+
+  - it: should name the pipeline image after the chart and tag it with the chart version
+    template: pipeline.yaml
+    documentSelector:
+      path: spec.selector.matchLabels.app
+      value: aimsb-smart-city-public-safety-sc-pipeline
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].image
+          pattern: ^registry-1\.docker\.io/silogenai/image-aimsb-smart-city-public-safety-pipeline:\d+\.\d+\.\d+$
+
+  # The simulator Job runs the API image.
+  - it: should run the simulator on the API image
+    template: monitoring.yaml
+    documentSelector:
+      path: metadata.name
+      value: aimsb-smart-city-public-safety-sc-simulator
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].image
+          pattern: ^registry-1\.docker\.io/silogenai/image-aimsb-smart-city-public-safety-api:\d+\.\d+\.\d+$
+
+  - it: should use a custom image repository and tag as given
+    template: app.yaml
+    set:
+      api.image.repository: my-repo/custom-api
+      api.image.tag: 0.0.1
+    documentSelector:
+      path: spec.selector.matchLabels.app
+      value: aimsb-smart-city-public-safety-sc-api
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: my-repo/custom-api:0.0.1
+
+  - it: should name every object after fullnameOverride when it is set
+    template: app.yaml
+    set:
+      fullnameOverride: city
+    documentSelector:
+      path: spec.selector.matchLabels.app
+      value: city-api
+    asserts:
+      - equal:
+          path: metadata.name
+          value: city-api
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: MILVUS_HOST
+            value: city-milvus

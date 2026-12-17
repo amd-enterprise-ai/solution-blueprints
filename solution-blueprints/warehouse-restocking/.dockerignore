@@ -1,0 +1,14 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# Only Dockerfile inputs: the Python package, robot models, configs and the UI sources.
+*
+!src/requirements.txt
+!src/restock/
+!assets/
+!configs/
+!frontend/
+frontend/node_modules/
+frontend/dist/
+**/__pycache__/

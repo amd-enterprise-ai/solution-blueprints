@@ -1,0 +1,89 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# streams.count reaches four components under two variable names, and the staleness
+# window is read by the API, not by the pipeline.
+suite: stream settings reach the components that read them
+templates:
+  - app.yaml
+  - pipeline.yaml
+  - monitoring.yaml
+release:
+  name: sc
+set:
+  streams.count: 12
+  streams.staleAfterSeconds: 30
+tests:
+  - it: should give the API the stream count and the staleness window
+    template: app.yaml
+    documentSelector:
+      path: spec.selector.matchLabels.app
+      value: aimsb-smart-city-public-safety-sc-api
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: NUM_STREAMS, value: "12" }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: STREAM_STALE_AFTER_SECONDS, value: "30" }
+
+  - it: should give the pipeline the stream count but not the API's staleness window
+    template: pipeline.yaml
+    documentSelector:
+      path: spec.selector.matchLabels.app
+      value: aimsb-smart-city-public-safety-sc-pipeline
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: STREAM_COUNT, value: "12" }
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: { name: STREAM_STALE_AFTER_SECONDS, value: "30" }
+
+  # The published frame size sets each tile's bitrate. The pipeline defaults to full size
+  # when OUTPUT_SCALE is unset.
+  - it: should give the pipeline the published frame size
+    template: pipeline.yaml
+    documentSelector:
+      path: spec.selector.matchLabels.app
+      value: aimsb-smart-city-public-safety-sc-pipeline
+    set:
+      pipeline.outputScale: 0.75
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: OUTPUT_SCALE, value: "0.75" }
+
+  - it: should publish as many demo streams as the pipeline reads
+    template: pipeline.yaml
+    documentSelector:
+      path: spec.selector.matchLabels.app
+      value: aimsb-smart-city-public-safety-sc-publisher
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: STREAM_COUNT, value: "12" }
+
+  - it: should seed history for the same streams as the API
+    template: monitoring.yaml
+    documentSelector:
+      path: metadata.name
+      value: aimsb-smart-city-public-safety-sc-simulator
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: NUM_STREAMS, value: "12" }
+      - equal:
+          path: spec.template.spec.containers[0].command
+          value: ["python", "-m", "smart_city.simulator.runner"]
+
+  # The publisher and the pipeline need at least one stream. Every component reads the
+  # count, so rendering stops in whichever template comes first.
+  - it: should refuse a stream count of zero
+    template: pipeline.yaml
+    set:
+      streams.count: 0
+    asserts:
+      - failedTemplate:
+          errorMessage: "streams.count=0 must be at least 1: the publisher and the pipeline need at least one stream."

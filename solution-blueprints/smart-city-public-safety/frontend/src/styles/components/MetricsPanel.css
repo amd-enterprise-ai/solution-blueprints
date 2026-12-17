@@ -1,0 +1,417 @@
+/*
+Copyright © Advanced Micro Devices, Inc., or its affiliates.
+
+SPDX-License-Identifier: MIT
+*/
+
+/* =============================================
+   MetricsPanel: right sidebar
+   ============================================= */
+
+/* Panel base - always mounted, width transitions smoothly */
+.metrics-panel {
+  width: 290px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-surface);
+  border-left: 1px solid var(--border);
+  overflow-y: auto;
+  overflow-x: hidden;
+  transition: width 0.2s ease;
+  will-change: width;
+  contain: layout style;
+}
+
+/* Collapsed state */
+.metrics-panel--collapsed {
+  width: 36px;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.metrics-panel--collapsed:hover {
+  background: var(--bg-card);
+}
+
+.metrics-panel__collapsed-inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 100%;
+}
+
+.metrics-panel__collapsed-label {
+  writing-mode: vertical-rl;
+  text-orientation: mixed;
+  font-size: 14px;
+  color: var(--text-dim);
+  letter-spacing: 0.08em;
+}
+
+.metrics-panel__collapsed-chevron {
+  font-size: 16px;
+  color: var(--text-dim);
+  margin-top: 12px;
+}
+
+/* Header with close button */
+.metrics-panel__header {
+  padding: 8px 14px;
+  display: flex;
+  justify-content: flex-end;
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  background: var(--bg-surface);
+}
+
+.metrics-panel__close-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  background: var(--bg-elevated);
+  font-size: 12px;
+  color: var(--text-dim);
+  transition: background 0.15s ease;
+}
+
+.metrics-panel__close-btn:hover {
+  background: var(--border);
+}
+
+/* Hero showcase */
+.metrics-hero-showcase {
+  position: relative;
+  flex-shrink: 0;
+  background: linear-gradient(168deg, #0c0c10 0%, #111118 50%, #0a0a0e 100%);
+  border-bottom: 1px solid var(--border);
+  overflow: hidden;
+}
+
+.metrics-hero-showcase::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse 130% 90% at 60% 10%, rgba(237, 28, 36, .22) 0%, transparent 55%),
+    radial-gradient(ellipse 90% 70% at 85% 55%, rgba(242, 101, 34, .14) 0%, transparent 50%),
+    radial-gradient(ellipse 80% 50% at 20% 90%, rgba(0, 124, 151, .10) 0%, transparent 55%),
+    radial-gradient(ellipse 60% 40% at 50% 100%, rgba(237, 28, 36, .08) 0%, transparent 60%);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.metrics-hero-img {
+  position: relative;
+  padding: 20px 24px 0;
+  display: flex;
+  justify-content: center;
+  z-index: 1;
+}
+
+.metrics-hero-img img {
+  display: block;
+  width: 85%;
+  height: auto;
+  object-fit: contain;
+  filter:
+    drop-shadow(0 0 18px rgba(237, 28, 36, .35)) drop-shadow(0 0 6px rgba(242, 101, 34, .20)) drop-shadow(0 8px 24px rgba(0, 0, 0, .55));
+  animation: gpu-pulse 3s ease-in-out infinite;
+}
+
+@keyframes gpu-pulse {
+
+  0%,
+  100% {
+    filter:
+      drop-shadow(0 0 18px rgba(237, 28, 36, .35)) drop-shadow(0 0 6px rgba(242, 101, 34, .20)) drop-shadow(0 8px 24px rgba(0, 0, 0, .55));
+  }
+
+  50% {
+    filter:
+      drop-shadow(0 0 28px rgba(237, 28, 36, .50)) drop-shadow(0 0 12px rgba(242, 101, 34, .35)) drop-shadow(0 8px 24px rgba(0, 0, 0, .55));
+  }
+}
+
+.metrics-hero-identity {
+  position: relative;
+  z-index: 1;
+  padding: 12px 16px 16px;
+  text-align: center;
+}
+
+.metrics-hero-name {
+  font-family: var(--font);
+  font-size: var(--fs-xl);
+  font-weight: 700;
+  color: var(--text-primary);
+  letter-spacing: .01em;
+  margin: 0;
+  line-height: 1.1;
+}
+
+/* Spec strip */
+.spec-strip {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  justify-content: center;
+  gap: 14px;
+  padding: 0 16px 16px;
+}
+
+.spec-pill {
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.spec-pill__val {
+  font-family: var(--font-mono);
+  font-size: var(--fs-md);
+  font-weight: 700;
+  color: var(--text-primary);
+  letter-spacing: -0.01em;
+  line-height: 1;
+}
+
+.spec-pill__key {
+  font-family: var(--font);
+  font-size: 9px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: .06em;
+  color: var(--text-dim);
+  line-height: 1;
+}
+
+/* Stat cards row */
+.metric-stat-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  padding: 10px 12px 0;
+}
+
+.metric-stat-card {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.metric-stat-card__label {
+  font-family: var(--font);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: .08em;
+  color: var(--text-muted);
+  line-height: 1.2;
+  min-height: 2.4em;
+  display: flex;
+  align-items: flex-end;
+}
+
+.metric-stat-card__val {
+  font-family: var(--font-mono);
+  font-size: 28px;
+  font-weight: 700;
+  color: var(--text-primary);
+  letter-spacing: -0.02em;
+  line-height: 1;
+  overflow: hidden;
+}
+
+/* Metrics graphs area */
+.metrics-graphs {
+  padding: 12px 14px;
+  flex: 1;
+}
+
+.metrics-graphs__about {
+  margin: 0 0 12px;
+  font-size: 10px;
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+
+/* Stands in for graphs that have nothing to draw */
+.metrics-note {
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  margin-bottom: 16px;
+  text-align: center;
+}
+
+.metrics-note__title {
+  display: block;
+  font-size: 11px;
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+.metrics-note__detail {
+  display: block;
+  font-size: 10px;
+  line-height: 1.4;
+  color: var(--text-muted);
+  margin-top: 4px;
+}
+
+/* Footer with live indicator */
+.metrics-panel__footer {
+  padding: 10px 14px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  justify-content: center;
+}
+
+.metrics-live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--text-dim);
+}
+
+.metrics-live-dot--on {
+  background: var(--amd-orange);
+  animation: livePulse 1.6s ease-in-out infinite;
+}
+
+.metrics-live-label {
+  font-size: 10px;
+  color: var(--text-dim);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.metrics-live-label--on {
+  color: var(--amd-orange);
+}
+
+@keyframes livePulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(242, 101, 34, 0.5);
+    opacity: 1;
+  }
+
+  50% {
+    box-shadow: 0 0 0 5px rgba(242, 101, 34, 0);
+    opacity: 0.6;
+  }
+
+  100% {
+    box-shadow: 0 0 0 0 rgba(242, 101, 34, 0.5);
+    opacity: 1;
+  }
+}
+
+/* =============================================
+   MetricGraph component styles
+   ============================================= */
+
+.metric-graph {
+  margin-bottom: 16px;
+}
+
+.metric-graph__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-bottom: 6px;
+}
+
+.metric-graph__label {
+  font-size: 10px;
+  color: var(--text-secondary);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.metric-graph__val {
+  font-size: 13px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: baseline;
+  font-family: var(--font-mono);
+}
+
+.metric-graph__unit {
+  font-size: 9px;
+  color: var(--text-dim);
+  font-weight: 400;
+  margin-left: 1px;
+}
+
+.metric-graph__val-empty {
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.metric-graph__card {
+  position: relative;
+  background: var(--bg-elevated);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  padding: 6px 6px 2px 2px;
+}
+
+/* Covers the chart of a metric Prometheus has no series for */
+.metric-graph__empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.metric-graph__chart {
+  width: 100%;
+  height: 80px;
+}
+
+/* Multi-GPU legend */
+.metric-graph__legend {
+  display: flex;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.metric-graph__legend-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.metric-graph__legend-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 3px;
+}
+
+.metric-graph__legend-text {
+  font-size: 8px;
+  color: var(--text-secondary);
+}

@@ -1,0 +1,8 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+aiohttp==3.14.5
+mujoco==3.17.0
+numpy==2.5.4
+pillow==13.0.0

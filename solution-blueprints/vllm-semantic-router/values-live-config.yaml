@@ -1,0 +1,27 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# Overlay: a save in the dashboard reaches the router within seconds and refreshes the dashboard.
+# Use with: helm template <name> <chart> -f values-live-config.yaml ...
+configSync:
+  enabled: true
+  # Demo default: saves reach the dashboard without restarting it.
+  dashboardMode: mount
+
+semantic-router:
+  serviceAccount:
+    create: true
+  rbac:
+    create: true
+  args:
+    - "--secure=false"
+    # The config-sync pod keeps this file equal to the router ConfigMap.
+    - "--config=/app/models/config-live/config.yaml"
+  extraEnv:
+    # Keep resolving relative paths in the config as before.
+    - name: VLLM_SR_CONFIG_BASE_DIR
+      value: /app/config
+  dashboard:
+    # The dashboard is read-only by default
+    readonly: false

@@ -1,0 +1,62 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+suite: httproute service wiring
+templates:
+  - httproute.yaml
+  - service.yaml
+release:
+  name: rge
+tests:
+  - it: should back the route with the ui port the Service publishes when the UI is on
+    set:
+      http_route.enabled: true
+    asserts:
+      - equal:
+          path: metadata.name
+          value: aimsb-ai-report-generator-rge
+        template: service.yaml
+      - contains:
+          path: spec.ports
+          content:
+            name: ui
+            port: 8501
+            targetPort: 8501
+        template: service.yaml
+      - equal:
+          path: spec.rules[0].backendRefs[0].name
+          value: aimsb-ai-report-generator-rge
+        template: httproute.yaml
+      - equal:
+          path: spec.rules[0].backendRefs[0].port
+          value: 8501
+        template: httproute.yaml
+
+  - it: should fall back to the api port when the UI is off
+    set:
+      http_route.enabled: true
+      enableUI: false
+    asserts:
+      - lengthEqual:
+          path: spec.ports
+          count: 1
+        template: service.yaml
+      - contains:
+          path: spec.ports
+          content:
+            name: api
+            port: 8000
+            targetPort: 8000
+        template: service.yaml
+      - equal:
+          path: spec.rules[0].backendRefs[0].port
+          value: 8000
+        template: httproute.yaml
+      - notContains:
+          path: spec.ports
+          content:
+            name: ui
+            port: 8501
+            targetPort: 8501
+        template: service.yaml

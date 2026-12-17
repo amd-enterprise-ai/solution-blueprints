@@ -1,0 +1,96 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# The TimescaleDB image tunes PostgreSQL once, at first start. The chart passes it the
+# container's memory and CPU limits to size for.
+suite: database sized for its container
+templates:
+  - infra.yaml
+release:
+  name: sc
+tests:
+  - it: should pass the container's own limits to timescaledb-tune
+    documentSelector:
+      path: spec.selector.matchLabels.app
+      value: aimsb-smart-city-public-safety-sc-timescaledb
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: TS_TUNE_MEMORY_MB
+            valueFrom: { resourceFieldRef: { resource: limits.memory, divisor: 1Mi } }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: TS_TUNE_MEMORY, value: "$(TS_TUNE_MEMORY_MB)MB" }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: TS_TUNE_NUM_CPUS
+            valueFrom: { resourceFieldRef: { resource: limits.cpu, divisor: "1" } }
+
+  # Kubernetes expands $(TS_TUNE_MEMORY_MB) only from a variable declared earlier in the
+  # same container.
+  - it: should declare the megabyte count before the variable that expands it
+    documentSelector:
+      path: spec.selector.matchLabels.app
+      value: aimsb-smart-city-public-safety-sc-timescaledb
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[4].name
+          value: TS_TUNE_MEMORY_MB
+      - equal:
+          path: spec.template.spec.containers[0].env[5].name
+          value: TS_TUNE_MEMORY
+
+  - it: should give the database a memory limit for the tuner to read
+    documentSelector:
+      path: spec.selector.matchLabels.app
+      value: aimsb-smart-city-public-safety-sc-timescaledb
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources.limits.memory
+          value: 4Gi
+
+  # The -oss tags are TimescaleDB's Apache-2.0 edition. The other tags add the features
+  # under the Timescale License, which the blueprint does not use.
+  - it: should run the Apache-2.0 edition of TimescaleDB
+    documentSelector:
+      path: spec.selector.matchLabels.app
+      value: aimsb-smart-city-public-safety-sc-timescaledb
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].image
+          pattern: ^timescale/timescaledb:.+-oss$
+
+  # The blueprint schedules no TimescaleDB job, and the Apache edition logs an error for
+  # the one TimescaleDB schedules by itself, so the background workers stay off.
+  - it: should start TimescaleDB without its background workers
+    documentSelector:
+      path: spec.selector.matchLabels.app
+      value: aimsb-smart-city-public-safety-sc-timescaledb
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value: ["-c", "timescaledb.max_background_workers=0"]
+
+  # -d names the chart's database; pg_isready defaults to one named after the user.
+  - it: should probe the database the chart creates
+    documentSelector:
+      path: spec.selector.matchLabels.app
+      value: aimsb-smart-city-public-safety-sc-timescaledb
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.exec.command
+          value: ["pg_isready", "-U", "smartcity", "-d", "smartcity_db"]
+
+  - it: should follow a renamed database in the probe
+    set:
+      postgres.database: city
+    documentSelector:
+      path: spec.selector.matchLabels.app
+      value: aimsb-smart-city-public-safety-sc-timescaledb
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.exec.command
+          value: ["pg_isready", "-U", "smartcity", "-d", "city"]

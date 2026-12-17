@@ -1,0 +1,81 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+suite: platform defaults
+templates:
+  - charts/llm/templates/deployment.yml
+release:
+  name: rge
+tests:
+  - it: should default to the instinct image and ask for a GPU
+    asserts:
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].image
+          pattern: aim-(epyc|radeon)-
+      - equal:
+          path: spec.template.spec.containers[0].resources.requests["amd.com/gpu"]
+          value: "1"
+
+  - it: should select the radeon image and still ask for a GPU
+    set:
+      global.platform: radeon
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].image
+          pattern: aim-radeon-
+      - equal:
+          path: spec.template.spec.containers[0].resources.requests["amd.com/gpu"]
+          value: "1"
+
+  - it: should select the epyc image and request no GPU at all
+    set:
+      global.platform: epyc
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].image
+          pattern: aim-epyc-
+      - notExists:
+          path: spec.template.spec.containers[0].resources.requests["amd.com/gpu"]
+      - notExists:
+          path: spec.template.spec.containers[0].resources.limits["amd.com/gpu"]
+
+  - it: should apply the epyc memory and cpu sizing over the subchart defaults
+    set:
+      global.platform: epyc
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources.requests.memory
+          value: "128Gi"
+      - equal:
+          path: spec.template.spec.containers[0].resources.requests.cpu
+          value: "188"
+      - equal:
+          path: spec.template.spec.containers[0].resources.limits.memory
+          value: "128Gi"
+      - equal:
+          path: spec.template.spec.containers[0].resources.limits.cpu
+          value: "188"
+
+  - it: should pass the epyc runtime settings to the LLM container
+    set:
+      global.platform: epyc
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AIM_PRECISION
+            value: "bf16"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AIM_ALLOW_UNOPTIMIZED
+            value: "true"
+
+  - it: should not leak the epyc runtime settings into the GPU platforms
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AIM_PRECISION
+            value: "bf16"

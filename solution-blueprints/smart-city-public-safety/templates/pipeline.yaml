@@ -1,0 +1,191 @@
+{{/*
+Copyright © Advanced Micro Devices, Inc., or its affiliates.
+
+SPDX-License-Identifier: MIT
+*/}}
+{{- $fn := include "release.fullname" . -}}
+# ===================== MediaMTX (RTSP ingest + WebRTC/WHEP) =====================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fn }}-mediamtx
+  labels: {{- include "release.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: {{ $fn }}-mediamtx } }
+  template:
+    metadata:
+      labels: { app: {{ $fn }}-mediamtx }
+    spec:
+      containers:
+        - name: mediamtx
+          image: {{ .Values.mediamtx.image }}
+          env:
+            - { name: MTX_HLS, value: "yes" }
+            - { name: MTX_HLSADDRESS, value: ":8888" }
+            # CDN mode (fmp4 + secret) disables the HLS cookie/session system, so playback works
+            # behind a reverse proxy or tunnel that does not round-trip cookies. The gateway
+            # injects the matching Authorization: Bearer header on /hls/ requests; the secret
+            # must match the gateway.
+            - { name: MTX_HLSVARIANT, value: "fmp4" }
+            - name: MTX_HLSCDNSECRET
+              valueFrom: { secretKeyRef: { name: {{ include "blueprint.credentialsSecret" . }}, key: hls-cdn-secret } }
+            # Always-remux keeps every HLS muxer running so the first request finds one; short
+            # segments keep latency low.
+            - { name: MTX_HLSALWAYSREMUX, value: "yes" }
+            - { name: MTX_HLSSEGMENTCOUNT, value: "10" }
+            - { name: MTX_HLSSEGMENTDURATION, value: "1s" }
+            - { name: MTX_RTSPTRANSPORTS, value: "tcp" }
+            - { name: MTX_WEBRTCADDITIONALHOSTS, value: "{{ .Values.frontend.publicWebrtcHosts }}" }
+            - { name: MTX_WEBRTCLOCALTCPADDRESS, value: ":{{ .Values.frontend.webrtcIceTcpPort }}" }
+            - { name: MTX_WEBRTCLOCALUDPADDRESS, value: "" }
+          ports:
+            - { containerPort: 8554 }
+            - { containerPort: 8888 }
+            - { containerPort: 8889 }
+            - { containerPort: {{ .Values.frontend.webrtcIceTcpPort }} }
+          resources: {{- toYaml .Values.mediamtx.resources | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fn }}-mediamtx
+  labels: {{- include "release.labels" . | nindent 4 }}
+spec:
+  selector: { app: {{ $fn }}-mediamtx }
+  ports:
+    - { name: rtsp, port: 8554, targetPort: 8554 }
+    - { name: hls, port: 8888, targetPort: 8888 }
+    - { name: whep, port: 8889, targetPort: 8889 }
+    - { name: ice-tcp, port: {{ .Values.frontend.webrtcIceTcpPort }}, targetPort: {{ .Values.frontend.webrtcIceTcpPort }} }
+---
+# ===================== RTSP input publisher (demo videos) =====================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fn }}-publisher
+  labels: {{- include "release.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: {{ $fn }}-publisher } }
+  template:
+    metadata:
+      labels: { app: {{ $fn }}-publisher }
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: publisher
+          image: "{{ tpl .Values.publisher.image.repository $ }}:{{ tpl .Values.publisher.image.tag $ }}"
+          env:
+            - { name: STREAM_COUNT, value: "{{ include "blueprint.streamCount" . }}" }
+            - { name: VIDEO_DIR, value: "/videos" }
+            - { name: INPUT_BASE_RTSP, value: "rtsp://{{ $fn }}-mediamtx:8554/cam" }
+            - { name: REALTIME_INPUT, value: "{{ .Values.publisher.realtimeInput }}" }
+          resources: {{- toYaml .Values.publisher.resources | nindent 12 }}
+---
+# =================== Video pipeline (OmDet-Turbo + DM-Count, MIGraphX) ===================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fn }}-pipeline
+  labels: {{- include "release.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  # The replacement pod needs the GPUs this one holds, so the old pod stops first.
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: {{ $fn }}-pipeline } }
+  template:
+    metadata:
+      labels: { app: {{ $fn }}-pipeline }
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      # Runs as uid 10001 and needs group access to /dev/kfd and /dev/dri/render*
+      # (0660, root-owned) for ROCm to find the GPUs.
+      {{- with include "blueprint.gpuPodSecurityContext" . }}
+      securityContext: {{- . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: pipeline
+          image: "{{ tpl .Values.pipeline.image.repository $ }}:{{ tpl .Values.pipeline.image.tag $ }}"
+          {{- with .Values.pipeline.securityContext }}
+          securityContext: {{- toYaml . | nindent 12 }}
+          {{- end }}
+          env:
+            # GPU/ROCm settings per platform. Instinct (gfx942/gfx950) gets no HSA override
+            # and software decode; Radeon gets the gfx1201 override and VA-API decode.
+            #
+            # Always defined, even when empty: the image bakes in
+            # HSA_OVERRIDE_GFX_VERSION=12.0.1 for Radeon, and an empty value here replaces
+            # it on Instinct. The pipeline strips an empty value at startup, so setting it
+            # empty is how "no override" is expressed.
+            - { name: HSA_OVERRIDE_GFX_VERSION, value: "{{ include "blueprint.hsaOverride" . }}" }
+            # GPU indices are derived from this pod's own amd.com/gpu allocation.
+            # The device plugin renumbers allocated devices to 0..N-1, so a literal
+            # host index does not survive into the pod.
+            - { name: ROCR_VISIBLE_DEVICES, value: "{{ include "blueprint.pipelineVisibleDevices" . }}" }
+            - { name: HSA_VISIBLE_DEVICES, value: "{{ include "blueprint.pipelineVisibleDevices" . }}" }
+            - { name: MIGRAPHX_DISABLE_MLIR, value: "{{ include "blueprint.migraphxDisableMlir" . }}" }
+            - { name: STREAM_COUNT, value: "{{ include "blueprint.streamCount" . }}" }
+            - { name: DENSITY_DISPLAY_STREAMS, value: "{{ .Values.streams.densityDisplay }}" }
+            - { name: DECODE_MODE, value: "{{ include "blueprint.decodeMode" . }}" }
+            - { name: PAIRED_OUTPUT_FPS, value: "{{ .Values.pipeline.pairedOutputFps }}" }
+            - { name: OUTPUT_SCALE, value: "{{ .Values.pipeline.outputScale }}" }
+            - { name: PIPELINE_STATS_FILE, value: "/pipeline_stats/pipeline_stats.json" }
+            # Where the compiled MIGraphX programs are kept between starts.
+            - { name: PIPELINE_COMPILE_CACHE_DIR, value: "/compile_cache" }
+            - { name: DETECTOR_START_GPU, value: "{{ include "blueprint.detectorStartGpuId" . }}" }
+            - { name: GPU_COUNT, value: "{{ include "blueprint.detectorGpuCount" . }}" }
+            - { name: DENSITY_PHYSICAL_GPU, value: "{{ include "blueprint.densityGpuId" . }}" }
+            # The allocation the indices above were derived from, which the pipeline
+            # checks them against at startup. Passed as a literal because resourceFieldRef
+            # only supports cpu, memory and ephemeral-storage, not extended resources.
+            - { name: ALLOCATED_GPUS, value: "{{ include "blueprint.pipelineGpuCount" . }}" }
+            - { name: PIPELINE_HEALTH_STALE_AFTER_SECONDS, value: "{{ .Values.pipeline.healthStaleAfterSeconds }}" }
+            - { name: MEDIAMTX_HOST, value: "{{ $fn }}-mediamtx" }
+            - { name: INPUT_BASE_RTSP, value: "rtsp://{{ $fn }}-mediamtx:8554/cam" }
+          resources: {{- toYaml .Values.pipeline.resources | nindent 12 }}
+          # Health is judged on frame output, not on the process being up: the
+          # orchestrator keeps running when its workers stall.
+          startupProbe:
+            exec:
+              command: ["python", "-m", "combined_pipeline.control.health"]
+            periodSeconds: 15
+            timeoutSeconds: 10
+            # Streams start once the detector has its MIGraphX program. The first start
+            # compiles it, so first output can legitimately take several minutes.
+            failureThreshold: {{ .Values.pipeline.startupProbe.failureThreshold }}
+          livenessProbe:
+            exec:
+              command: ["python", "-m", "combined_pipeline.control.health"]
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 3
+          volumeMounts:
+            - { name: pipeline-stats, mountPath: /pipeline_stats }
+            - { name: compile-cache, mountPath: /compile_cache }
+            - { name: dshm, mountPath: /dev/shm }
+      volumes:
+        - { name: pipeline-stats, persistentVolumeClaim: { claimName: {{ $fn }}-pipeline-stats } }
+        {{- if .Values.pipeline.compileCache.persistent }}
+        - { name: compile-cache, persistentVolumeClaim: { claimName: {{ $fn }}-pipeline-cache } }
+        {{- else }}
+        - { name: compile-cache, emptyDir: { sizeLimit: {{ .Values.pipeline.compileCache.size }} } }
+        {{- end }}
+        - { name: dshm, emptyDir: { medium: Memory, sizeLimit: {{ .Values.pipeline.shmSize }} } }
+{{- if .Values.pipeline.compileCache.persistent }}
+---
+# Compiled MIGraphX programs. Only the pipeline pod mounts it.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $fn }}-pipeline-cache
+  labels: {{- include "release.labels" . | nindent 4 }}
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources: { requests: { storage: {{ .Values.pipeline.compileCache.size }} } }
+  {{- include "blueprint.storageClass" .Values.pipeline.compileCache.storageClassName | nindent 2 }}
+{{- end }}

@@ -1,0 +1,32 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# Local credentials and settings for compose.yaml (see .env.example).
+.env
+
+# Live pipeline telemetry written at runtime to the /pipeline_stats volume.
+pipeline_stats.json
+
+# Pulled Helm subchart archives.
+charts/
+Chart.lock
+*.tgz
+
+# Model weights are fetched or exported when the pipeline image is built, not committed
+# (see smart_city/combined_pipeline/docker/Dockerfile).
+*.onnx
+*.pth
+
+# Re-include frontend source under src/lib (the repo-root .gitignore's broad "lib/" rule for
+# Python build artifacts otherwise excludes this TypeScript source directory).
+!frontend/src/lib/
+!frontend/src/lib/**
+
+# Python / build caches
+__pycache__/
+*.pyc
+frontend/node_modules/
+frontend/dist/
+frontend/.pnpm-store/
+.DS_Store

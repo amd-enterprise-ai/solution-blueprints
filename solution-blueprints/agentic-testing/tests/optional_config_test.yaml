@@ -1,0 +1,86 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# The API key and model are optional and exist for pointing the UI at an external LLM. Two
+# contribution rules depend on them staying absent by default: the bundled LLM must not
+# require an API key, and the user must not have to name the model, since the app reads it
+# from the LLM's /v1/models endpoint.
+#
+# The absence assertions are the point. A refactor that always renders LLM_API_KEY, even as
+# an empty string, would ship a credential field on the bundled path and no other test here
+# would notice.
+suite: optional llm configuration
+templates:
+  - ui-deployment.yaml
+release:
+  name: test
+tests:
+  - it: should not set an API key or model for the bundled LLM
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          any: true
+          content:
+            name: LLM_API_KEY
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          any: true
+          content:
+            name: LLM_MODEL
+
+  - it: should read the API key from a secret when one is referenced
+    set:
+      llm.apiKeySecretRef:
+        name: my-secret
+        key: api-key
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: LLM_API_KEY
+            valueFrom:
+              secretKeyRef:
+                name: my-secret
+                key: api-key
+
+  - it: should take a plain API key when no secret is referenced
+    set:
+      llm.apiKey: "sk-example"
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: LLM_API_KEY
+            value: "sk-example"
+
+  - it: should prefer the secret over a plain key when both are set
+    set:
+      llm.apiKey: "sk-example"
+      llm.apiKeySecretRef:
+        name: my-secret
+        key: api-key
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: LLM_API_KEY
+            valueFrom:
+              secretKeyRef:
+                name: my-secret
+                key: api-key
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: LLM_API_KEY
+            value: "sk-example"
+
+  - it: should pass an explicit model through when one is given
+    set:
+      llm.model: "some-org/some-model"
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: LLM_MODEL
+            value: "some-org/some-model"

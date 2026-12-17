@@ -1,0 +1,37 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# The other side of service_wiring_test.yaml: the `llm` subchart must expose its Service under the name the app
+# dials, and must not deploy a model when the app is pointed at an existing service.
+suite: llm subchart contracts
+release:
+  name: wr
+tests:
+  - it: should expose the llm alias under the name in LLM_BASE_URL
+    templates:
+      - charts/llm/templates/service.yml
+    asserts:
+      - equal:
+          path: metadata.name
+          value: llm-wr
+
+  - it: should deploy no model with an existing service
+    templates:
+      - charts/llm/templates/deployment.yml
+      - charts/llm/templates/service.yml
+    set:
+      llm.existingService: http://my-vlm.models:8000
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: should deploy a vision model by default on every platform
+    templates:
+      - charts/llm/templates/deployment.yml
+    set:
+      global.platform: epyc
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: "docker.io/amdenterpriseai/aim-epyc-qwen-qwen2-5-vl-7b-instruct:0.13.0-preview"

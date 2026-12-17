@@ -1,0 +1,60 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# The app pod gets its own GPU for rendering only where the GPU can render (Radeon), and with it the groups that
+# let user 1000 open the device. Instinct GPUs are compute-only: a GPU there would be wasted.
+suite: render GPU of the app pod
+templates:
+  - deployment.yaml
+release:
+  name: wr
+tests:
+  - it: should give the app a render GPU and the device groups on Radeon (the default)
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources.requests['amd.com/gpu']
+          value: 1
+      - equal:
+          path: spec.template.spec.containers[0].resources.limits['amd.com/gpu']
+          value: 1
+      - equal:
+          path: spec.template.spec.containers[0].resources.limits.cpu
+          value: "8"
+      - contains:
+          path: spec.template.spec.securityContext.supplementalGroups
+          content: 44
+      - equal: # the GPU renders: less guaranteed CPU
+          path: spec.template.spec.containers[0].resources.requests.cpu
+          value: "2"
+
+  - it: should render on the CPU on Instinct and EPYC
+    set:
+      global.platform: instinct
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].resources.limits['amd.com/gpu']
+      - notExists:
+          path: spec.template.spec.securityContext.supplementalGroups
+      - equal: # rendering on the CPU keeps the full request
+          path: spec.template.spec.containers[0].resources.requests.cpu
+          value: "4"
+
+  - it: should follow an explicit render.gpu over the platform
+    set:
+      global.platform: epyc
+      render.gpu: true
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources.limits['amd.com/gpu']
+          value: 1
+
+  - it: should leave the GPU out when render.gpu is false on Radeon
+    set:
+      render.gpu: false
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].resources.requests['amd.com/gpu']
+      - equal:
+          path: spec.template.spec.containers[0].resources.requests.cpu
+          value: "4"

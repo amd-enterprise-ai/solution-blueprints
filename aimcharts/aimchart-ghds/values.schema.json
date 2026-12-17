@@ -1,0 +1,102 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "aimchart-ghds values",
+  "type": "object",
+  "properties": {
+    "existingService": {
+      "type": ["string", "null"],
+      "description": "External hallucination-detection endpoint. When set, this chart's own Deployment/Service are skipped."
+    },
+    "nameOverride": { "type": ["string", "null"] },
+    "fullnameOverride": { "type": ["string", "null"] },
+    "image": {
+      "type": "object",
+      "properties": {
+        "repository": { "type": "string" },
+        "tag": { "type": "string" }
+      },
+      "required": ["repository"]
+    },
+    "imagePullPolicy": { "type": "string" },
+    "imagePullSecrets": { "type": "array" },
+    "port": { "type": "integer" },
+    "resources": { "type": "object" },
+    "env": {
+      "type": "object",
+      "properties": {
+        "NLI_MODEL": {
+          "type": "string",
+          "description": "Hugging Face model id for the NLI model used by the omission check and the fabrication (support) check."
+        },
+        "SUPPORT_THRESHOLD": { "type": ["number", "string"], "description": "Entailment (a number between 0 and 1) below which a summary sentence is reported as a fabrication." },
+        "NLI_THREADS": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Threads the NLI model uses. By default the container's CPU limit, at most 8."
+        },
+        "LLM_CONCURRENCY": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Maximum number of LLM calls one service instance has in flight at once; the default is 6."
+        },
+        "MAX_INPUT_CHARS": {
+          "type": "integer",
+          "description": "Maximum length, in characters, allowed for each of \"source\" and \"summary\" in a POST /v1/check request; longer requests are rejected with HTTP 413."
+        }
+      },
+      "required": ["NLI_MODEL"]
+    },
+    "modelWait": {
+      "type": "object",
+      "properties": {
+        "pollSeconds": { "type": "integer" }
+      }
+    },
+    "readinessProbe": { "type": "object" },
+    "livenessProbe": { "type": "object" },
+    "llm": {
+      "type": "object",
+      "description": "Configuration for the optional in-chart LLM deployment.",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "existingService": { "type": ["string", "null"] },
+        "apiKey": { "type": "string" },
+        "apiKeySecretRef": {
+          "type": "object",
+          "properties": {
+            "name": { "type": "string" },
+            "key": { "type": "string" }
+          }
+        },
+        "platform": {
+          "type": "string",
+          "enum": ["instinct", "epyc", "radeon"]
+        },
+        "platformDefaults": { "type": "object" },
+        "metadata": {
+          "type": "object",
+          "properties": {
+            "labels": { "type": "object" },
+            "project_id": { "type": ["string", "null"] },
+            "user_id": { "type": ["string", "null"] },
+            "workload_id": { "type": ["string", "null"] }
+          }
+        },
+        "replicas": { "type": "integer" },
+        "imagePullSecrets": { "type": "array" },
+        "kaiwo": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean" }
+          }
+        },
+        "customProfiles": { "type": "object" },
+        "resources": { "type": "object" },
+        "storage": { "type": "object" },
+        "env_vars": { "type": "object" }
+      },
+      "required": ["enabled"]
+    }
+  },
+  "required": ["image", "env", "llm"]
+}

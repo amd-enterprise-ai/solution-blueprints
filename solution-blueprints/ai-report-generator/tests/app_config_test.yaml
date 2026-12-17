@@ -1,0 +1,178 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+suite: app image, probes and configuration
+templates:
+  - deployment.yaml
+release:
+  name: rge
+tests:
+  - it: should resolve the image tag to the chart version
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].image
+          pattern: ^docker\.io/silogenai/image-aimsb-ai-report-generator-app:[0-9]+\.[0-9]+\.[0-9]+
+
+  - it: should take an explicit image repository and tag
+    set:
+      image.repository: my-registry/my-app
+      image.tag: "1.2.3"
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: my-registry/my-app:1.2.3
+
+  - it: should default the pull policy to Always
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].imagePullPolicy
+          value: Always
+
+  - it: should honour an explicit pull policy
+    set:
+      imagePullPolicy: IfNotPresent
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].imagePullPolicy
+          value: IfNotPresent
+
+  - it: should omit imagePullSecrets unless some are configured
+    asserts:
+      - notExists:
+          path: spec.template.spec.imagePullSecrets
+
+  - it: should attach the configured imagePullSecrets to the pod
+    set:
+      imagePullSecrets:
+        - name: my-registry-secret
+    asserts:
+      - contains:
+          path: spec.template.spec.imagePullSecrets
+          content:
+            name: my-registry-secret
+
+  - it: should probe the api port on the health and readiness endpoints
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.httpGet.path
+          value: /health
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.httpGet.port
+          value: api
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.httpGet.path
+          value: /health
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.httpGet.port
+          value: api
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.httpGet.path
+          value: /readiness
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.httpGet.port
+          value: api
+
+  - it: should drop a probe that has been set to null
+    set:
+      livenessProbe: null
+      startupProbe: null
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].livenessProbe
+      - notExists:
+          path: spec.template.spec.containers[0].startupProbe
+      - exists:
+          path: spec.template.spec.containers[0].readinessProbe
+
+  - it: should title the UI from the chart annotation
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: APP_TITLE
+            value: "AI Report Generator"
+
+  - it: should pass the llm and search settings under the names the app reads
+    set:
+      config.llm.temperature: "0.1"
+      config.llm.maxRetries: "7"
+      config.search.numberOfQueries: "9"
+      config.search.tavilyTopic: "news"
+      config.search.tavilyMaxResults: "11"
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: LLM_TEMPERATURE
+            value: "0.1"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: LLM_MAX_RETRIES
+            value: "7"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SEARCH_NUMBER_OF_QUERIES
+            value: "9"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SEARCH_TAVILY_TOPIC
+            value: "news"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SEARCH_TAVILY_MAX_RESULTS
+            value: "11"
+
+  - it: should pass the generation budgets under the names the app reads
+    set:
+      config.generation.maxSectionLength: "111"
+      config.generation.finalSectionLength: "222"
+      config.generation.planningContextChars: "333"
+      config.generation.sectionContextChars: "444"
+      config.generation.finalContextChars: "555"
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: GENERATION_MAX_SECTION_LENGTH
+            value: "111"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: GENERATION_FINAL_SECTION_LENGTH
+            value: "222"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: GENERATION_PLANNING_CONTEXT_CHARS
+            value: "333"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: GENERATION_SECTION_CONTEXT_CHARS
+            value: "444"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: GENERATION_FINAL_CONTEXT_CHARS
+            value: "555"
+
+  - it: should pass the langsmith settings under the names the app reads
+    set:
+      config.langsmith.tracingEnabled: "true"
+      config.langsmith.project: my-project
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: LANGSMITH_TRACING_ENABLED
+            value: "true"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: LANGSMITH_PROJECT
+            value: "my-project"

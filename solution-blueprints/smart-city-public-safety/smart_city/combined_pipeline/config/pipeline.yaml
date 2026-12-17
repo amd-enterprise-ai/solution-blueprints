@@ -1,0 +1,67 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# Production config: OmDet-Turbo (Swin-Tiny) detector at 640x640 and DM-Count density, both
+# compiled by MIGraphX.
+#
+# Model, batching and MIGraphX settings. Per-deployment settings (stream count, RTSP and
+# MediaMTX hosts, detector and density devices, density stream count) come from
+# environment variables; see _apply_env_overrides in combined_pipeline/control/startup.py.
+
+streams:
+  detection_output_suffix: "_detection"
+  paired_output_suffix: "_paired"
+  gpu_count: 1               # detector devices; GPU_COUNT overrides
+
+ingest:
+  # hardware: VA-API decode, falling back to software per stream when the hardware
+  # pipeline fails (ingest/rtsp_source.py). DECODE_MODE overrides.
+  decode_mode: "hardware"
+  # GPU whose render node VA-API decode uses, counted among the GPUs the pipeline holds;
+  # an index past the last of them means the last one. HW_DECODE_VAAPI_GPU overrides.
+  hw_decode_vaapi_gpu: 1
+  # Extra delay per stream index (ms) before a worker creates its VA-API context, on top
+  # of the orchestrator's 1 s spawn interval.
+  hw_decode_stagger_ms: 200
+
+detector:
+  # Exported at image build time by scripts/export_omdet_onnx.py, which fixes the batch size
+  # of each run and bakes in the classes to detect.
+  model_path: "/app/models/omdet-turbo-swin-tiny.onnx"
+  batch_size: 16             # per GPU, split across its replicas; each replica's share
+                             # must not exceed the exported model's batch
+  batch_timeout_ms: 10
+  infer_width: 640           # the model's input size, fixed at export
+  infer_height: 640
+  conf_threshold: 0.3
+  iou_threshold: 0.5
+  max_detections: 100
+  # One session keeps a GPU busy with this model. A second replica holds a copy of its
+  # own without adding throughput.
+  replicas_per_gpu: 1
+  migraphx_options:
+    migraphx_fp16_enable: "1"
+
+density:
+  enabled: true
+  weights_path: "/app/models/model_sh_B.pth"
+  onnx_path: "/app/models/dm_count_b8_160x120.onnx"
+  gpu_id: 0                  # logical GPU index inside the isolated process
+  batch_size: 8
+  batch_timeout_ms: 20
+  infer_width: 160
+  infer_height: 120
+  migraphx_options:
+    migraphx_fp16_enable: "1"
+
+output:
+  fps: 30
+  full_width: 640
+  full_height: 640
+
+shmem:
+  slots_per_stream: 4
+
+mediamtx:
+  rtsp_port: 8554            # protocol constant, not a deployment setting

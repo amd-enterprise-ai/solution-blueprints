@@ -1,0 +1,227 @@
+{{/*
+Copyright © Advanced Micro Devices, Inc., or its affiliates.
+
+SPDX-License-Identifier: MIT
+*/}}
+{{- $fn := include "release.fullname" . -}}
+# ===================== API server (FastAPI) =====================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fn }}-api
+  labels: {{- include "release.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  # Each API process raises alerts from the pipeline's stats, so only one runs at a time:
+  # the old pod stops before the new one starts.
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: {{ $fn }}-api } }
+  template:
+    metadata:
+      labels: { app: {{ $fn }}-api }
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if eq (include "blueprint.statsAccessMode" .) "ReadWriteOnce" }}
+      # A ReadWriteOnce stats volume is mounted on one node at a time, so this pod goes to
+      # the node the pipeline runs on.
+      affinity:
+        podAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector: { matchLabels: { app: {{ $fn }}-pipeline } }
+              topologyKey: kubernetes.io/hostname
+      {{- end }}
+      initContainers:
+        # The LLM is not in this list: it loads its weights on first start, far slower
+        # than the rest of the stack, and only report generation needs it.
+        - name: wait-deps
+          image: {{ .Values.initImage | quote }}
+          command:
+            - sh
+            - -c
+            - |
+              for hp in {{ $fn }}-timescaledb:{{ .Values.postgres.port }} \
+                        {{ $fn }}-milvus:{{ .Values.milvus.port }} \
+                        {{ $fn }}-embed:{{ .Values.embed.port }}; do
+                echo "waiting for $hp"; until nc -z ${hp%%:*} ${hp##*:}; do sleep 5; done
+              done
+          resources: {{- toYaml .Values.initContainerResources | nindent 12 }}
+      containers:
+        - name: api
+          image: "{{ tpl .Values.api.image.repository $ }}:{{ tpl .Values.api.image.tag $ }}"
+          env:
+            {{- include "blueprint.databaseEnv" . | nindent 12 }}
+            - { name: DATABASE_URL, value: "{{ include "blueprint.databaseUrl" . }}" }
+            - { name: MILVUS_HOST, value: "{{ $fn }}-milvus" }
+            - { name: MILVUS_PORT, value: "{{ .Values.milvus.port }}" }
+            # Empty VLLM_SERVED_MODEL_NAME makes the API read the served model id from
+            # the endpoint's /v1/models instead of assuming what the image serves.
+            - { name: VLLM_BASE_URL, value: "{{ include "blueprint.llmUrl" . }}" }
+            - { name: VLLM_SERVED_MODEL_NAME, value: "{{ .Values.llm.model }}" }
+            {{- if .Values.llm.apiKeySecretRef }}
+            - name: LLM_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.llm.apiKeySecretRef.name }}
+                  key: {{ .Values.llm.apiKeySecretRef.key }}
+            {{- else }}
+            - { name: LLM_API_KEY, value: {{ .Values.llm.apiKey | quote }} }
+            {{- end }}
+            - { name: EMBED_BASE_URL, value: "http://{{ $fn }}-embed:{{ .Values.embed.port }}" }
+            - { name: LOG_LEVEL, value: "{{ .Values.api.logLevel }}" }
+            - { name: NUM_STREAMS, value: "{{ include "blueprint.streamCount" . }}" }
+            - { name: STREAM_STALE_AFTER_SECONDS, value: "{{ .Values.streams.staleAfterSeconds }}" }
+            - { name: DOCS_INGEST_PATH, value: "{{ .Values.rag.docs.path }}" }
+            - { name: PIPELINE_STATS_FILE, value: "/pipeline_stats/pipeline_stats.json" }
+            - { name: STREAMS_METADATA_FILE, value: "/app/smart_city/config/streams_metadata.yaml" }
+            # The dashboard's title, which it reads from the API's health endpoint.
+            - name: APP_TITLE
+              value: {{ index .Chart.Annotations "com.amd.aim.title" | quote }}
+            # The dashboard labels the GPU after the platform where the driver reports no
+            # product name.
+            - { name: GPU_PLATFORM, value: "{{ include "blueprint.platformName" . }}" }
+          ports: [{ containerPort: {{ .Values.api.port }} }]
+          resources: {{- toYaml .Values.api.resources | nindent 12 }}
+          volumeMounts:
+            - { name: reports, mountPath: /app/data/reports }
+            - { name: pipeline-stats, mountPath: /pipeline_stats, readOnly: true }
+            {{- with .Values.rag.docs.existingConfigMap }}
+            - { name: rag-docs, mountPath: {{ $.Values.rag.docs.path }}, readOnly: true }
+            {{- end }}
+          # Startup waits on Milvus and the embedder, then ingests the policy documents,
+          # which takes minutes. The startup probe owns that window; Kubernetes holds the
+          # other two off until it passes.
+          startupProbe:
+            httpGet: { path: /api/v1/health, port: {{ .Values.api.port }} }
+            periodSeconds: 10
+            failureThreshold: {{ .Values.api.startupProbe.failureThreshold }}
+          readinessProbe:
+            httpGet: { path: /api/v1/ready, port: {{ .Values.api.port }} }
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            httpGet: { path: /api/v1/health, port: {{ .Values.api.port }} }
+            periodSeconds: 20
+            failureThreshold: 3
+      volumes:
+        - { name: reports, emptyDir: {} }
+        - { name: pipeline-stats, persistentVolumeClaim: { claimName: {{ $fn }}-pipeline-stats } }
+        {{- with .Values.rag.docs.existingConfigMap }}
+        # Mounted over the documents shipped in the image, replacing them.
+        - name: rag-docs
+          configMap:
+            name: {{ . }}
+        {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fn }}-api
+  labels: {{- include "release.labels" . | nindent 4 }}
+spec:
+  selector: { app: {{ $fn }}-api }
+  ports: [{ name: http, port: {{ .Values.api.port }}, targetPort: {{ .Values.api.port }} }]
+---
+# Shared pipeline-stats volume: the pipeline writes it and the API reads it from a
+# separate pod. ReadWriteMany needs a StorageClass that supports it; with ReadWriteOnce
+# the API is scheduled onto the pipeline's node instead.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $fn }}-pipeline-stats
+  labels: {{- include "release.labels" . | nindent 4 }}
+spec:
+  accessModes: [{{ include "blueprint.statsAccessMode" . | quote }}]
+  resources: { requests: { storage: {{ .Values.pipeline.statsPersistence.size }} } }
+  {{- include "blueprint.storageClass" .Values.pipeline.statsPersistence.storageClassName | nindent 2 }}
+---
+# ===================== Frontend gateway (nginx + SPA) =====================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fn }}-frontend
+  labels: {{- include "release.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: {{ $fn }}-frontend } }
+  template:
+    metadata:
+      labels: { app: {{ $fn }}-frontend }
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: frontend
+          image: "{{ tpl .Values.frontend.image.repository $ }}:{{ tpl .Values.frontend.image.tag $ }}"
+          # Point the nginx reverse-proxy upstreams at the in-cluster Service names (the image
+          # defaults to the Docker Compose names). Rendered into nginx.conf by the entrypoint.
+          env:
+            - { name: API_HOST, value: "{{ $fn }}-api" }
+            - { name: MEDIAMTX_HOST, value: "{{ $fn }}-mediamtx" }
+            - { name: PROMETHEUS_HOST, value: "{{ $fn }}-prometheus" }
+            - { name: WEBRTC_ICE_TCP_PORT, value: "{{ .Values.frontend.webrtcIceTcpPort }}" }
+            - name: HLS_CDN_SECRET
+              valueFrom: { secretKeyRef: { name: {{ include "blueprint.credentialsSecret" . }}, key: hls-cdn-secret } }
+          ports:
+            - { containerPort: 80 }
+            - { containerPort: {{ .Values.frontend.webrtcIceTcpPort }} }
+          resources: {{- toYaml .Values.frontend.resources | nindent 12 }}
+          readinessProbe:
+            httpGet: { path: /health, port: 80 }
+            periodSeconds: 10
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fn }}
+  labels: {{- include "release.labels" . | nindent 4 }}
+spec:
+  selector: { app: {{ $fn }}-frontend }
+  ports:
+    - { name: http, port: 80, targetPort: 80 }
+    - { name: webrtc-ice, port: {{ .Values.frontend.webrtcIceTcpPort }}, targetPort: {{ .Values.frontend.webrtcIceTcpPort }} }
+{{- if .Values.http_route.enabled }}
+---
+# The route matches only this release's hostname, not every hostname the gateway serves.
+# Set http_route.hostname to the DNS name for this release; unset, the rule matches a Host
+# header of "<chart>-<release>.*".
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ $fn }}
+  labels: {{- include "release.labels" . | nindent 4 }}
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: {{ .Values.http_route.gateway.name }}
+      namespace: {{ .Values.http_route.gateway.namespace }}
+  {{- with .Values.http_route.hostname }}
+  hostnames:
+    - {{ . | quote }}
+  {{- end }}
+  rules:
+    - matches:
+        {{- if .Values.http_route.hostname }}
+        - path: { type: PathPrefix, value: / }
+        {{- else }}
+        - path: { type: PathPrefix, value: / }
+          headers:
+            - name: Host
+              type: RegularExpression
+              value: {{ $fn }}\..*
+        {{- end }}
+      backendRefs:
+        - group: ""
+          kind: Service
+          name: {{ $fn }}
+          port: 80
+          weight: 1
+      # The dashboard keeps its alert and count websockets open for the whole session,
+      # longer than a gateway's default request timeout.
+      timeouts:
+        backendRequest: 3600s
+        request: 3605s
+{{- end }}

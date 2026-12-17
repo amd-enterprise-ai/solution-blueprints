@@ -1,0 +1,102 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+suite: monitoring permissions and placement
+templates:
+  - monitoring.yaml
+release:
+  name: sc
+  namespace: smart-city
+tests:
+  # Prometheus discovers pods in the release namespace only, so it needs no cluster-wide
+  # access, and a namespaced Role needs no cluster-level RBAC rights to apply.
+  - it: should give Prometheus a namespaced Role on pods when an exporter is enabled
+    documentSelector:
+      path: kind
+      value: Role
+    set:
+      nodeExporter.enabled: true
+    asserts:
+      - equal:
+          path: metadata.name
+          value: aimsb-smart-city-public-safety-sc-prometheus
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [""]
+              resources: ["pods"]
+              verbs: ["get", "list", "watch"]
+
+  - it: should bind that Role to the Prometheus ServiceAccount in the release namespace
+    documentSelector:
+      path: kind
+      value: RoleBinding
+    set:
+      nodeExporter.enabled: true
+    asserts:
+      - equal:
+          path: roleRef
+          value:
+            apiGroup: rbac.authorization.k8s.io
+            kind: Role
+            name: aimsb-smart-city-public-safety-sc-prometheus
+      - equal:
+          path: subjects
+          value:
+            - kind: ServiceAccount
+              name: aimsb-smart-city-public-safety-sc-prometheus
+              namespace: smart-city
+
+  - it: should keep the only ClusterRole for the GPU exporter, which reads nodes
+    documentSelector:
+      path: kind
+      value: ClusterRole
+    set:
+      amdMetricsExporter.enabled: true
+      nodeExporter.enabled: true
+    asserts:
+      - equal:
+          path: metadata.name
+          value: aimsb-smart-city-public-safety-sc-amd-metrics
+
+  # A regular namespace cannot create cluster-scoped objects, so the default deployment
+  # must not render any.
+  - it: should render no cluster-scoped object by default
+    asserts:
+      - containsDocument:
+          kind: ClusterRole
+          apiVersion: rbac.authorization.k8s.io/v1
+          name: aimsb-smart-city-public-safety-sc-amd-metrics
+        not: true
+      - containsDocument:
+          kind: ClusterRoleBinding
+          apiVersion: rbac.authorization.k8s.io/v1
+          name: aimsb-smart-city-public-safety-sc-amd-metrics
+        not: true
+
+  - it: should run an enabled GPU exporter on every node
+    documentSelector:
+      path: spec.selector.matchLabels.app
+      value: aimsb-smart-city-public-safety-sc-amd-metrics
+    set:
+      amdMetricsExporter.enabled: true
+    asserts:
+      - notExists:
+          path: spec.template.spec.nodeSelector
+
+  # The exporter mounts /dev/kfd from the host, which exists only on GPU nodes, so mixed
+  # clusters limit it to those nodes.
+  - it: should limit the GPU exporter to the nodes matching amdMetricsExporter.nodeSelector
+    documentSelector:
+      path: spec.selector.matchLabels.app
+      value: aimsb-smart-city-public-safety-sc-amd-metrics
+    set:
+      amdMetricsExporter.enabled: true
+      amdMetricsExporter.nodeSelector:
+        example.com/gpu: "true"
+    asserts:
+      - equal:
+          path: spec.template.spec.nodeSelector
+          value:
+            example.com/gpu: "true"

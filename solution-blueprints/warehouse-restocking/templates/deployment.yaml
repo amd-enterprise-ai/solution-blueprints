@@ -1,0 +1,120 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+{{ define "deployment" -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "release.fullname" . }}
+  labels:
+    app: {{ include "release.fullname" . }}
+    {{- range $key, $value := .Values.metadata.labels }}
+    {{ $key }}: {{ $value | quote }}
+    {{- end }}
+spec:
+  # The simulation holds the stock and the orders in memory: one replica, replaced (not rolled) on update.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: {{ include "release.fullname" . }}
+  template:
+    metadata:
+      labels:
+        app: {{ include "release.fullname" . }}
+      {{- if .Values.sim.config }}
+      annotations:
+        checksum/config: {{ .Values.sim.config | sha256sum }}
+      {{- end }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        {{- if include "render.gpu" . }}
+        supplementalGroups:
+          {{- toYaml .Values.render.supplementalGroups | nindent 10 }}
+        {{- end }}
+      containers:
+        - name: app
+          image: "{{ .Values.image.repository }}:{{ tpl .Values.image.tag . }}"
+          imagePullPolicy: {{ default "Always" .Values.imagePullPolicy | quote }}
+          # the server listens on the ports the Service and the probes use
+          args:
+            - python
+            - -m
+            - restock.server
+            - --web-port
+            - {{ .Values.deployment.ports.http | quote }}
+            - --port
+            - {{ .Values.deployment.ports.socket | quote }}
+          env:
+            {{- include "container.env" . | nindent 12 }}
+          ports:
+            {{- range $key, $value := .Values.deployment.ports }}
+            - name: {{ $key }}
+              containerPort: {{ $value }}
+            {{- end }}
+          {{- $resources := deepCopy .Values.resources }}
+          {{- if include "render.gpu" . }}
+          {{- $_ := set $resources "requests" (merge (dict "amd.com/gpu" 1) (default (dict) $resources.requests)) }}
+          {{- $_ := set $resources "limits" (merge (dict "amd.com/gpu" 1) (default (dict) $resources.limits)) }}
+          {{- if .Values.render.cpuRequest }}
+          {{- $_ := set $resources.requests "cpu" (toString .Values.render.cpuRequest) }}
+          {{- end }}
+          {{- end }}
+          resources:
+            {{- toYaml $resources | nindent 12 }}
+          {{- with .Values.startupProbe }}
+          startupProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.livenessProbe }}
+          livenessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.readinessProbe }}
+          readinessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          securityContext:
+            allowPrivilegeEscalation: false
+          {{- if .Values.sim.config }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/restock
+              readOnly: true
+          {{- end }}
+      {{- if .Values.sim.config }}
+      volumes:
+        - name: config
+          configMap:
+            name: {{ include "release.fullname" . }}-config
+      {{- end }}
+{{- end -}}
+
+{{ define "deployment_wrapped_with_kaiwoservice" -}}
+apiVersion: kaiwo.silogen.ai/v1alpha1
+kind: KaiwoService
+metadata:
+  name: {{ include "release.fullname" . }}
+  labels:
+    app: {{ include "release.fullname" . }}
+    {{- range $key, $value := .Values.metadata.labels }}
+    {{ $key }}: {{ $value | quote }}
+    {{- end }}
+spec:
+  deployment:
+    {{- include "deployment" . | nindent 4 }}
+{{- end -}}
+
+{{- if .Values.kaiwo.enabled -}}
+{{ include "deployment_wrapped_with_kaiwoservice" . }}
+{{- else -}}
+{{ include "deployment" . }}
+{{- end -}}

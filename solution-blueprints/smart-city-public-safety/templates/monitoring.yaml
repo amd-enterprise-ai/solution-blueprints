@@ -1,0 +1,301 @@
+{{/*
+Copyright © Advanced Micro Devices, Inc., or its affiliates.
+
+SPDX-License-Identifier: MIT
+*/}}
+{{- $fn := include "release.fullname" . -}}
+{{- $discovery := or .Values.amdMetricsExporter.enabled .Values.nodeExporter.enabled -}}
+{{- if $discovery }}
+# Prometheus looks the exporter pods up through the Kubernetes API, which takes this
+# ServiceAccount, Role and RoleBinding. With both exporters disabled it scrapes only the
+# API, at a fixed address, and none of the three is rendered.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $fn }}-prometheus
+  labels: {{- include "release.labels" . | nindent 4 }}
+---
+# Prometheus discovers the exporter pods in this namespace only, so a namespaced Role is
+# enough.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $fn }}-prometheus
+  labels: {{- include "release.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $fn }}-prometheus
+  labels: {{- include "release.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $fn }}-prometheus
+subjects:
+  - kind: ServiceAccount
+    name: {{ $fn }}-prometheus
+    namespace: {{ .Release.Namespace }}
+{{- end }}
+{{- if .Values.amdMetricsExporter.enabled }}
+---
+# The GPU metrics exporter labels each metric with the node and pod that own the GPU,
+# which needs cluster-scoped read access to nodes and pods.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $fn }}-amd-metrics
+  labels: {{- include "release.labels" . | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $fn }}-amd-metrics
+  labels: {{- include "release.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["nodes", "pods"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $fn }}-amd-metrics
+  labels: {{- include "release.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $fn }}-amd-metrics
+subjects:
+  - kind: ServiceAccount
+    name: {{ $fn }}-amd-metrics
+    namespace: {{ .Release.Namespace }}
+{{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $fn }}-prometheus
+  labels: {{- include "release.labels" . | nindent 4 }}
+data:
+  prometheus.yml: |
+    global:
+      scrape_interval: 15s
+    scrape_configs:
+      - job_name: api
+        metrics_path: /metrics
+        static_configs:
+          - targets: ["{{ $fn }}-api:{{ .Values.api.port }}"]
+      {{- if $discovery }}
+      # Both exporters are DaemonSets, so each needs one target per node rather than a
+      # Service load-balancing every scrape to a single backend. Pod discovery gives
+      # exactly that, keyed off the pod label, and carries the node name through so GPU
+      # metrics can be attributed to a node.
+      {{- end }}
+      {{- if .Values.amdMetricsExporter.enabled }}
+      - job_name: amd-gpu
+        kubernetes_sd_configs:
+          - role: pod
+            namespaces:
+              names: [{{ .Release.Namespace }}]
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_label_app]
+            action: keep
+            regex: {{ $fn }}-amd-metrics
+          - source_labels: [__meta_kubernetes_pod_node_name]
+            target_label: node
+          - source_labels: [__meta_kubernetes_pod_name]
+            target_label: pod
+      {{- end }}
+      {{- if .Values.nodeExporter.enabled }}
+      - job_name: node
+        kubernetes_sd_configs:
+          - role: pod
+            namespaces:
+              names: [{{ .Release.Namespace }}]
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_label_app]
+            action: keep
+            regex: {{ $fn }}-node-exporter
+          - source_labels: [__meta_kubernetes_pod_node_name]
+            target_label: node
+          - source_labels: [__meta_kubernetes_pod_name]
+            target_label: pod
+      {{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fn }}-prometheus
+  labels: {{- include "release.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  # The data volume is ReadWriteOnce, so the old pod releases it before the new one starts.
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: {{ $fn }}-prometheus } }
+  template:
+    metadata:
+      labels: { app: {{ $fn }}-prometheus }
+    spec:
+      {{- if $discovery }}
+      # Pod discovery for the exporter DaemonSets needs permission to list pods, which the
+      # default ServiceAccount lacks.
+      serviceAccountName: {{ $fn }}-prometheus
+      {{- end }}
+      # Prometheus runs as a non-root user; fsGroup makes the root-owned data volume
+      # writable for it.
+      securityContext:
+        fsGroup: 2000
+        fsGroupChangePolicy: OnRootMismatch
+      containers:
+        - name: prometheus
+          image: {{ .Values.prometheus.image }}
+          args:
+            - "--config.file=/etc/prometheus/prometheus.yml"
+            - "--storage.tsdb.path=/prometheus"
+            - "--storage.tsdb.retention.time={{ .Values.prometheus.retention }}"
+          ports: [{ containerPort: 9090 }]
+          resources: {{- toYaml .Values.prometheus.resources | nindent 12 }}
+          volumeMounts:
+            - { name: config, mountPath: /etc/prometheus }
+            - { name: data, mountPath: /prometheus }
+      volumes:
+        - { name: config, configMap: { name: {{ $fn }}-prometheus } }
+        - { name: data, persistentVolumeClaim: { claimName: {{ $fn }}-prometheus } }
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $fn }}-prometheus
+  labels: {{- include "release.labels" . | nindent 4 }}
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources: { requests: { storage: {{ .Values.prometheus.persistence.size }} } }
+  {{- include "blueprint.storageClass" .Values.prometheus.persistence.storageClassName | nindent 2 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fn }}-prometheus
+  labels: {{- include "release.labels" . | nindent 4 }}
+spec:
+  selector: { app: {{ $fn }}-prometheus }
+  ports: [{ name: http, port: 9090, targetPort: 9090 }]
+{{- if .Values.amdMetricsExporter.enabled }}
+---
+# AMD GPU metrics exporter (DaemonSet on the nodes matched by amdMetricsExporter.nodeSelector).
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: {{ $fn }}-amd-metrics
+  labels: {{- include "release.labels" . | nindent 4 }}
+spec:
+  selector: { matchLabels: { app: {{ $fn }}-amd-metrics } }
+  template:
+    metadata:
+      labels: { app: {{ $fn }}-amd-metrics }
+    spec:
+      serviceAccountName: {{ $fn }}-amd-metrics
+      {{- with .Values.amdMetricsExporter.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: exporter
+          image: {{ .Values.amdMetricsExporter.image }}
+          env:
+            # The agent labels metrics with the node it runs on, which it reads from these
+            # variables.
+            - name: DS_NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+          securityContext:
+            seccompProfile: { type: Unconfined }
+            # The exporter reads every GPU on the node, so it takes the devices
+            # directly: a pod that requests amd.com/gpu sees only the GPUs allocated
+            # to it. privileged is not configurable, because the agent needs it to
+            # enumerate the cards. Where privileged pods are refused, set
+            # amdMetricsExporter.enabled=false instead.
+            privileged: true
+          ports: [{ containerPort: 5000, name: metrics }]
+          resources: {{- toYaml .Values.amdMetricsExporter.resources | nindent 12 }}
+          volumeMounts:
+            - { name: sys, mountPath: /sys, readOnly: true }
+            - { name: dev-kfd, mountPath: /dev/kfd }
+            - { name: dev-dri, mountPath: /dev/dri }
+      volumes:
+        - { name: sys, hostPath: { path: /sys } }
+        - { name: dev-kfd, hostPath: { path: /dev/kfd, type: CharDevice } }
+        - { name: dev-dri, hostPath: { path: /dev/dri, type: Directory } }
+{{- end }}
+{{- if .Values.nodeExporter.enabled }}
+---
+# Host node exporter (DaemonSet).
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: {{ $fn }}-node-exporter
+  labels: {{- include "release.labels" . | nindent 4 }}
+spec:
+  selector: { matchLabels: { app: {{ $fn }}-node-exporter } }
+  template:
+    metadata:
+      labels: { app: {{ $fn }}-node-exporter }
+    spec:
+      # No hostNetwork, so this pod cannot collide with a cluster-level node-exporter on
+      # host port 9100. Prometheus scrapes it through pod discovery; host filesystem
+      # metrics come from the /host mount and --path.rootfs.
+      containers:
+        - name: node-exporter
+          image: {{ .Values.nodeExporter.image }}
+          args: ["--path.rootfs=/host"]
+          ports: [{ containerPort: 9100, name: metrics }]
+          resources: {{- toYaml .Values.nodeExporter.resources | nindent 12 }}
+          volumeMounts: [{ name: root, mountPath: /host, readOnly: true }]
+      volumes:
+        - { name: root, hostPath: { path: / } }
+{{- end }}
+{{- if .Values.simulator.enabled }}
+---
+# Simulator: seeds TimescaleDB with synthetic history once the database accepts connections.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $fn }}-simulator
+  labels: {{- include "release.labels" . | nindent 4 }}
+spec:
+  backoffLimit: 2
+  # A Job's pod template cannot be changed in place, so the finished Job is removed and the
+  # next apply creates it again. A rerun finds the recorded seed and exits.
+  ttlSecondsAfterFinished: 300
+  template:
+    metadata:
+      labels: { app: {{ $fn }}-simulator }
+    spec:
+      restartPolicy: Never
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      initContainers:
+        - name: wait-db
+          image: {{ .Values.initImage | quote }}
+          command: ["sh", "-c", "until nc -z {{ $fn }}-timescaledb {{ .Values.postgres.port }}; do sleep 5; done"]
+          resources: {{- toYaml .Values.initContainerResources | nindent 12 }}
+      containers:
+        - name: simulator
+          image: "{{ tpl .Values.api.image.repository $ }}:{{ tpl .Values.api.image.tag $ }}"
+          command: ["python", "-m", "smart_city.simulator.runner"]
+          resources: {{- toYaml .Values.simulator.resources | nindent 12 }}
+          env:
+            {{- include "blueprint.databaseEnv" . | nindent 12 }}
+            - { name: DATABASE_URL, value: "{{ include "blueprint.databaseUrl" . }}" }
+            - { name: NUM_STREAMS, value: "{{ include "blueprint.streamCount" . }}" }
+{{- end }}

@@ -1,0 +1,69 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+components:
+  - name: AMD Smart City reference demo
+    spdx: MIT
+  - name: Demo videos (AMD Smart City reference demo)
+    spdx: MIT
+  - name: OmDet-Turbo
+    spdx: Apache-2.0
+  - name: Hugging Face Transformers
+    spdx: Apache-2.0
+  - name: timm
+    spdx: Apache-2.0
+  - name: DM-Count
+    spdx: MIT
+  - name: ONNX Runtime
+    spdx: MIT
+  - name: MIGraphX
+    spdx: MIT
+  - name: AMD GAIA
+    spdx: MIT
+  - name: Qwen3-32B
+    spdx: Apache-2.0
+  - name: Qwen3-VL-8B-Instruct
+    spdx: Apache-2.0
+  - name: GStreamer
+    spdx: LGPL-2.1-or-later
+  - name: OpenH264
+    spdx: BSD-2-Clause
+  - name: MediaMTX
+    spdx: MIT
+  - name: TimescaleDB
+    spdx: Apache-2.0
+  - name: Milvus
+    spdx: Apache-2.0
+  - name: etcd
+    spdx: Apache-2.0
+  - name: RustFS
+    spdx: Apache-2.0
+  - name: Text Embeddings Inference
+    spdx: Apache-2.0
+  - name: bge-small-en-v1.5
+    spdx: MIT
+  - name: WeasyPrint
+    spdx: BSD-3-Clause
+  - name: Prometheus
+    spdx: Apache-2.0
+  - name: node_exporter
+    spdx: Apache-2.0
+  - name: AMD Device Metrics Exporter
+    spdx: Apache-2.0
+  - name: FastAPI
+    spdx: MIT
+  - name: React
+    spdx: MIT
+  - name: Leaflet
+    spdx: BSD-2-Clause
+  - name: hls.js
+    spdx: Apache-2.0
+  - name: USGS The National Map
+    spdx: LicenseRef-PublicDomain
+  - name: nginx
+    spdx: BSD-2-Clause
+  - name: PyTorch
+    spdx: BSD-3-Clause
+  - name: ROCm
+    spdx: MIT

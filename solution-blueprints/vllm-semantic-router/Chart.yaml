@@ -1,0 +1,47 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+apiVersion: v2
+name: aimsb-vllm-semantic-router
+description: "Intelligent LLM routing: classifies requests and dispatches them to the best-fit model using vLLM Semantic Router."
+type: application
+maintainers:
+  - name: AMD
+    url: https://www.amd.com/
+version: 0.1.0
+
+dependencies:
+  # vLLM Semantic Router — router and dashboard.
+  # Published publicly at oci://ghcr.io/vllm-project/charts as of v0.5.0.
+  # Values for it are keyed by the chart name `semantic-router` (see values.yaml).
+  - name: semantic-router
+    version: "0.5.0"
+    repository: oci://ghcr.io/vllm-project/charts
+
+  # General tier — catch-all fallback, Gemma 4 12B by default.
+  - name: aimchart-llm
+    version: 0.3.0
+    repository: oci://registry-1.docker.io/amdenterpriseai
+    alias: general
+
+  # Mid tier — business, history, law, economics and easy computer science, Gemma 4 26B A4B IT by default.
+  - name: aimchart-llm
+    version: 0.3.0
+    repository: oci://registry-1.docker.io/amdenterpriseai
+    alias: medium
+
+  # Large tier — hard prompts and medium computer science, GPT-OSS 120B by default.
+  - name: aimchart-llm
+    version: 0.3.0
+    repository: oci://registry-1.docker.io/amdenterpriseai
+    alias: large
+
+annotations:
+  org.opencontainers.image.vendor: AMD
+  com.amd.aim.title: "vLLM Semantic Router"
+  com.amd.aim.description.short: "Intelligent LLM routing: classifies requests and dispatches them to the best-fit model using vLLM Semantic Router."
+  com.amd.aim.description.full: "Deploy the vLLM Semantic Router. The router classifies every OpenAI-compatible request by domain, complexity and other signals, then dispatches it to the most suitable model tier. Three AMD Instinct Model (AIM) tiers - general, medium and large - are deployed by default; each can be replaced by any OpenAI-compatible endpoint. The dashboard provides model health, topology preview, routing metrics and an interactive Playground."
+  com.amd.aim.hfToken.required: "false"
+  com.amd.aim.tags: "request-classification, routing, chat"
+  com.amd.aim.verticals: "knowledge-work"

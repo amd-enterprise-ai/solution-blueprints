@@ -1,0 +1,83 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+suite: optional components
+release:
+  name: ags
+tests:
+  - it: should render a plain Deployment by default
+    templates:
+      - deployment.yaml
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: Deployment
+
+  # Kaiwo does not replace the workload, it wraps it: the same Deployment spec is
+  # nested under a KaiwoService so the operator can schedule it onto GPU nodes.
+  # An empty or reshaped spec.deployment would still be valid YAML and would
+  # apply cleanly.
+  - it: should nest the same Deployment inside a KaiwoService when kaiwo is enabled
+    templates:
+      - deployment.yaml
+    set:
+      kaiwo.enabled: true
+    asserts:
+      - isKind:
+          of: KaiwoService
+      - equal:
+          path: spec.deployment.kind
+          value: Deployment
+      - equal:
+          path: spec.deployment.spec.template.spec.containers[0].name
+          value: aimsb-autogenstudio
+      - equal:
+          path: spec.deployment.spec.selector.matchLabels.app
+          value: aimsb-autogenstudio-ags
+
+  - it: should not expose the app outside the cluster by default
+    templates:
+      - httproute.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: should route to the configured gateway when http routing is enabled
+    templates:
+      - httproute.yaml
+    set:
+      http_route.enabled: true
+    asserts:
+      - isKind:
+          of: HTTPRoute
+      - equal:
+          path: spec.parentRefs[0].name
+          value: https
+      - equal:
+          path: spec.parentRefs[0].namespace
+          value: envoy-gateway-system
+
+  # Pointing at an external LLM has to remove the bundled one, not merely stop
+  # being dialled: a GPU Deployment left behind would sit pending or burn a node.
+  # The counts are the point -- the subchart's Service and Deployment are both
+  # gated on the same value and could drift apart. hasDocuments is evaluated per
+  # template, so these counts are one each, not a total.
+  - it: should stop deploying the bundled llm when an external one is configured
+    templates:
+      - charts/llm/templates/service.yml
+      - charts/llm/templates/deployment.yml
+    set:
+      llm.existingService: https://api.example.com/v1
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: should deploy the bundled llm when no external one is configured
+    templates:
+      - charts/llm/templates/service.yml
+      - charts/llm/templates/deployment.yml
+    asserts:
+      - hasDocuments:
+          count: 1

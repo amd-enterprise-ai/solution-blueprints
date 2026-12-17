@@ -1,0 +1,26 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+apiVersion: v2
+name: aimsb-warehouse-restocking
+description: Robotic fruit-restocking line in a MuJoCo digital twin, run by an AI agent with vision checks.
+type: application
+maintainers:
+- name: AMD
+  url: https://www.amd.com/
+version: 0.1.0
+dependencies:
+- name: aimchart-llm
+  version: 0.3.0
+  repository: oci://registry-1.docker.io/amdenterpriseai
+  alias: llm
+  condition: llm.enabled
+annotations:
+  org.opencontainers.image.vendor: AMD
+  com.amd.aim.description.full: "A digital twin of a small fulfilment line: two simulated robot arms pick fruit from crates and pack orders into boxes on a conveyor. An AI agent served by an AMD Inference Microservice (AIM) turns plain-language requests into orders and manages stock, and a vision-language model inspects boxes before shipping, audits the shelves and spots spilled fruit. The browser UI shows the live scene, orders, stock and events."
+  com.amd.aim.description.short: "Robotic fruit-restocking line in a MuJoCo digital twin, run by an AI agent with vision checks."
+  com.amd.aim.hfToken.required: "not-applicable"
+  com.amd.aim.title: "Warehouse Restocking"
+  com.amd.aim.tags: "physical-ai, robotics, simulation, agentic, computer-vision"
+  com.amd.aim.verticals: "retail"

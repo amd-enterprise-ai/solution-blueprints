@@ -1,0 +1,37 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# Values that the deployment sets via environment variables must be referenced here as
+# ${VAR:-default}; a literal value is not overridden by the environment.
+llm:
+  base_url: "${VLLM_BASE_URL:-http://vllm-llm:8000}"
+  # Empty reads the served model id from /v1/models on first use.
+  model: "${VLLM_SERVED_MODEL_NAME:-}"
+  # API key for hosted providers (e.g. OpenRouter). Leave empty for local vLLM.
+  api_key: "${LLM_API_KEY:-}"
+
+rag:
+  milvus_host: "${MILVUS_HOST:-milvus}"
+  milvus_port: "${MILVUS_PORT:-19530}"
+  embedding_model: "BAAI/bge-small-en-v1.5"
+  # Embedding service (TEI or an OpenAI-compatible endpoint). Empty selects the local
+  # sentence-transformers model.
+  embed_base_url: "${EMBED_BASE_URL:-http://vllm-embed:8000}"
+  chunk_size: 500
+  chunk_overlap: 50
+  # Directory of .md / .pdf files to ingest on startup. The default is where the image
+  # holds the bundled policy documents.
+  docs_ingest_path: "${DOCS_INGEST_PATH:-/app/smart_city/docs/policy}"
+  # Glob patterns (comma-separated) for document files to ingest
+  docs_glob: "**/*.md,**/*.pdf"
+
+storage:
+  database_url: "${DATABASE_URL}"
+
+api:
+  title: "${APP_TITLE:-Smart City Public Safety}"
+  gpu_platform: "${GPU_PLATFORM:-}"
+  cors_origins:
+    - "http://localhost:5173"
+    - "http://localhost:3000"

@@ -1,0 +1,30 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+**/__pycache__
+**/*.pyc
+**/*.pyo
+.git
+.gitignore
+.env
+*.env
+.env.example
+.cursor
+node_modules
+frontend/node_modules
+frontend/dist
+tests/
+.pytest_cache
+htmlcov
+.coverage
+dist
+build
+# Model files are exported or downloaded when the pipeline image is built, so local copies
+# stay out of the build context.
+**/*.onnx
+**/*.pth
+# Runtime data + helm artifacts (not build inputs)
+data/
+charts/
+*.tgz

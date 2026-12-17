@@ -14,8 +14,7 @@
 services/
 scripts/
 artifacts/
-# Docs and config files — not Helm chart artifacts
-docs/
+# Config files — not Helm chart artifacts
 docker-compose.yml
 .env
 .env.*

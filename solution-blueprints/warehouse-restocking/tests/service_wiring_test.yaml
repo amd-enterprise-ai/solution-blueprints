@@ -1,0 +1,132 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# The app reaches the vision-language model through LLM_BASE_URL. Its default value is the Service the `llm`
+# subchart creates; subchart_contracts_test.yaml pins that Service name. The two move together.
+suite: app wiring to the model and the scene config
+templates:
+  - deployment.yaml
+  - configmap.yaml
+release:
+  name: wr
+tests:
+  - it: should point the app at the bundled AIM's Service
+    template: deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: LLM_BASE_URL
+            value: "http://llm-wr/v1"
+
+  - it: should use an existing service instead, with its model and the API key from a Secret
+    template: deployment.yaml
+    set:
+      llm.existingService: http://my-vlm.models:8000
+      llm.model: my-model
+      llm.apiKeySecretRef:
+        name: vlm-credentials
+        key: api-key
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: LLM_BASE_URL
+            value: "http://my-vlm.models:8000/v1"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: LLM_MODEL
+            value: my-model
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: LLM_API_KEY
+            valueFrom:
+              secretKeyRef:
+                name: vlm-credentials
+                key: api-key
+
+  - it: should leave the model settings out when the model is disabled
+    template: deployment.yaml
+    set:
+      llm.enabled: false
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: LLM_BASE_URL
+          any: true
+
+  - it: should tag the app image with the chart version (CI pushes the image under that tag)
+    template: deployment.yaml
+    chart:
+      version: 9.8.7
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: "registry-1.docker.io/amdenterpriseai/image-aimsb-warehouse-restocking-app:9.8.7"
+
+  - it: should start the server on the ports the Service and the probes use
+    template: deployment.yaml
+    set:
+      deployment.ports.http: 8081
+      deployment.ports.socket: 6000
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value: [python, -m, restock.server, --web-port, "8081", --port, "6000"]
+
+  - it: should keep the resource name and app label within 63 characters for a long release name
+    template: deployment.yaml
+    release:
+      name: warehouse-restocking-production-us-east
+    asserts:
+      - equal:
+          path: metadata.name
+          value: aimsb-warehouse-restocking-warehouse-restocking-production-us-e
+      - equal:
+          path: spec.template.metadata.labels.app
+          value: aimsb-warehouse-restocking-warehouse-restocking-production-us-e
+
+  - it: should point RESTOCK_CONFIG at the mounted ConfigMap key
+    template: deployment.yaml
+    set:
+      sim.config: "realtime_factor = 2.0"
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: RESTOCK_CONFIG
+            value: /etc/restock/restock.toml
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: config
+            mountPath: /etc/restock
+            readOnly: true
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: config
+            configMap:
+              name: aimsb-warehouse-restocking-wr-config
+
+  - it: should store the scene config under the key RESTOCK_CONFIG reads
+    template: configmap.yaml
+    set:
+      sim.config: "realtime_factor = 2.0"
+    asserts:
+      - equal:
+          path: metadata.name
+          value: aimsb-warehouse-restocking-wr-config
+      - equal:
+          path: data["restock.toml"]
+          value: "realtime_factor = 2.0\n"
+
+  - it: should not render a ConfigMap without a scene config
+    template: configmap.yaml
+    asserts:
+      - hasDocuments:
+          count: 0

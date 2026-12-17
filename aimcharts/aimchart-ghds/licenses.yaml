@@ -1,0 +1,17 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+components:
+  - name: torch
+    spdx: BSD-3-Clause
+  - name: transformers
+    spdx: Apache-2.0
+  - name: fastapi
+    spdx: MIT
+  - name: uvicorn
+    spdx: BSD-3-Clause
+  - name: pydantic
+    spdx: MIT
+  - name: MoritzLaurer/DeBERTa-v3-base-mnli-fever-anli (Hugging Face model)
+    spdx: MIT

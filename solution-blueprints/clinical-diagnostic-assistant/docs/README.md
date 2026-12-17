@@ -259,8 +259,8 @@ Nothing is deployed and no cluster is needed. They run with the
 helm plugin install https://github.com/helm-unittest/helm-unittest   # once
 ```
 
-From a clone of this repository, vendor the subcharts first, since `charts/` is gitignored
-and the suites assert on subchart templates:
+Running the suites against the blueprint source requires vendoring the subcharts first,
+since the suites assert on subchart templates:
 
 ```bash
 helm dependency build

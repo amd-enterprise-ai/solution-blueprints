@@ -1,0 +1,32 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+#
+# SHA-256 of each demo video that publisher.Dockerfile downloads into the publisher image.
+# The clips are videos/ of the AMD Smart City reference demo,
+# https://github.com/metrum-ai/amd-radeon-smart-city, at commit
+# 5ab572ba6233b6cee41cb36b676ad42e9ab02ecc (release v1.3.2). That repository is MIT licensed
+# and describes the clips as simulated, illustrative data. They are AI-generated:
+# crowd_1.mp4 carries a C2PA content credential signed by Google that marks it as generative
+# AI output, and 18 of the other clips carry the same "Google" encoder tag.
+# crowd_4, crowd_17 and crowd_18 are one file under three names, as are crowd_11 and crowd_12.
+169d52bfa7dd4df003327f8327c2b8b12c52be804a31c68512456aada3c03cc2  crowd_1.mp4
+2048ea78192856186bcae60b4db64c83a58536ec38446febe12851667cddd8ae  crowd_2.mp4
+8f2015d0aa0ea41a04d1dfa0d7e8875c952e85b97eb4709374096dfc1451404f  crowd_3.mp4
+5f0e686364409cb4907df4c58bb851883f3c52cebd0f3f729ae66308a607cb45  crowd_4.mp4
+5f4cfaa286b6a26f89491dc490b54a8650db7e8bc7f6232ade3bc59c8095bec3  crowd_5.mp4
+8de6a995db58df4c991cf3eff15f5f10a7554806cbbaf63d9dbd8f81bac38029  crowd_6.mp4
+287241b2e9c30d06aa5e26e720366425f7cc7d5d586c77b7f6884be3e5613e85  crowd_7.mp4
+bd94b75072787b00799fb4d494ac11cc62ca94d10a5066adbf5c448dd2d14d73  crowd_8.mp4
+55bd09e019cfe7359441313563bc3efe3dfae95b9b6dfcf5577e2fcc7dd474e9  crowd_9.mp4
+7caffc937ad264758d52f0cb3ced9a608fc5f3d99ca48a4e7f9084c881929fa5  crowd_10.mp4
+2f0044cee7b731edb0f25b533c871f485002ec25150ba32fec87e9920a9904d5  crowd_11.mp4
+2f0044cee7b731edb0f25b533c871f485002ec25150ba32fec87e9920a9904d5  crowd_12.mp4
+7ad7cd208ad1f8108afcd69ac30868c17f9f1b0a39799eeb6ba035e5aaa66596  crowd_13.mp4
+6340d1d97df19dda6bd7f5e065ba016425ae1b90c852f4db8c069db92cc9c1d1  crowd_14.mp4
+b740f5a4362cf9eeafe72bde47cb15768405a6283c29eb6b5db0a6a418975271  crowd_15.mp4
+e63fb2f3b1b2febb1f85cf0c42f87ad206c29da3d69a967aba4c4ab406e3b12d  crowd_16.mp4
+5f0e686364409cb4907df4c58bb851883f3c52cebd0f3f729ae66308a607cb45  crowd_17.mp4
+5f0e686364409cb4907df4c58bb851883f3c52cebd0f3f729ae66308a607cb45  crowd_18.mp4
+f92c8f997eec088b9d8a13693eb4d8a334f186594b0e929d28a71c2ff920a547  crowd_19.mp4
+4e5f2be6d013ddbac9840e7e904da15b278c8af0d4279ca0b93475900dbd2c22  crowd_20.mp4

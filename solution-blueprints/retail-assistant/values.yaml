@@ -311,10 +311,10 @@ embedding:
   resources:
     requests:
       cpu: "2"
-      memory: "32Gi"
+      memory: "8Gi"
     limits:
       cpu: "4"
-      memory: "192Gi"
+      memory: "16Gi"
 
 # Image embedding — CPU, CLIP vit-large-patch14.
 # platform: see embedding above.
@@ -325,10 +325,14 @@ clip:
   resources:
     requests:
       cpu: "2"
-      memory: "32Gi"
+      memory: "8Gi"
     limits:
       cpu: "4"
-      memory: "192Gi"
+      memory: "16Gi"
+  env_vars:
+    # Size of the CPU KV cache in GiB. On the CPU backend this is the whole
+    # cache budget.
+    VLLM_CPU_KVCACHE_SPACE: "2"
 
 # -----------------------------------------------------------------------------
 # GPU inference subcharts — 2 GPUs occupied:

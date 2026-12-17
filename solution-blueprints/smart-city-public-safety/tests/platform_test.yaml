@@ -1,0 +1,111 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+suite: platform defaults reach the pipeline and the API
+templates:
+  - pipeline.yaml
+  - app.yaml
+release:
+  name: sc
+tests:
+  # The image bakes in HSA_OVERRIDE_GFX_VERSION=12.0.1 for Radeon. On Instinct the
+  # variable must still be present and empty to override it.
+  - it: should clear the HSA override and decode in software on Instinct
+    template: pipeline.yaml
+    documentSelector:
+      path: spec.selector.matchLabels.app
+      value: aimsb-smart-city-public-safety-sc-pipeline
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: HSA_OVERRIDE_GFX_VERSION, value: "" }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: MIGRAPHX_DISABLE_MLIR, value: "0" }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: DECODE_MODE, value: software }
+
+  - it: should set the gfx1201 override, disable MLIR and decode in hardware on Radeon
+    template: pipeline.yaml
+    documentSelector:
+      path: spec.selector.matchLabels.app
+      value: aimsb-smart-city-public-safety-sc-pipeline
+    set:
+      global.platform: radeon
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: HSA_OVERRIDE_GFX_VERSION, value: "12.0.1" }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: MIGRAPHX_DISABLE_MLIR, value: "1" }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: DECODE_MODE, value: hardware }
+
+  # The LLM subchart never sees a chart-local platform, so it has to agree with
+  # global.platform, which both charts read.
+  - it: should refuse a chart-local platform that disagrees with global.platform
+    template: pipeline.yaml
+    set:
+      platform: radeon
+    asserts:
+      - failedTemplate:
+          errorMessage: platform=radeon conflicts with global.platform=instinct. The LLM subchart does not see this chart's platform value, so set global.platform (it applies to this chart too) and leave platform unset.
+
+  # The subchart prefers llm.platform over global.platform, so it has to agree with the
+  # pipeline's platform.
+  - it: should refuse an llm.platform that disagrees with the pipeline's platform
+    template: pipeline.yaml
+    set:
+      llm.platform: radeon
+    asserts:
+      - failedTemplate:
+          errorMessage: llm.platform=radeon conflicts with platform instinct, which the pipeline uses. The LLM subchart prefers llm.platform over global.platform, so set global.platform and leave llm.platform unset.
+
+  - it: should accept an llm.platform that matches global.platform
+    template: pipeline.yaml
+    documentSelector:
+      path: spec.selector.matchLabels.app
+      value: aimsb-smart-city-public-safety-sc-pipeline
+    set:
+      global.platform: radeon
+      llm.platform: radeon
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: HSA_OVERRIDE_GFX_VERSION, value: "12.0.1" }
+
+  # epyc passes the LLM subchart's schema, so this reaches the chart's own guard.
+  - it: should refuse a platform this chart has no defaults for
+    template: pipeline.yaml
+    set:
+      global.platform: epyc
+    asserts:
+      - failedTemplate:
+          errorMessage: "platform=epyc is not supported; valid values are: instinct, radeon"
+
+  # The dashboard labels the GPU after the platform where the driver reports no product name.
+  - it: should pass the default platform to the API
+    template: app.yaml
+    documentSelector:
+      path: spec.selector.matchLabels.app
+      value: aimsb-smart-city-public-safety-sc-api
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: GPU_PLATFORM, value: instinct }
+
+  - it: should pass the Radeon platform to the API when it is selected
+    template: app.yaml
+    set:
+      global.platform: radeon
+    documentSelector:
+      path: spec.selector.matchLabels.app
+      value: aimsb-smart-city-public-safety-sc-api
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: GPU_PLATFORM, value: radeon }

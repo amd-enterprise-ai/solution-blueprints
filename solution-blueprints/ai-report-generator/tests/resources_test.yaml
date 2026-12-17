@@ -1,0 +1,89 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+suite: computed container resources
+templates:
+  - deployment.yaml
+release:
+  name: rge
+tests:
+  - it: should take cpu from cpus and memory from the floor by default
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources.requests.cpu
+          value: "2"
+      - equal:
+          path: spec.template.spec.containers[0].resources.requests.memory
+          value: "4Gi"
+      - notExists:
+          path: spec.template.spec.containers[0].resources.requests["amd.com/gpu"]
+      - notExists:
+          path: spec.template.spec.containers[0].resources.limits["amd.com/gpu"]
+
+  - it: should keep the explicit cpus even when the GPU formula would ask for more
+    set:
+      gpus: 4
+      cpu_per_gpu: 3
+      memory_per_gpu: 8
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources.requests.cpu
+          value: "2"
+      - equal:
+          path: spec.template.spec.containers[0].resources.requests.memory
+          value: "32Gi"
+      - equal:
+          path: spec.template.spec.containers[0].resources.requests["amd.com/gpu"]
+          value: "4"
+
+  - it: should scale cpu with the GPU count once cpus is cleared
+    set:
+      cpus: null
+      gpus: 4
+      cpu_per_gpu: 3
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources.requests.cpu
+          value: "12"
+
+  - it: should let an explicit memory override the GPU formula
+    set:
+      memory: 64
+      gpus: 4
+      memory_per_gpu: 8
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources.requests.memory
+          value: "64Gi"
+
+  - it: should still apply the floors when the computed values land under them
+    set:
+      cpus: null
+      gpus: 1
+      memory_per_gpu: 2
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources.requests.memory
+          value: "4Gi"
+      - equal:
+          path: spec.template.spec.containers[0].resources.requests.cpu
+          value: "1"
+      - equal:
+          path: spec.template.spec.containers[0].resources.requests["amd.com/gpu"]
+          value: "1"
+
+  - it: should keep requests and limits identical
+    set:
+      gpus: 2
+      memory_per_gpu: 8
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources.limits.memory
+          value: "16Gi"
+      - equal:
+          path: spec.template.spec.containers[0].resources.limits.cpu
+          value: "2"
+      - equal:
+          path: spec.template.spec.containers[0].resources.limits["amd.com/gpu"]
+          value: "2"

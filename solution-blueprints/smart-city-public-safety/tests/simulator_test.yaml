@@ -1,0 +1,64 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+suite: simulator Job and dependency waits
+templates:
+  - monitoring.yaml
+  - app.yaml
+release:
+  name: sc
+tests:
+  # The documented install is `helm template | kubectl apply`, where Helm hooks are
+  # never run as hooks, so the Job is an ordinary resource that waits for the database.
+  - it: should apply the simulator as a plain Job without Helm hook annotations
+    template: monitoring.yaml
+    documentSelector:
+      path: metadata.name
+      value: aimsb-smart-city-public-safety-sc-simulator
+    asserts:
+      - isKind:
+          of: Job
+      - notExists:
+          path: metadata.annotations
+      - equal:
+          path: spec.ttlSecondsAfterFinished
+          value: 300
+      - equal:
+          path: spec.template.spec.initContainers[0].command
+          value: ["sh", "-c", "until nc -z aimsb-smart-city-public-safety-sc-timescaledb 5432; do sleep 5; done"]
+
+  - it: should not create the Job when the simulator is disabled
+    template: monitoring.yaml
+    set:
+      simulator.enabled: false
+    asserts:
+      - containsDocument:
+          kind: Job
+          apiVersion: batch/v1
+          name: aimsb-smart-city-public-safety-sc-simulator
+        not: true
+
+  - it: should pull the simulator's wait image from initImage
+    template: monitoring.yaml
+    documentSelector:
+      path: metadata.name
+      value: aimsb-smart-city-public-safety-sc-simulator
+    set:
+      initImage: registry.example.com/mirror/busybox:1.36
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[0].image
+          value: registry.example.com/mirror/busybox:1.36
+
+  - it: should pull the API's wait image from initImage
+    template: app.yaml
+    documentSelector:
+      path: spec.selector.matchLabels.app
+      value: aimsb-smart-city-public-safety-sc-api
+    set:
+      initImage: registry.example.com/mirror/busybox:1.36
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[0].image
+          value: registry.example.com/mirror/busybox:1.36

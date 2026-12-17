@@ -1,0 +1,4 @@
+Universal Robots UR5e arm model (MJCF, meshes) from MuJoCo Menagerie:
+https://github.com/google-deepmind/mujoco_menagerie/tree/main/universal_robots_ur5e
+Derived by the MuJoCo Menagerie authors from the ROS-Industrial URDF description. Licensed under the terms in
+LICENSE in this folder.

@@ -210,9 +210,9 @@
           when: huggingface_token | default('') | length > 0
           no_log: true
 
-        - name: Create Docker Hub registry secret (silogenai-registry) in each blueprint namespace
+        - name: Create Docker Hub registry secret (dockerhub-registry) in each blueprint namespace
           shell: |
-            kubectl create secret docker-registry silogenai-registry \
+            kubectl create secret docker-registry dockerhub-registry \
               --docker-server=docker.io \
               --docker-username={{ dockerhub_username }} \
               --docker-password={{ dockerhub_token }} \
@@ -229,7 +229,7 @@
         - name: Patch default service account in each blueprint namespace with imagePullSecrets
           shell: |
             kubectl patch serviceaccount default -n {{ item }} \
-              -p '{"imagePullSecrets": [{"name": "silogenai-registry"}]}'
+              -p '{"imagePullSecrets": [{"name": "dockerhub-registry"}]}'
           environment:
             KUBECONFIG: "{{ kubeconfig_path }}"
           loop: "{{ blueprint_namespaces | default(['default']) }}"
@@ -240,7 +240,7 @@
         - name: Patch AIM controller service account with imagePullSecrets
           shell: |
             kubectl patch serviceaccount aim-engine-controller-manager -n aim-system \
-              -p '{"imagePullSecrets": [{"name": "silogenai-registry"}]}'
+              -p '{"imagePullSecrets": [{"name": "dockerhub-registry"}]}'
           environment:
             KUBECONFIG: "{{ kubeconfig_path }}"
           when:
@@ -253,7 +253,7 @@
             msg:
               - "Blueprint namespaces: {{ blueprint_namespaces | default(['default']) | join(', ') }}"
               - "  - hf-token: {{ 'Created' if (huggingface_token | default('') | length > 0) else 'Skipped (no token provided)' }}"
-              - "  - silogenai-registry: {{ 'Created' if (dockerhub_username | default('') | length > 0 and dockerhub_token | default('') | length > 0) else 'Skipped (no credentials provided)' }}"
+              - "  - dockerhub-registry: {{ 'Created' if (dockerhub_username | default('') | length > 0 and dockerhub_token | default('') | length > 0) else 'Skipped (no credentials provided)' }}"
               - ""
               - "Note: To provide credentials, create vars/secrets.yml from vars/secrets.yml.example"
       tags: [aim, secrets]

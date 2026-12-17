@@ -1,0 +1,57 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# Each toggle gates more than one template, so a guard added to the deployment but forgotten
+# on the service leaves an orphaned resource behind. Each test flips one toggle away from its
+# default and asserts every template it gates.
+#
+# Deliberately does not assert on MCP_URL when playwrightMcp is disabled. The UI derives that
+# address regardless, so it points at a Service that no longer exists, and the chart has no
+# guard rejecting the combination. That is a gap in the chart, not a contract worth pinning
+# as though it were correct.
+suite: optional components
+release:
+  name: test
+tests:
+  - it: should drop ui resources when disabled
+    templates:
+      - ui-deployment.yaml
+      - ui-service.yaml
+    set:
+      ui.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: should drop playwright-mcp resources when disabled
+    templates:
+      - playwright-mcp-deployment.yaml
+      - playwright-mcp-service.yaml
+    set:
+      playwrightMcp.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: should not render an HTTPRoute unless routing is enabled
+    templates:
+      - httproute.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: should render an HTTPRoute against the configured gateway when enabled
+    templates:
+      - httproute.yaml
+    set:
+      http_route.enabled: true
+    asserts:
+      - isKind:
+          of: HTTPRoute
+      - equal:
+          path: spec.parentRefs[0].name
+          value: https
+      - equal:
+          path: spec.parentRefs[0].namespace
+          value: envoy-gateway-system

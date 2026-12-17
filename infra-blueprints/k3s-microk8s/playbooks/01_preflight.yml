@@ -27,7 +27,6 @@
     huggingface_token: ""
     dockerhub_username: ""
     dockerhub_token: ""
-    aim_image_registry: "amdenterpriseai"
 
   pre_tasks:
     - name: Check if secrets.yml exists

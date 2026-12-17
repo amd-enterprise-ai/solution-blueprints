@@ -1,0 +1,31 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+{{- if and .Values.llm.enabled (not .Values.llm.existingService) (not .Values.existingService) }}
+{{- $pv := include "aimchart-ghds.llm.platformValues" . | fromYaml -}}
+{{- $pv = set $pv "releaseFullname" (printf "%s-llm" (include "aimchart-ghds.release.fullname" .)) -}}
+{{- $ctx := merge (dict "Values" $pv) (omit . "Values") -}}
+{{- with $ctx -}}
+
+{{ if .Values.customProfiles -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "aimchart-ghds.llm.configmap.name" . }}
+  labels:
+    app: {{ include "aimchart-ghds.llm.configmap.name" . }}
+    app.kubernetes.io/name: aimchart-ghds
+    app.kubernetes.io/component: llm
+    {{- range $key, $value := .Values.metadata.labels }}
+    {{ $key }}: {{ $value | quote }}
+    {{- end }}
+data:
+  {{- range $filename, $content := .Values.customProfiles }}
+  {{ $filename }}: |
+{{ toYaml $content | indent 4 }}
+  {{- end }}
+{{- end }}
+
+{{- end -}}
+{{- end }}

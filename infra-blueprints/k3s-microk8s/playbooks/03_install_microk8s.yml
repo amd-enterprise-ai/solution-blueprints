@@ -149,18 +149,14 @@
         - dockerhub_username | default('') | length > 0
         - dockerhub_token | default('') | length > 0
       block:
-        - name: Check if Docker Hub config already exists
-          stat:
-            path: /var/snap/microk8s/current/args/certs.d/docker.io/hosts.toml
-          register: dockerhub_config_exists
-
         - name: Create containerd hosts directory for docker.io
           file:
             path: /var/snap/microk8s/current/args/certs.d/docker.io
             state: directory
             mode: '0755'
-          when: not dockerhub_config_exists.stat.exists
 
+        # Always render the file so credential changes in secrets.yml are applied.
+        # copy only reports a change (and triggers the restart below) when the content differs.
         - name: Configure Docker Hub authentication for containerd
           copy:
             dest: /var/snap/microk8s/current/args/certs.d/docker.io/hosts.toml
@@ -174,7 +170,6 @@
             mode: '0600'
           no_log: true
           register: dockerhub_config_created
-          when: not dockerhub_config_exists.stat.exists
 
         - name: Restart MicroK8s containerd to apply registry config
           shell: |

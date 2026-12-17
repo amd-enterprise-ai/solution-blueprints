@@ -1,0 +1,26 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# Build inputs / dev artifacts, not Helm chart resources.
+smart_city/
+frontend/
+scripts/
+docker/
+compose.yaml
+.env
+.env.example
+.dockerignore
+# Documentation images are published with the docs and kept out of the chart package to
+# keep it small.
+*.png
+*.jpg
+*.jpeg
+*.gif
+# charts/ and *.tgz stay in the package: `helm dependency build` puts the aimchart-llm
+# dependency in charts/, and the chart is incomplete without it.
+# Runtime data and caches.
+data/
+__pycache__/
+*.pyc
+.DS_Store

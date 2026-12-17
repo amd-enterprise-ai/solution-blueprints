@@ -1,0 +1,32 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# Run from source: `uv sync`, then `uv run restock-sim` (see docs/DEPLOYMENT.md). The container image installs the
+# same pinned packages from src/requirements.txt.
+[project]
+name = "restock"
+version = "0.1.0"
+description = "Warehouse restocking digital twin in MuJoCo with an AI agent and vision checks"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "aiohttp==3.14.5",
+    "mujoco==3.17.0",
+    "numpy==2.5.4",
+    "pillow==13.0.0",
+]
+
+[project.scripts]
+restock-sim = "restock.server:main"
+restock-client = "restock.client:main"
+
+[build-system]
+requires = ["uv_build>=0.12.5,<0.13.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = ["pytest==9.2.0"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -222,9 +222,8 @@ Tokens and credentials in `vars/secrets.yml`, created from `vars/secrets.yml.exa
 | Variable | Description | Typical / supported values |
 |--|--|--|
 | `huggingface_token` | Hugging Face token. Stored as secret `hf-token` in each blueprint namespace. Required for gated models such as Llama and Gemma | A read-access token starting with `hf_`, created at [huggingface.co/settings/tokens](https://huggingface.co/settings/tokens). Accept each gated model's license first |
-| `dockerhub_username` | Docker Hub user for pulling private AIM images | Your Docker Hub username |
-| `dockerhub_token` | Docker Hub access token. Used to create the `silogenai-registry` pull secret | A token starting with `dckr_pat_`, created at [hub.docker.com/settings/security](https://hub.docker.com/settings/security) |
-| `aim_image_registry` | Registry that AIM images are pulled from | `amdenterpriseai` (public, no credentials), `silogenai` (private, needs the Docker Hub credentials above) |
+| `dockerhub_username` | Docker Hub user. Used to authenticate Docker Hub pulls and avoid anonymous rate limits: configured in containerd on MicroK8s, and stored as the `dockerhub-registry` pull secret in each blueprint namespace and `aim-system` | Your Docker Hub username |
+| `dockerhub_token` | Docker Hub access token, used together with `dockerhub_username` | A token starting with `dckr_pat_`, created at [hub.docker.com/settings/security](https://hub.docker.com/settings/security) |
 | `http_proxy`, `https_proxy`, `no_proxy` | Proxy settings for environments without direct internet access | `http://proxy.example.com:8080`; `no_proxy` is a comma-separated list such as `localhost,127.0.0.1,.local,10.0.0.0/8` |
 
 The proxy settings are commented out in the example file. Uncomment them to use them.

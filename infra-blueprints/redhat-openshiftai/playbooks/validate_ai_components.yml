@@ -380,7 +380,26 @@
 
     # ========================================================================
     # Print Validation Summary
+    # The summary and report tasks carry every check tag instead of "always":
+    # they run with any component tag (or none), but not when site.yml runs
+    # another step (for example --tags step1), where no check has run.
     # ========================================================================
+    - name: Mark components that were not checked (partial --tags run)
+      set_fact:
+        nfd_result: "{{ nfd_result | default(not_checked | combine({'component': 'Node Feature Discovery'})) }}"
+        kmm_result: "{{ kmm_result | default(not_checked | combine({'component': 'Kernel Module Management'})) }}"
+        gpu_operator_result: "{{ gpu_operator_result | default(not_checked | combine({'component': 'AMD GPU Operator'})) }}"
+        gateway_result: "{{ gateway_result | default(not_checked | combine({'component': 'Dashboard Gateway'})) }}"
+        rhoai_result: "{{ rhoai_result | default(not_checked | combine({'component': 'OpenShift AI (RHOAI)'})) }}"
+        dsc_result: "{{ dsc_result | default(not_checked | combine({'component': '  DataScienceCluster'})) }}"
+        kserve_result: "{{ kserve_result | default(not_checked | combine({'component': '    KServe'})) }}"
+        dashboard_result: "{{ dashboard_result | default(not_checked | combine({'component': '    Dashboard'})) }}"
+        modelregistry_result: "{{ modelregistry_result | default(not_checked | combine({'component': '    ModelRegistry'})) }}"
+        registry_result: "{{ registry_result | default(not_checked | combine({'component': 'Image Registry'})) }}"
+      vars:
+        not_checked: {version: "-", status: "Not checked", ready: "No"}
+      tags: &report_tags [nfd, kmm, gpu, gpu-operator, gpu-driver, hardware-profile, gateway, openshift-ai, kserve, image-registry, all]
+
     - name: Print infrastructure components
       debug:
         msg:
@@ -388,7 +407,7 @@
           - "  Node Feature Discovery: {{ nfd_result.version }} - {{ nfd_result.status }} ({{ nfd_result.ready }})"
           - "  Kernel Module Management: {{ kmm_result.version }} - {{ kmm_result.status }} ({{ kmm_result.ready }})"
           - "  Image Registry: {{ registry_result.status }} ({{ registry_result.ready }})"
-      tags: [always]
+      tags: *report_tags
 
     - name: Print GPU components
       debug:
@@ -397,14 +416,14 @@
           - "  AMD GPU Operator: {{ gpu_operator_result.version }} - {{ gpu_operator_result.status }} ({{ gpu_operator_result.ready }})"
           - "  AMD GPU Driver: {{ gpu_driver_result.version | default('N/A') }} - {{ gpu_driver_result.status | default('N/A') }} ({{ gpu_driver_result.ready | default('No') }})"
           - "  Hardware Profile: {{ hwprofile_result.version | default('N/A') }} - {{ hwprofile_result.status | default('Not Found') }} ({{ hwprofile_result.ready | default('No') }})"
-      tags: [always]
+      tags: *report_tags
 
     - name: Print dashboard gateway
       debug:
         msg:
           - "Dashboard Gateway:"
           - "  data-science-gateway: {{ gateway_result.version }} - {{ gateway_result.status }} ({{ gateway_result.ready }})"
-      tags: [always]
+      tags: *report_tags
 
     - name: Print OpenShift AI components
       debug:
@@ -415,7 +434,7 @@
           - "  KServe: {{ kserve_result.version }} - {{ kserve_result.status }} ({{ kserve_result.ready }})"
           - "  Dashboard: {{ dashboard_result.status }} ({{ dashboard_result.ready }})"
           - "  ModelRegistry: {{ modelregistry_result.status }} ({{ modelregistry_result.ready }})"
-      tags: [always]
+      tags: *report_tags
 
     # ========================================================================
     # Quick Health Check
@@ -424,14 +443,14 @@
       set_fact:
         ready_count: "{{ ([nfd_result, kmm_result, registry_result, gpu_operator_result, gateway_result, rhoai_result, kserve_result, dashboard_result] + ([hwprofile_result] if hwprofile_result is defined else [])) | selectattr('ready', 'equalto', 'Yes') | list | length }}"
         total_count: "{{ 8 + (1 if hwprofile_result is defined else 0) }}"
-      tags: [always]
+      tags: *report_tags
 
     - name: Print health status
       debug:
         msg:
           - "Health Check: {{ ready_count }}/{{ total_count }} components ready"
           - "{% if ready_count | int == total_count | int %}All components are healthy!{% else %}Some components need attention.{% endif %}"
-      tags: [always]
+      tags: *report_tags
 
     # ========================================================================
     # Save Reports
@@ -439,12 +458,12 @@
     - name: Set timestamp for report
       set_fact:
         report_timestamp: "{{ ansible_date_time.iso8601_basic_short }}"
-      tags: [always]
+      tags: *report_tags
 
     - name: Set overall health status
       set_fact:
         overall_health: "{{ 'HEALTHY' if ready_count | int == total_count | int else 'UNHEALTHY' }}"
-      tags: [always]
+      tags: *report_tags
 
     - name: Create reports directory locally
       file:
@@ -452,7 +471,7 @@
         state: directory
         mode: '0755'
       delegate_to: localhost
-      tags: [always]
+      tags: *report_tags
 
     - name: Save AI components summary as Markdown
       delegate_to: localhost
@@ -517,33 +536,33 @@
           # RHOAI Dashboard
           oc get route -n openshift-ingress data-science-gateway -o jsonpath='{.spec.host}'
           ```
-      tags: [always]
+      tags: *report_tags
 
     - name: Get GPU Operator subscription channel
       shell: oc get subscription amd-gpu-operator -n openshift-amd-gpu -o jsonpath='{.spec.channel}' 2>/dev/null || echo "Not installed"
       register: gpu_subscription_channel
       changed_when: false
       ignore_errors: true
-      tags: [always]
+      tags: *report_tags
 
     - name: Get GPU labels from node
       shell: oc get nodes -o json 2>/dev/null | jq -r '.items[0].metadata.labels | to_entries | map(select(.key | startswith("amd.com/gpu"))) | from_entries' || echo "{}"
       register: gpu_labels_json
       changed_when: false
       ignore_errors: true
-      tags: [always]
+      tags: *report_tags
 
     - name: Parse GPU labels
       set_fact:
         gpu_labels: "{{ gpu_labels_json.stdout | from_json }}"
       when: gpu_labels_json.stdout != "{}"
-      tags: [always]
+      tags: *report_tags
 
     - name: Set empty GPU labels when not available
       set_fact:
         gpu_labels: {}
       when: gpu_labels_json.stdout == "{}"
-      tags: [always]
+      tags: *report_tags
 
     - name: Get GPU device ID from AMD labels
       shell: |
@@ -552,7 +571,7 @@
       register: gpu_device_id
       changed_when: false
       ignore_errors: true
-      tags: [always]
+      tags: *report_tags
 
     - name: Get GPU name from device ID
       shell: |
@@ -580,7 +599,7 @@
         fi
       register: gpu_product_name
       changed_when: false
-      tags: [always]
+      tags: *report_tags
 
     - name: Get GPU GFX version from device ID
       shell: |
@@ -595,7 +614,7 @@
         esac
       register: gpu_gfx_version
       changed_when: false
-      tags: [always]
+      tags: *report_tags
 
     - name: Build AI components list
       set_fact:
@@ -644,13 +663,13 @@
             version: "-"
             status: "{{ registry_result.status | default('Unknown') }}"
             remarks: "{{ 'Ready' if registry_result.ready == 'Yes' else 'Not Ready' }}"
-      tags: [always]
+      tags: *report_tags
 
     - name: Add Hardware Profile to components list
       set_fact:
         ai_components: "{{ ai_components[:4] + [{'component': 'Hardware Profile', 'version': hwprofile_result.version | default('N/A'), 'status': hwprofile_result.status | default('Not Found'), 'remarks': ('Ready' if hwprofile_result.ready | default('No') == 'Yes' else 'Not Ready')}] + ai_components[4:] }}"
       when: hwprofile_result is defined
-      tags: [always]
+      tags: *report_tags
 
     - name: Save AI components summary as HTML
       delegate_to: localhost
@@ -658,7 +677,7 @@
         src: ../templates/ai-components.html.j2
         dest: "{{ playbook_dir }}/../reports/ai-components-{{ report_timestamp }}.html"
         mode: '0644'
-      tags: [always]
+      tags: *report_tags
 
     - name: Save AI components status as JSON
       delegate_to: localhost
@@ -666,7 +685,7 @@
         dest: "{{ playbook_dir }}/../reports/ai-components.json"
         mode: '0644'
         content: "{{ {'timestamp': ansible_date_time.iso8601, 'cluster_name': cluster_name, 'base_domain': base_domain, 'health': overall_health, 'components': ai_components} | to_nice_json }}"
-      tags: [always]
+      tags: *report_tags
 
     - name: Display report location
       debug:
@@ -675,4 +694,4 @@
             - JSON:     {{ playbook_dir }}/../reports/ai-components.json
             - Markdown: {{ playbook_dir }}/../reports/ai-components-{{ report_timestamp }}.md
             - HTML:     {{ playbook_dir }}/../reports/ai-components-{{ report_timestamp }}.html
-      tags: [always]
+      tags: *report_tags

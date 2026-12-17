@@ -1,0 +1,58 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# service_wiring_test.yaml checks the parent chart against itself. These tests render the
+# aimchart-llm subchart's own templates and pin what the parent depends on.
+suite: llm subchart contracts
+release:
+  name: sc
+tests:
+  # service_wiring_test.yaml pins VLLM_BASE_URL to
+  # http://aimsb-smart-city-public-safety-llm-sc/v1, which has no port, so the Service
+  # must listen on 80.
+  - it: should expose the llm alias under the name and port the API dials
+    templates:
+      - charts/llm/templates/service.yml
+    asserts:
+      - isKind:
+          of: Service
+      - equal:
+          path: metadata.name
+          value: aimsb-smart-city-public-safety-llm-sc
+      - equal:
+          path: spec.ports[0].port
+          value: 80
+      - equal:
+          path: spec.selector.app
+          value: aimsb-smart-city-public-safety-llm-sc
+
+  # global.platform is the one value both charts read, which is what keeps the LLM image
+  # in step with the pipeline's platform settings (platform_test.yaml).
+  - it: should deploy the Instinct LLM image by default
+    templates:
+      - charts/llm/templates/deployment.yml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: docker.io/amdenterpriseai/aim-qwen-qwen3-32b:0.11.1
+
+  - it: should deploy the Radeon LLM image when global.platform is radeon
+    templates:
+      - charts/llm/templates/deployment.yml
+    set:
+      global.platform: radeon
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: docker.io/amdenterpriseai/aim-radeon-qwen-qwen3-vl-8b-instruct:0.12.0-preview
+
+  - it: should not deploy an LLM when pointed at an existing one
+    templates:
+      - charts/llm/templates/deployment.yml
+      - charts/llm/templates/service.yml
+    set:
+      llm.existingService: my-llm.example.org
+    asserts:
+      - hasDocuments:
+          count: 0

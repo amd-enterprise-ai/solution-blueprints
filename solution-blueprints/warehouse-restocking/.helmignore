@@ -1,0 +1,27 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# Patterns to ignore when building packages.
+# This supports shell glob matching, relative path matching, and
+# negation (prefixed with !). Only one pattern per line.
+.DS_Store
+# Common VCS dirs
+.git/
+
+# Application sources and assets go into the container image, not the chart package.
+src/
+assets/
+configs/
+examples/
+frontend/
+docker/
+Dockerfile
+.dockerignore
+compose.yaml
+ARCHITECTURE.md
+pyproject.toml
+uv.lock
+tests/*.py
+.venv/
+__pycache__/

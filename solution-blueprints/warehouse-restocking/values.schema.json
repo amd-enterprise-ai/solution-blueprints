@@ -1,0 +1,32 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "aimsb-warehouse-restocking values",
+  "type": "object",
+  "properties": {
+    "global": {
+      "type": "object",
+      "required": ["platform"],
+      "properties": {
+        "platform": {
+          "type": "string",
+          "enum": ["instinct", "epyc", "radeon"],
+          "description": "Hardware platform defaults."
+        }
+      }
+    },
+    "sim": {
+      "type": "object",
+      "properties": {
+        "config": { "type": "string", "description": "TOML overrides of the scene and services." }
+      }
+    },
+    "llm": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "existingService": { "type": ["string", "null"] },
+        "model": { "type": "string" }
+      }
+    }
+  }
+}

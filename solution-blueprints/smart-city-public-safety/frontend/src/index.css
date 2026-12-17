@@ -1,0 +1,184 @@
+/*
+Copyright © Advanced Micro Devices, Inc., or its affiliates.
+
+SPDX-License-Identifier: MIT
+*/
+
+@import "./assets/theme.css";
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+:root {
+  /* AMD red and orange come from the theme. The dashboard's teal is darker than the theme's. */
+  --amd-teal: #007C97;
+
+  /* Backgrounds */
+  --bg-base: #08080A;
+  --bg-surface: #0E0E11;
+  --bg-elevated: #151518;
+  --bg-card: #121215;
+  --bg-hover: #1C1C20;
+  --bg-glass: rgba(14, 14, 17, 0.85);
+
+  /* Borders */
+  --border: #1E1E22;
+  --border-light: #2A2A2F;
+
+  /* Text */
+  --text-primary: #F0F0F0;
+  --text-secondary: #9D9FA2;
+  --text-muted: #8A8B8E;
+  --text-dim: #5A5A5F;
+
+  /* Severity */
+  --sev-critical: #ED1C24;
+  --sev-safe: #22C55E;
+
+  /* Typography */
+  --font: 'Inter Variable', sans-serif;
+  --font-condensed: 'Barlow Condensed', sans-serif;
+  --font-mono: 'Geist Mono Variable';
+
+  /* Font size scale */
+  --fs-xs: 11px;
+  --fs-sm: 14px;
+  --fs-base: 15px;
+  --fs-md: 16px;
+  --fs-xl: 23px;
+  --fs-2xl: 37px;
+
+  /* Shape */
+  --radius: 8px;
+  --radius-sm: 4px;
+
+  /* Elevation */
+  --shadow: 0 8px 32px rgba(0, 0, 0, .6);
+
+  /* AMD Gradients */
+  --gradient-amd: linear-gradient(135deg, #ED1C24, #F26522);
+  --gradient-amd-h: linear-gradient(90deg, #ED1C24, #F26522);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+body {
+  font-family: var(--font);
+  font-weight: 400;
+  background: var(--bg-base);
+  color: var(--text-primary);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  font-feature-settings: 'kern' 1, 'liga' 1;
+}
+
+#root {
+  display: flex;
+  flex-direction: column;
+}
+
+.main {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+/* Content panel: Analytics or Live Operations view */
+.content-panel {
+  flex: 0 0 50%;
+  display: flex;
+  overflow: hidden;
+  border-left: 1px solid var(--border);
+  transition: flex .25s ease;
+}
+
+/* When the right sidebar collapses, map stays fixed and freed space goes to content */
+.main--sidebar-collapsed .map-panel {
+  flex: 0 0 calc(50% - 290px);
+}
+
+.main--sidebar-collapsed .content-panel {
+  flex: 1;
+}
+
+.content-panel__main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.panel-title {
+  font-family: var(--font-condensed);
+  font-size: var(--fs-md);
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.panel-subtitle {
+  font-size: var(--fs-base);
+  color: var(--text-muted);
+  margin-left: 8px;
+  font-weight: 400;
+}
+
+/* Monospace utility for numerals */
+.mono,
+.kpi-val,
+.sev-chip__count {
+  font-family: var(--font-mono) !important;
+}
+
+/* Scrollbar */
+::-webkit-scrollbar {
+  width: 3px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-light);
+  border-radius: 2px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--text-dim);
+}
+
+::selection {
+  background: rgba(237, 28, 36, 0.2);
+  color: var(--text-primary);
+}
+
+@keyframes glow-line {
+  0% {
+    opacity: .3
+  }
+
+  50% {
+    opacity: .7
+  }
+
+  100% {
+    opacity: .3
+  }
+}

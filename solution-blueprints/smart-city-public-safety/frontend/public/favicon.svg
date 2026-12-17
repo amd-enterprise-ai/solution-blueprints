@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="158 -2 56 56">
+  <style>
+    @media (prefers-color-scheme: light) {
+      polygon { fill: #000000; }
+    }
+  </style>
+  <polygon fill="#FFFFFF" points="197.16,13.7 174.69,13.7 160.99,0 210.86,0 210.86,49.87 197.16,36.17" />
+  <polygon fill="#FFFFFF" points="174.67,36.19 174.67,16.45 160.57,30.55 160.57,50.29 180.31,50.29 194.41,36.19" />
+</svg>

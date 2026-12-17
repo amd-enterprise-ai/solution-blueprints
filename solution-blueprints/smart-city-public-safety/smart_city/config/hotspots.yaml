@@ -1,0 +1,42 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+cities:
+  - label: Austin Downtown, TX
+    center: [30.2672, -97.7431]
+    zoom: 13
+  - label: Dallas Downtown, TX
+    center: [32.7767, -96.7970]
+    zoom: 13
+  - label: Houston Downtown, TX
+    center: [29.7604, -95.3698]
+    zoom: 13
+
+main_locations:
+  - id: austin_downtown
+    label: Austin Downtown, TX
+    center: [30.2672, -97.7431]
+    zoom: 13
+  - id: dallas_downtown
+    label: Dallas Downtown, TX
+    center: [32.7767, -96.7970]
+    zoom: 13
+  - id: houston_downtown
+    label: Houston Downtown, TX
+    center: [29.7604, -95.3698]
+    zoom: 13
+
+hotspot_style:
+  critical:
+    color: "#ED1C24"
+    radius: 10
+    pulse: true
+  safe:
+    color: "#22C55E"
+    radius: 6
+    pulse: false
+
+tooltip:
+  width: 220
+  aspect_ratio: "16/9"

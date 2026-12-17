@@ -1,0 +1,35 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+{{ define "aimchart-ghds.llm.service" -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "aimchart-ghds.llm.release.fullname" . }}
+  labels:
+    app: {{ include "aimchart-ghds.llm.release.fullname" . }}
+    app.kubernetes.io/name: aimchart-ghds
+    app.kubernetes.io/component: llm
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 80
+      targetPort: {{ default 8000 .Values.env_vars.AIM_PORT }}
+  selector:
+    app: {{ include "aimchart-ghds.llm.release.fullname" . }}
+{{- end }}
+
+{{- if and .Values.llm.enabled (not .Values.llm.existingService) (not .Values.existingService) }}
+{{- $pv := include "aimchart-ghds.llm.platformValues" . | fromYaml -}}
+{{- $pv = set $pv "releaseFullname" (printf "%s-llm" (include "aimchart-ghds.release.fullname" .)) -}}
+{{- $ctx := merge (dict "Values" $pv) (omit . "Values") -}}
+{{- with $ctx -}}
+
+{{- if not .Values.existingService }}
+{{- include "aimchart-ghds.llm.service" . }}
+{{- end }}
+
+{{- end -}}
+{{- end }}

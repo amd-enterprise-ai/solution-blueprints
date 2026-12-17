@@ -1,0 +1,105 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# A single-replica Deployment with the default rolling update starts its replacement
+# before stopping the old pod. Pods that hold a GPU or a ReadWriteOnce volume use
+# Recreate, so the old pod releases the resource first.
+suite: rollout strategy of pods that hold a GPU or a ReadWriteOnce volume
+templates:
+  - app.yaml
+  - pipeline.yaml
+  - infra.yaml
+  - monitoring.yaml
+  - ai.yaml
+release:
+  name: sc
+tests:
+  # The API raises alerts from the pipeline's stats, so only one API pod runs at a time.
+  - it: should recreate the API, so only one pod raises alerts
+    template: app.yaml
+    documentSelector:
+      path: spec.selector.matchLabels.app
+      value: aimsb-smart-city-public-safety-sc-api
+    asserts:
+      - equal:
+          path: spec.strategy.type
+          value: Recreate
+
+  - it: should recreate the pipeline, which holds GPUs
+    template: pipeline.yaml
+    documentSelector:
+      path: spec.selector.matchLabels.app
+      value: aimsb-smart-city-public-safety-sc-pipeline
+    asserts:
+      - equal:
+          path: spec.strategy.type
+          value: Recreate
+
+  - it: should recreate TimescaleDB, which holds a ReadWriteOnce volume
+    template: infra.yaml
+    documentSelector:
+      path: spec.selector.matchLabels.app
+      value: aimsb-smart-city-public-safety-sc-timescaledb
+    asserts:
+      - equal:
+          path: spec.strategy.type
+          value: Recreate
+
+  - it: should recreate etcd, which holds a ReadWriteOnce volume
+    template: infra.yaml
+    documentSelector:
+      path: spec.selector.matchLabels.app
+      value: aimsb-smart-city-public-safety-sc-etcd
+    asserts:
+      - equal:
+          path: spec.strategy.type
+          value: Recreate
+
+  - it: should recreate RustFS, which holds a ReadWriteOnce volume
+    template: infra.yaml
+    documentSelector:
+      path: spec.selector.matchLabels.app
+      value: aimsb-smart-city-public-safety-sc-rustfs
+    asserts:
+      - equal:
+          path: spec.strategy.type
+          value: Recreate
+
+  - it: should recreate Milvus, which holds a ReadWriteOnce volume
+    template: infra.yaml
+    documentSelector:
+      path: spec.selector.matchLabels.app
+      value: aimsb-smart-city-public-safety-sc-milvus
+    asserts:
+      - equal:
+          path: spec.strategy.type
+          value: Recreate
+
+  - it: should recreate Prometheus, which holds a ReadWriteOnce volume
+    template: monitoring.yaml
+    documentSelector:
+      path: spec.selector.matchLabels.app
+      value: aimsb-smart-city-public-safety-sc-prometheus
+    asserts:
+      - equal:
+          path: spec.strategy.type
+          value: Recreate
+
+  - it: should keep the rolling update for the stateless gateway
+    template: app.yaml
+    documentSelector:
+      path: spec.selector.matchLabels.app
+      value: aimsb-smart-city-public-safety-sc-frontend
+    asserts:
+      - notExists:
+          path: spec.strategy
+
+  - it: should keep the rolling update for the stateless embedder
+    template: ai.yaml
+    documentSelector:
+      path: spec.selector.matchLabels.app
+      value: aimsb-smart-city-public-safety-sc-embed
+    asserts:
+      - notExists:
+          path: spec.strategy

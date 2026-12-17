@@ -1,0 +1,43 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+#
+# HTTPRoute on the shared `https` Gateway for the OpenAI-compatible LLM API, at
+# <release-fullname>-api.<cluster-domain>. It forwards to the router's first listener
+# (port 8899 by default).
+{{- if .Values.http_route.api.enabled }}
+{{- $valsPlain := .Values | toJson | fromJson }}
+{{- $listeners := dig "semantic-router" "config" "listeners" list $valsPlain }}
+{{- $routerPort := 8899 }}
+{{- if $listeners }}
+{{- $routerPort = (first $listeners).port | int }}
+{{- end }}
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ include "release.fullname" . }}-api
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "vsr.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: {{ .Values.http_route.gateway.name }}
+      namespace: {{ default .Release.Namespace .Values.http_route.gateway.namespace }}
+  rules:
+    - matches:
+        - headers:
+            - name: Host
+              type: RegularExpression
+              value: "^{{ include "release.fullname" . }}-api\\..*"
+      timeouts:
+        request: 600s
+        backendRequest: 600s
+      backendRefs:
+        - group: ""
+          kind: Service
+          name: {{ include "vsr.routerServiceName" . }}
+          port: {{ $routerPort }}
+{{- end }}

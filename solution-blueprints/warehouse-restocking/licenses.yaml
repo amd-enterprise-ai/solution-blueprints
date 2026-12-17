@@ -1,0 +1,27 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+components:
+  - name: MuJoCo
+    spdx: Apache-2.0
+  - name: MuJoCo Menagerie Universal Robots UR5e model
+    spdx: BSD-3-Clause
+  - name: MuJoCo Menagerie Robotiq 2F-85 model
+    spdx: BSD-2-Clause
+  - name: NumPy
+    spdx: BSD-3-Clause
+  - name: Pillow
+    spdx: MIT-CMU
+  - name: aiohttp
+    spdx: Apache-2.0
+  - name: React
+    spdx: MIT
+  - name: Mesa
+    spdx: MIT
+  - name: Mistral Small 3.2 24B Instruct (Instinct default model)
+    spdx: Apache-2.0
+  - name: Qwen3-VL 8B Instruct (Radeon default model)
+    spdx: Apache-2.0
+  - name: Qwen2.5-VL 7B Instruct (EPYC default model)
+    spdx: Apache-2.0

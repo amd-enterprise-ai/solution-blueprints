@@ -1,0 +1,10 @@
+# Copyright © Advanced Micro Devices, Inc., or its affiliates.
+#
+# SPDX-License-Identifier: MIT
+
+# Test dependencies for the Python tests. torch and transformers are not needed:
+# the API imports them lazily and the tests use a fake NLI model.
+fastapi==0.128.8
+httpx==0.28.1
+pydantic==2.13.4
+pytest==9.2.0

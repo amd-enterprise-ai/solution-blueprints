@@ -1,0 +1,179 @@
+{{- /*
+Copyright © Advanced Micro Devices, Inc., or its affiliates.
+
+SPDX-License-Identifier: MIT
+
+Live config sync (opt-in, see values-live-config.yaml).
+
+Keeps /app/models/config-live/config.yaml on the router's models volume equal to the router
+ConfigMap, so the router reloads a dashboard save in seconds, and restarts the dashboard so its
+subPath-mounted copy is fresh again.
+*/ -}}
+{{- if .Values.configSync.enabled }}
+{{- $name := printf "%s-config-sync" (include "release.fullname" .) }}
+{{- $vsr := include "vsr.fullname" . }}
+{{- $vals := .Values | toJson | fromJson }}
+{{- $vsrName := dig "semantic-router" "nameOverride" "semantic-router" $vals | default "semantic-router" }}
+{{- $claim := dig "semantic-router" "persistence" "existingClaim" "" $vals | default (printf "%s-models" $vsr) }}
+{{- $dashboardEnabled := dig "semantic-router" "dashboard" "enabled" true $vals }}
+{{- $mode := .Values.configSync.dashboardMode }}
+{{- $dashboardPort := int (dig "semantic-router" "dashboard" "service" "targetPort" 8700 $vals) }}
+{{- $liveConfig := "/app/config-live/config.yaml" }}
+{{- $dashboardArgs := list "/app/dashboard-backend" (printf "-port=%d" $dashboardPort) "-static=/app/frontend" (printf "-config=%s" $liveConfig) }}
+{{- $routerLabels := dict "app.kubernetes.io/name" $vsrName "app.kubernetes.io/instance" .Release.Name "app.kubernetes.io/component" "router" }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "vsr.labels" . | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "vsr.labels" . | nindent 4 }}
+rules:
+  # List and watch work with resourceNames only when the request filters on metadata.name.
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: [{{ printf "%s-config" $vsr | quote }}]
+    verbs: ["get", "list", "watch"]
+  {{- if $dashboardEnabled }}
+  # Restart mode patches an annotation; mount mode reads the Deployment and patches its volumes and args.
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    resourceNames: [{{ printf "%s-dashboard" $vsr | quote }}]
+    verbs: ["get", "patch"]
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "vsr.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}-script
+  labels:
+    {{- include "vsr.labels" . | nindent 4 }}
+data:
+  config-sync.py: |
+{{ .Files.Get "files/config-sync.py" | indent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "vsr.labels" . | nindent 4 }}
+    app.kubernetes.io/component: config-sync
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "release.name" . }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: config-sync
+  template:
+    metadata:
+      annotations:
+        checksum/script: {{ .Files.Get "files/config-sync.py" | sha256sum }}
+      labels:
+        app.kubernetes.io/name: {{ include "release.name" . }}
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/component: config-sync
+    spec:
+      serviceAccountName: {{ $name }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      # The models volume is ReadWriteOnce: run on the router's node.
+      affinity:
+        podAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  app.kubernetes.io/name: {{ $vsrName }}
+                  app.kubernetes.io/instance: {{ .Release.Name }}
+                  app.kubernetes.io/component: router
+      containers:
+        - name: config-sync
+          image: {{ .Values.configSync.image | quote }}
+          imagePullPolicy: {{ .Values.configSync.imagePullPolicy }}
+          command: ["python3", "-u", "/scripts/config-sync.py"]
+          env:
+            - name: NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: CONFIGMAP_NAME
+              value: {{ printf "%s-config" $vsr | quote }}
+            - name: TARGET_DIR
+              value: /models/config-live
+            - name: DASHBOARD_MODE
+              value: {{ $mode | quote }}
+            - name: DASHBOARD_DEPLOYMENT
+              value: {{ if $dashboardEnabled }}{{ printf "%s-dashboard" $vsr | quote }}{{ else }}""{{ end }}
+            - name: DASHBOARD_CONTAINER
+              value: dashboard
+            - name: DASHBOARD_LIVE_MOUNT_PATH
+              value: {{ dir $liveConfig | quote }}
+            - name: DASHBOARD_ARGS
+              value: {{ $dashboardArgs | toJson | quote }}
+            - name: ROUTER_POD_LABELS
+              value: {{ $routerLabels | toJson | quote }}
+            - name: MODELS_CLAIM
+              value: {{ $claim | quote }}
+            - name: RESTART_DELAY_SECONDS
+              value: {{ .Values.configSync.restartDelaySeconds | quote }}
+            - name: PYTHONDONTWRITEBYTECODE
+              value: "1"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            {{- toYaml .Values.configSync.resources | nindent 12 }}
+          volumeMounts:
+            - name: script
+              mountPath: /scripts
+              readOnly: true
+            - name: models
+              mountPath: /models
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: script
+          configMap:
+            name: {{ $name }}-script
+        - name: models
+          persistentVolumeClaim:
+            claimName: {{ $claim | quote }}
+        - name: tmp
+          emptyDir: {}
+{{- end }}

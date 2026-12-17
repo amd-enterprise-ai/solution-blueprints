@@ -72,7 +72,7 @@ On the machine you run the automation from, tested with:
 | `jq` | 1.7.1 |
 | `curl` | 8.12.1 |
 
-- [Ansible](https://docs.ansible.com/ansible/latest/installation_guide/) core 2.14 or later. The playbooks use only built-in modules, so no extra collections are needed
+- [Ansible](https://docs.ansible.com/ansible/latest/installation_guide/) core 2.14 or later. Only built-in Ansible modules are used, so no extra collections are needed
 
   ```bash
   sudo dnf install -y ansible-core
