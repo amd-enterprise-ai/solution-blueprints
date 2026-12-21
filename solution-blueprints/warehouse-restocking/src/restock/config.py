@@ -233,6 +233,7 @@ class SceneConfig:
                 friction=0.8,
                 roll_friction=0.004,
                 com_offset=0.003,
+                leaf=False,  # oranges are sold without leaves; a small calyx marks the stem end
             ),
             # Collision shape = visual shape (ellipsoid semi-axes = radius x vscale). Kiwi: 58 x 76 x 58 mm,
             # 140 g, brown skin. A smaller kiwi (52 mm) lies so low that at 6 of 108 wall and corner spots no

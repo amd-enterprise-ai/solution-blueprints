@@ -104,8 +104,13 @@ Rules used in the code:
   the box ahead (boxes cannot pass each other, so orders finish in the order in which they were
   sent). Both workers run in the same control tick, so both arms move at the same time. More
   stations are a config change.
-- **Fruit shapes.** The collision shape of every fruit is its visual shape: ellipsoids for a round
-  apple and orange, a long kiwi, and a pear with a narrow top (see `ItemSpec` in `config.py`).
+- **Fruit shapes.** The collision shape of every fruit is an ellipsoid (see `ItemSpec` in `config.py`): round
+  apple and orange, a long kiwi, the round body of a pear. The look is a smooth lathe mesh around that ellipsoid
+  (`fruit_profile` in `world/scene.py`): an apple with a stem cavity, an orange with a navel, a pear whose body
+  narrows into its neck in one outline (two stacked ellipsoids looked like two fruits to the vision model), with
+  one of four generated skin textures per product so neighbouring fruit differ. The meshes are visual only.
+- **Vision images without shadows.** The crate and box checks render without cast shadows: hard shadows of
+  neighbouring fruit, stems and leaves looked like the dark patches of bruised fruit. The stream keeps them.
 - **Fruit stays in its slot.** Each tray slot has six small bumps (like the pockets of a fruit
   crate). Without them, a picked neighbour could make fruit roll up to 7 cm, and a refill could put
   a new fruit on top of it, which pushed fruit off the table.
