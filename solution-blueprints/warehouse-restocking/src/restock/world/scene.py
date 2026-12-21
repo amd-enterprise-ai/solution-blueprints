@@ -129,6 +129,171 @@ def _add_bruises(body, name: str, item, a: np.ndarray, seed: int) -> None:
         )
 
 
+# ---------------- fruit look: one smooth mesh per product (visual only) and a few skin textures per product
+FRUIT_SEGMENTS, FRUIT_RINGS = 40, 32  # lathe mesh resolution (around the axis, along the profile)
+FRUIT_VARIANTS = 4  # skin textures per product; each fruit gets one, so a crate is not 36 copies of one fruit
+FRUIT_TEX = (128, 256)  # skin texture (height = along the profile, width = around the axis)
+# (specular, shininess): waxy apple, matte pear, dull dimpled orange, fuzzy kiwi
+FRUIT_FINISH = {"apple": (0.35, 0.55), "orange": (0.18, 0.25), "pear": (0.12, 0.25), "kiwi": (0.02, 0.05)}
+
+
+def fruit_profile(item) -> tuple[np.ndarray, np.ndarray]:
+    """Lathe profile of the visible fruit, bottom pole to top pole: radius r and height z (m), in the item frame.
+    The long axis is z (the kiwi's mesh is turned onto y when it is placed)."""
+    a = item_semi_axes(item)
+    t = np.linspace(0.0, np.pi, FRUIT_RINGS)
+    r0, z0 = np.sin(t), -np.cos(t)
+    if item.name == "apple":
+        # broader shoulders, a stem cavity on top and a shallow dimple at the calyx
+        r = r0 * (1.0 + 0.07 * z0)
+        z = z0 - np.sign(z0) * np.where(z0 > 0, 0.22, 0.10) * np.exp(-((r0 / 0.30) ** 2))
+        return r * a[0], z * a[2]
+    if item.name == "pear":
+        # one smooth outline: the round body (the lower half of the collision ellipsoid) narrows with a concave waist
+        # into the neck, so there is no seam that makes one pear look like two fruits from above
+        R = item.radius
+        z0, z1, rn, cap = 0.30 * R, 1.12 * R, 0.50 * R, 0.58 * R  # waist from z0 to z1, neck radius, neck cap height
+        z = -a[2] + (z1 + cap + a[2]) * (1 - np.cos(t)) / 2
+
+        def body(zz):
+            return a[0] * np.sqrt(np.clip(1 - (zz / a[2]) ** 2, 0, None))
+
+        r_b0 = body(z0)
+        slope = -a[0] * (z0 / a[2] ** 2) / np.sqrt(1 - (z0 / a[2]) ** 2)  # dr/dz of the body at z0
+        s_ = np.clip((z - z0) / (z1 - z0), 0, 1)
+        h00, h10, h01 = 2 * s_**3 - 3 * s_**2 + 1, s_**3 - 2 * s_**2 + s_, -2 * s_**3 + 3 * s_**2
+        waist = h00 * r_b0 + h10 * (z1 - z0) * slope + h01 * rn  # Hermite: matches the body's slope, flat at z1
+        neck = rn * np.sqrt(np.clip(1 - ((z - z1) / cap) ** 2, 0, None))
+        return np.where(z < z0, body(z), np.where(z < z1, waist, neck)), z
+    if item.name == "kiwi":
+        return r0 * a[0], z0 * a[1]
+    # orange (and any other round product): a ball with a small navel at the top
+    z = z0 - 0.04 * np.exp(-((r0 / 0.12) ** 2)) * (z0 > 0)
+    return r0 * a[0], z * a[2]
+
+
+def _add_fruit_mesh(spec: mujoco.MjSpec, item) -> str:
+    """Lathe mesh with texture coordinates (u around the axis, v bottom to top)."""
+    r, z = fruit_profile(item)
+    n, m = len(r), FRUIT_SEGMENTS
+    phi = np.linspace(0, 2 * np.pi, m + 1)  # the seam column is repeated for the texture
+    verts, uv = [[0.0, 0.0, z[0]]], [[0.5, 0.0]]
+    for i in range(1, n - 1):
+        for j in range(m + 1):
+            verts.append([r[i] * np.cos(phi[j]), r[i] * np.sin(phi[j]), z[i]])
+            uv.append([j / m, i / (n - 1)])
+    verts.append([0.0, 0.0, z[-1]])
+    uv.append([0.5, 1.0])
+    top = len(verts) - 1
+
+    def ring(i, j):
+        return 1 + (i - 1) * (m + 1) + j
+
+    faces = []
+    for j in range(m):
+        faces.append([0, ring(1, j + 1), ring(1, j)])
+        faces.append([top, ring(n - 2, j), ring(n - 2, j + 1)])
+    for i in range(1, n - 2):
+        for j in range(m):
+            a_, b_, c_, d_ = ring(i, j), ring(i, j + 1), ring(i + 1, j), ring(i + 1, j + 1)
+            faces += [[a_, b_, d_], [a_, d_, c_]]
+    mesh = spec.add_mesh(name=f"mesh_{item.name}")
+    mesh.uservert = np.asarray(verts, float).ravel().tolist()
+    mesh.usertexcoord = np.asarray(uv, float).ravel().tolist()
+    mesh.userface = np.asarray(faces, int).ravel().tolist()
+    mesh.inertia = mujoco.mjtMeshInertia.mjMESH_INERTIA_SHELL  # visual only (mass 0), any closed shell is fine
+    return mesh.name
+
+
+def _noise(rng, h: int, w: int, cells: tuple[int, int]) -> np.ndarray:
+    """Smooth value noise in [0, 1], shape (h, w), periodic around the fruit (along w)."""
+    cv, cu = cells
+    g = rng.random((cv + 1, cu))
+    v = np.linspace(0, cv, h)
+    u = np.linspace(0, cu, w, endpoint=False)
+    v0, u0 = np.floor(v).astype(int).clip(0, cv - 1), np.floor(u).astype(int)
+    fv, fu = (v - v0)[:, None], (u - u0)[None, :]
+    fv, fu = fv * fv * (3 - 2 * fv), fu * fu * (3 - 2 * fu)  # smoothstep
+    u1 = (u0 + 1) % cu
+    top = g[v0][:, u0] * (1 - fu) + g[v0][:, u1] * fu
+    bot = g[v0 + 1][:, u0] * (1 - fu) + g[v0 + 1][:, u1] * fu
+    return top * (1 - fv) + bot * fv
+
+
+def _speckle(rng, h: int, w: int, density: float, size: int = 1) -> np.ndarray:
+    """Sparse small dots (lenticels, pores) as a mask in [0, 1]."""
+    dots = (rng.random((h, w)) < density).astype(float)
+    for _ in range(size - 1):
+        dots = np.maximum(dots, np.roll(dots, 1, 0))
+        dots = np.maximum(dots, np.roll(dots, 1, 1))
+    return dots
+
+
+def fruit_skin(name: str, variant: int, base) -> np.ndarray:
+    """Skin texture (H, W, 3) uint8 for one product variant; row 0 is the bottom of the fruit."""
+    h, w = FRUIT_TEX
+    rng = np.random.default_rng(1000 * variant + sum(ord(c) for c in name))
+    v = np.linspace(0, 1, h)[:, None]  # 0 bottom, 1 top
+    base = np.asarray(base[:3], float)
+    lo, hi = _noise(rng, h, w, (3, 6)), _noise(rng, h, w, (12, 48))
+    if name == "apple":
+        tints = [(0.72, 0.05, 0.06), (0.80, 0.13, 0.07), (0.60, 0.05, 0.09), (0.82, 0.22, 0.08)]
+        red = np.asarray(tints[variant % len(tints)])
+        # vertical streaks: noise that changes fast around the fruit and slowly from bottom to top
+        streak = _noise(rng, h, w, (2, 70))
+        col = red * (0.80 + 0.30 * streak[..., None])
+        # a yellow-green ground colour shows through in patches and around the calyx / stem cavity
+        ground = np.array([0.80, 0.68, 0.22])
+        blush = np.clip((lo - (0.68 - 0.06 * variant)) * 2.5, 0, 0.8)
+        blush = np.maximum(blush, np.clip(np.abs(v - 0.5) * 2.6 - 1.75, 0, 1) * 0.9)
+        col = col * (1 - blush[..., None]) + ground * blush[..., None]
+        dots = _speckle(rng, h, w, 0.004)
+        col = col * (1 - 0.45 * dots[..., None]) + np.array([0.95, 0.85, 0.60]) * 0.45 * dots[..., None]
+    elif name == "orange":
+        tints = [(0.98, 0.52, 0.06), (0.95, 0.45, 0.04), (1.0, 0.58, 0.10), (0.93, 0.50, 0.05)]
+        col = np.asarray(tints[variant % len(tints)]) * (0.92 + 0.10 * lo[..., None])
+        pores = _noise(rng, h, w, (60, 120))
+        col = col * (0.93 + 0.10 * pores[..., None])
+        if variant == 3:  # a little green left near the stem
+            g = np.clip((v - 0.85) * 6, 0, 1)[..., None] * 0.5
+            col = col * (1 - g) + np.array([0.55, 0.55, 0.10]) * g
+    elif name == "pear":
+        tints = [(0.72, 0.80, 0.26), (0.80, 0.82, 0.30), (0.66, 0.76, 0.22), (0.84, 0.80, 0.32)]
+        col = np.asarray(tints[variant % len(tints)]) * (0.90 + 0.15 * lo[..., None])
+        # greener toward the neck
+        g = np.clip(v - 0.55, 0, 1)[..., None] * 0.5
+        col = col * (1 - g) + np.array([0.52, 0.66, 0.18]) * g
+        if variant in (1, 3):  # a soft orange-red blush on one side
+            side = np.clip(np.cos(np.linspace(0, 2 * np.pi, w, endpoint=False)), 0, 1)[None, :] * lo
+            b = (0.35 * side)[..., None]
+            col = col * (1 - b) + np.array([0.85, 0.50, 0.20]) * b
+        dots = _speckle(rng, h, w, 0.003)
+        col = col * (1 - 0.25 * dots[..., None]) + np.array([0.70, 0.62, 0.35]) * 0.25 * dots[..., None]
+    elif name == "kiwi":
+        col = base * (0.85 + 0.20 * lo[..., None]) * (0.88 + 0.18 * rng.random((h, w, 1)))  # fuzz
+        col = col * (0.95 + 0.10 * hi[..., None])
+    else:
+        col = base * (0.92 + 0.12 * lo[..., None])
+    return (np.clip(col, 0, 1) * 255).astype(np.uint8)
+
+
+def _add_fruit_materials(spec: mujoco.MjSpec, item) -> None:
+    spec_, shine = FRUIT_FINISH.get(item.name, (0.3, 0.4))
+    for k in range(FRUIT_VARIANTS):
+        tex = spec.add_texture(
+            name=f"skin_{item.name}_{k}",
+            type=mujoco.mjtTexture.mjTEXTURE_2D,
+            width=FRUIT_TEX[1],
+            height=FRUIT_TEX[0],
+            nchannel=3,
+        )
+        tex.data = fruit_skin(item.name, k, item.rgba).tobytes()
+        mat = spec.add_material(name=f"mat_{item.name}_{k}")
+        mat.textures[mujoco.mjtTextureRole.mjTEXROLE_RGB] = tex.name
+        mat.rgba = [1, 1, 1, 1]
+        mat.specular, mat.shininess = spec_, shine
+
+
 def _add_item(spec: mujoco.MjSpec, name: str, item, pos, seed: int = 0) -> None:
     body = spec.worldbody.add_body(name=name, pos=pos)
     body.add_freejoint(name=f"{name}_free")
@@ -165,59 +330,57 @@ def _add_item(spec: mujoco.MjSpec, name: str, item, pos, seed: int = 0) -> None:
         contype=ITEM_CONTYPE,
         conaffinity=ITEM_CONAFF,
     )
-    vs = item.vscale or (1.0, 1.0, item.squash)
+    # The look: one smooth lathe mesh per product (see fruit_profile), turned by a random angle about its axis and
+    # with one of a few skin textures, so no two neighbours look the same.
+    look = np.random.default_rng(sum((i + 1) * ord(c) for i, c in enumerate(name)) + 31 * seed)
+    spin = look.uniform(0, 2 * np.pi)
+    visual = dict(contype=0, conaffinity=0, mass=0)
+    R = _rot_x(-np.pi / 2) @ _rot_z(spin) if item.name == "kiwi" else _rot_z(spin)  # kiwi: long axis along y
     body.add_geom(
-        type=mujoco.mjtGeom.mjGEOM_ELLIPSOID,
-        size=list(a),
-        material=f"mat_{item.name}",
-        contype=0,
-        conaffinity=0,
-        mass=0,
+        type=mujoco.mjtGeom.mjGEOM_MESH,
+        meshname=f"mesh_{item.name}",
+        material=f"mat_{item.name}_{look.integers(FRUIT_VARIANTS)}",
+        quat=_quat(R),
+        **visual,
     )
-    top = item.radius * vs[2]
+    r_prof, z_prof = fruit_profile(item)
+    top = float(z_prof[-1])  # the top of the mesh on the axis (the bottom of the apple's stem cavity)
+    tilt = look.uniform(-20, 20)
     if item.name == "kiwi":  # dark stem scar and blossom end at the two ends of the long axis
         for sgn in (-1, 1):
             body.add_geom(
                 type=mujoco.mjtGeom.mjGEOM_ELLIPSOID,
-                size=[0.005, 0.0015, 0.005],
-                pos=[0, sgn * (item.radius * vs[1] - 0.001), 0],
-                rgba=[0.25, 0.17, 0.08, 1],
-                contype=0,
-                conaffinity=0,
-                mass=0,
+                size=[0.004, 0.0012, 0.004],
+                pos=[0, sgn * (a[1] - 0.0008), 0],
+                rgba=[0.22, 0.15, 0.07, 1],
+                **visual,
             )
-    elif item.name == "pear":  # a narrower neck on top of the round body
+    elif item.name == "orange":  # the small green-brown calyx at the stem end
         body.add_geom(
             type=mujoco.mjtGeom.mjGEOM_ELLIPSOID,
-            size=[item.radius * 0.62, item.radius * 0.62, item.radius * 0.75],
-            pos=[0, 0, item.radius * 0.95],
-            material=f"mat_{item.name}",
-            contype=0,
-            conaffinity=0,
-            mass=0,
+            size=[0.0045, 0.0045, 0.0012],
+            pos=[0, 0, top + 0.0004],
+            rgba=[0.38, 0.40, 0.12, 1],
+            **visual,
         )
-        top = item.radius * 1.65
     if item.stem:
         body.add_geom(
             type=mujoco.mjtGeom.mjGEOM_CAPSULE,
-            size=[0.0025, 0.008, 0],
-            pos=[0.002, 0, top + 0.004],
-            euler=[0, 14, 0],
-            rgba=[0.35, 0.22, 0.08, 1],
-            contype=0,
-            conaffinity=0,
-            mass=0,
+            size=[0.0022, 0.0085, 0],
+            pos=[0.0015 * np.sign(tilt), 0, top + 0.0075],
+            euler=[0, tilt, 0],
+            rgba=[0.32, 0.22, 0.10, 1],
+            **visual,
         )
-    if item.leaf:
+    if item.leaf and look.random() < 0.3:  # a leaf on some fruit, not on all
+        # attached at the stem base, pointing away from it and slightly up
         body.add_geom(
             type=mujoco.mjtGeom.mjGEOM_ELLIPSOID,
-            size=[0.009, 0.004, 0.0015],
-            pos=[0.007, 0, top - 0.001],
-            euler=[0, -17, 0],
-            rgba=[0.2, 0.55, 0.15, 1],
-            contype=0,
-            conaffinity=0,
-            mass=0,
+            size=[0.008, 0.0035, 0.001],
+            pos=list(_rot_z(spin) @ [0.0075, 0, 0] + [0, 0, top + 0.003]),
+            quat=_quat(_rot_z(spin) @ _rot_y(np.radians(-15))),
+            rgba=[0.24, 0.50, 0.16, 1],
+            **visual,
         )
     _add_bruises(body, name, item, a, seed)
 
@@ -748,6 +911,8 @@ def build_spec(cfg: SceneConfig) -> tuple[mujoco.MjSpec, SceneHandles]:
     _material(spec, "stripe", [0.95, 0.8, 0.1, 1])
     for it in cfg.items:
         _material(spec, f"mat_{it.name}", list(it.rgba), specular=0.4, shininess=0.5)
+        _add_fruit_materials(spec, it)
+        _add_fruit_mesh(spec, it)
 
     wb = spec.worldbody
     wb.add_light(

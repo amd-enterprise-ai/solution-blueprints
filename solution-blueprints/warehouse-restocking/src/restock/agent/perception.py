@@ -34,10 +34,13 @@ from restock.sim.camera import Cameras, to_jpeg
 log = logging.getLogger("restock.perception")
 
 LOOKS = {
-    "apple": "red and round, with a short stem",
-    "orange": "bright orange and round",
+    "apple": "red with yellow streaks or patches, round, with a short stem",
+    "orange": "bright orange and round, with a small green spot at the stem end",
     "kiwi": "small, brown and oval, easy to miss on the brown cardboard",
-    "pear": "yellow-green and pear-shaped, with a stem",
+    "pear": (
+        "yellow-green and pear-shaped: a round body that narrows into a neck with a stem. One pear is ONE piece, "
+        "also when it lies on its side and the body and neck look like two overlapping circles"
+    ),
 }
 MAX_IMAGES = 60
 
@@ -171,7 +174,8 @@ class Perception:
         prompt = (
             "This is a top-down photo of an open cardboard box on a conveyor belt in a warehouse. "
             f"Fruit types: {_looks(self.items)}. Go through the box row by row and list every piece of fruit "
-            "inside it, one entry per piece. Ignore anything outside the box. Answer with JSON only, for example "
+            "inside it, one entry per piece; count each fruit once, by its body. Ignore anything outside the box. "
+            "Answer with JSON only, for example "
             '{"pieces": [{"type": "apple", "where": "top left"}, {"type": "kiwi", "where": "centre"}], '
             '"notes": "short remark"}.'
         )
@@ -234,8 +238,12 @@ class Perception:
         jpeg = to_jpeg(np.asarray(marked))
         prompt = (
             f"This is a top-down photo of a crate of {typ}s ({LOOKS.get(typ, typ)}). Each fruit is marked with a "
-            "white number. Some fruit are bruised: they have dark brown patches on the skin. List the numbers of "
-            'the bruised fruit; an empty list if there are none. Answer with JSON only: {"bruised": [<numbers>]}'
+            "white number. Some fruit are bruised: they have one or more distinct dark brown or black patches on "
+            "the skin, clearly darker than the rest of the fruit. These are NOT bruises: the natural colour "
+            "variation of the skin (yellow, green or red areas, streaks, small light dots), the stem, a leaf, the "
+            "small spot at the stem end, the number drawn on the fruit, and the darker shading toward the fruit's "
+            "edge. Check each number, and list only the fruit with a clear dark patch; an empty list if there are "
+            'none. Answer with JSON only: {"bruised": [<numbers>]}'
         )
         # scored only on what the camera can see: a bruise turned away is neither found nor missed, and flagging it
         # is not wrong either

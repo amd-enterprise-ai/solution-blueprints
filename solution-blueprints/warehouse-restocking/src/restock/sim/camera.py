@@ -180,11 +180,14 @@ class Cameras:
         cam.distance, cam.elevation, cam.azimuth = distance, elevation, azimuth
         return cam
 
+    # The vision checks render without shadows: from above, the hard cast shadows of neighbouring fruit, stems and
+    # leaves (and shadow-map speckle in software rendering) look like the dark patches of bruised fruit, and a shadow
+    # across a pear can split it into two shapes. The stream keeps its shadows.
     def box_view(self, box, size: tuple[int, int], data: mujoco.MjData) -> np.ndarray:
         """Top-down view into a box on the belt."""
         target = data.xpos[box.body].copy()
         target[2] += self.world.cfg.scene.box.inner[2] / 2
-        return self.render(self.look_at(target, 0.42), size, data)
+        return self.render(self.look_at(target, 0.42), size, data, effects=False)
 
     def crate_view(self, item: str, size: tuple[int, int], data: mujoco.MjData) -> np.ndarray | None:
         """Top-down view of the crate that stocks `item` (None for grid trays)."""
@@ -193,7 +196,7 @@ class Cameras:
             return None
         frame = frame.at(data)
         target = frame.origin() + frame.R @ np.array([0.0, 0.0, 0.04])
-        return self.render(self.look_at(target, 1.0), size, data)
+        return self.render(self.look_at(target, 1.0), size, data, effects=False)
 
     def crate_view_points(
         self, item: str, size: tuple[int, int], data: mujoco.MjData, points: np.ndarray, distance: float = 0.6
@@ -205,7 +208,7 @@ class Cameras:
             return None
         frame = frame.at(data)
         target = frame.origin() + frame.R @ np.array([0.0, 0.0, 0.04])
-        img = self.render(self.look_at(target, distance), size, data)
+        img = self.render(self.look_at(target, distance), size, data, effects=False)
         cams = self._renderer(*size).scene.camera
         # the scene holds two eye cameras, half the stereo eye distance to either side: use their average
         return img, project(mujoco.mjv_averageCamera(cams[0], cams[1]), size, points)
